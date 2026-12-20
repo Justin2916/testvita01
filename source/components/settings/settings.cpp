@@ -129,6 +129,7 @@ void Session::loadSettings()
 			viewMode = strncmp(line + 8, "off", 3) == 0 ? VIEW_MAX : VIEW_AUTO;
 	}
 	fclose(f);
+	bindingsLoaded();
 	if (!autotest)
 	{
 		// (the Vita's dial says how far; the mode only whether it closes in by itself)

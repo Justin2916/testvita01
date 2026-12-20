@@ -28,10 +28,17 @@ const char* padButtonName(int button);           // "D-pad up"
 bool actWantsHold(int act);
 
 enum { PRESET_OPENMW, PRESET_SKYRIM, PRESET_REAR, PRESET_COUNT };
-const char* presetName(int preset);
+// The player's own layout is kept apart from the buttons in use (settings.txt custom.<button>= lines): looking at the
+// other layouts never loses it, and it is the last one in their list (LAYOUT_CUSTOM) once there is one. Any change to a
+// button makes the buttons in use the player's own
+enum { LAYOUT_CUSTOM = PRESET_COUNT };
+const char* presetName(int preset);              // (LAYOUT_CUSTOM, -1: "Your own")
 const char* presetNote(int preset);
-void usePreset(int preset);
-int presetInUse();                               // -1: the player's own
+void usePreset(int preset);                      // (LAYOUT_CUSTOM: the player's own back)
+int presetInUse();                               // a layout, LAYOUT_CUSTOM, or -1: changed and not kept (never, after a change)
+int layoutCount();                               // the layouts to go through: the presets, and the player's own if any
+void keepCustomLayout();                         // the buttons in use become the player's own (after a change to one)
+void bindingsLoaded();                           // after settings.txt: an older file's changed buttons become the player's own
 
 // One of settings.txt's lines ("button.cross=activate,none"); false: not one of these
 bool bindingsRead(const char* line);

@@ -77,13 +77,23 @@ Binding g_bindings[PAD_COUNT] = {
 const char* actName(int act) { return act >= 0 && act < ACT_COUNT ? kActs[act].name : ""; }
 const char* padButtonName(int b) { return b >= 0 && b < PAD_COUNT ? kButtons[b].name : ""; }
 bool actWantsHold(int act) { return act == ACT_ATTACK || act == ACT_JUMP; }
+// The player's own layout, kept whichever layout is in use
+static Binding s_custom[PAD_COUNT];
+static bool s_hasCustom = false;
+
 const char* presetName(int p) { return p >= 0 && p < PRESET_COUNT ? kPresets[p].name : "Your own"; }
-const char* presetNote(int p) { return p >= 0 && p < PRESET_COUNT ? kPresets[p].note : "Changed from a layout"; }
+const char* presetNote(int p)
+{
+	return p >= 0 && p < PRESET_COUNT ? kPresets[p].note : p == LAYOUT_CUSTOM ? "Your own buttons: kept while you look at the others"
+		: "Changed from a layout";
+}
 
 void usePreset(int p)
 {
 	if (p >= 0 && p < PRESET_COUNT)
 		memcpy(g_bindings, kPresets[p].b, sizeof(g_bindings));
+	else if (p == LAYOUT_CUSTOM && s_hasCustom)
+		memcpy(g_bindings, s_custom, sizeof(g_bindings));
 }
 
 int presetInUse()
@@ -91,13 +101,34 @@ int presetInUse()
 	for (int p = 0; p < PRESET_COUNT; p++)
 		if (memcmp(g_bindings, kPresets[p].b, sizeof(g_bindings)) == 0)
 			return p;
+	if (s_hasCustom && memcmp(g_bindings, s_custom, sizeof(g_bindings)) == 0)
+		return LAYOUT_CUSTOM;
 	return -1;
+}
+
+int layoutCount() { return PRESET_COUNT + (s_hasCustom ? 1 : 0); }
+
+void keepCustomLayout()
+{
+	memcpy(s_custom, g_bindings, sizeof(s_custom));
+	s_hasCustom = true;
+}
+
+void bindingsLoaded()
+{
+	if (!s_hasCustom && presetInUse() < 0)
+		keepCustomLayout();
 }
 
 bool bindingsRead(const char* line)
 {
-	if (strncmp(line, "button.", 7) != 0)
+	// (custom.<button>=: the player's own layout; button.<button>=: the buttons in use)
+	const bool custom = strncmp(line, "custom.", 7) == 0;
+	if (strncmp(line, "button.", 7) != 0 && !custom)
 		return false;
+	Binding* into = custom ? s_custom : g_bindings;
+	if (custom)
+		s_hasCustom = true;
 	const char* eq = strchr(line, '=');
 	const char* comma = eq ? strchr(eq, ',') : nullptr;
 	if (!comma)
@@ -110,7 +141,7 @@ bool bindingsRead(const char* line)
 	};
 	for (int b = 0; b < PAD_COUNT; b++)
 		if (strlen(kButtons[b].id) == (size_t)(eq - line - 7) && strncmp(kButtons[b].id, line + 7, eq - line - 7) == 0)
-			g_bindings[b] = { (u8)act(eq + 1, comma - eq - 1), (u8)act(comma + 1, strcspn(comma + 1, "\r\n")) };
+			into[b] = { (u8)act(eq + 1, comma - eq - 1), (u8)act(comma + 1, strcspn(comma + 1, "\r\n")) };
 	return true;
 }
 
@@ -119,6 +150,8 @@ std::string bindingsWrite()
 	std::string s;
 	for (int b = 0; b < PAD_COUNT; b++)
 		s += std::string("button.") + kButtons[b].id + "=" + kActs[g_bindings[b].tap].key + "," + kActs[g_bindings[b].hold].key + "\n";
+	for (int b = 0; s_hasCustom && b < PAD_COUNT; b++)
+		s += std::string("custom.") + kButtons[b].id + "=" + kActs[s_custom[b].tap].key + "," + kActs[s_custom[b].hold].key + "\n";
 	return s;
 }
 

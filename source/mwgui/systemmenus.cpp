@@ -349,8 +349,9 @@ void Session::drawWideButtons(const UiInput& kept)
 		B::text(vx, my - uiLineHeight(0.8f) / 2, 0.8f, on ? B::kBone : B::kGold, presetName(preset), 0);
 		const int d = (on && (in.down & (KEY_RIGHT | KEY_A))) || uiHit(vx + 60, B::kTop, 70, 46) ? 1
 			: (on && (in.down & KEY_LEFT)) || uiHit(vx - 130, B::kTop, 70, 46) ? -1 : 0;
+		// (through the layouts and the player's own, which stays kept: going past it loses nothing)
 		if (d)
-			usePresetNow = preset < 0 ? 0 : (preset + d + PRESET_COUNT) % PRESET_COUNT;
+			usePresetNow = preset < 0 ? 0 : (preset + d + layoutCount()) % layoutCount();
 	}
 	// the buttons in a window of rows that follows the one chosen
 	const float top = B::kTop + 76, rh = 37, h = B::kFoot - top;
@@ -451,6 +452,8 @@ void Session::drawWideButtons(const UiInput& kept)
 		act = (u8)acts[pick];
 		if (c == 0 && actWantsHold(act))
 			g_bindings[b].hold = ACT_NONE;
+		if (presetInUse() < 0 || presetInUse() == LAYOUT_CUSTOM)     // (a change: the player's own now, kept)
+			keepCustomLayout();
 		saveSettings();
 		playSound(-1, "Menu Click");
 	}
