@@ -1,0 +1,20 @@
+# An on-strike enchantment with an area bursts where the blow lands (OpenMW's CastSpell::inflict explodes it at the hit
+# position, the one struck left out: they had it already). Before, only the one struck was touched: the Area Effect
+# Arrows plugin's arrows and any enchanted weapon with an area hit one target. A sword with Fire Damage 30 on touch,
+# 15 ft, strikes a kagouti; the mudcrab a few feet behind it burns too.
+3 0 0 0 0 MSG
+0.3 0 0 0 0 GOD:2
+0.3 0 0 0 0 SEED:1
+0.3 0 0 0 0 TP:-10300:-71300:200:0+HOUR:12
+1 0 0 0 0 HIDEACTORS:3000
+0.3 0 0 0 0 SETSKILL:longblade:100+BOOST:100+FILL
+0.1 0 0 0 0 ADDEFFECT:14:30:30:1:1:-:15
+0.3 0 0 0 0 MAKEITEM:iron_longsword:area_strike:strike
+0.3 0 0 0 0 EQUIPMADE
+1 0 0 0 0 PLACE:kagouti:120
+0.5 0 0 0 0 PLACE:mudcrab:220
+0.3 0 0 0 0 FACE:kagouti
+0.3 0 0 0 0 SNAP:refhealth:mudcrab
+0.8 0 0 0 0 X
+0.5 0 0 0
+0.1 0 0 0 0 EXPECT:refhealth:mudcrab:lt:@-5

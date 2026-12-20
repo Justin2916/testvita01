@@ -539,7 +539,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool castBusy() const { return castPending || castLock > 0.0f || castWait > 0.0f; }
 	void strikeEnchantment(int target, const Object* missile = nullptr);   // the player's weapon's (or arrow's) on-strike enchantment
 	void npcStrikeEnchantment(int attacker, const Object* item);           // an NPC's weapon or arrow on the player
-	void strikeEffects(const SpellDef& en, int target);                    // its hit visual and sound on the one struck (-1 the player)
+	void strikeEffects(const SpellDef& en, int target, int owner = -1);    // its hit visual and sound on the one struck (-1 the player), its area burst there
 	void rechargeItems(float seconds);                                     // enchanted items win charge back over time
 	bool playerShieldsBurn(int attacker);   // the player's elemental shields on an attacker (false: it died)
 	void wearLauncher(const Projectile& p);  // a missed / wall-struck shot wears the bow by 1

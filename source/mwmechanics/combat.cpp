@@ -1112,12 +1112,19 @@ void Session::strikeEnchantment(int target, const Object* missile)
 }
 
 // An on-strike enchantment that lands shows and sounds as a spell's hit on whoever it struck (-1 the player): OpenMW
-// casts it (CastSpell::inflict, playEffects)
-void Session::strikeEffects(const SpellDef& en, int target)
+// casts it (CastSpell::inflict, playEffects). Its touch and target effects with an area then burst where the blow
+// landed, catching those around but not the one struck, who had them already (inflict's World::explodeSpell at the
+// hit position, the target ignored): the Area Effect Arrows plugin's arrows, an enchanted weapon's area. owner: who
+// struck (-1 the player), as areaBurst takes it
+void Session::strikeEffects(const SpellDef& en, int target, int owner)
 {
 	const bool player = target < 0 || target >= (int)w.refs.size();
-	spellVfx(en, 1, player ? w.player.feet : w.refs[target].pos, player ? -1 : target, player ? w.player.yaw : w.refs[target].rot[2]);
+	const float* feet = player ? w.player.feet : w.refs[target].pos;
+	spellVfx(en, 1, feet, player ? -1 : target, player ? w.player.yaw : w.refs[target].rot[2]);
 	playSound(player ? -1 : target, spellSound(en, 2));
+	const float at[3] = { feet[0], feet[1], feet[2] + 60.0f };
+	for (int range = 1; range <= 2; range++)
+		areaBurst(en, range, at, player ? -1 : target, owner);
 }
 
 // An NPC's or creature's enchanted weapon (or arrow) on a blow at the player: its effects land on the player (Reflect
@@ -1134,6 +1141,6 @@ void Session::npcStrikeEnchantment(int ri, const Object* item)
 			applyEffectToActor(ri, e, false, 0.0f, 100.0f, item->name);
 		else
 			applyEffectToPlayer(e, item->name, ri);
-	strikeEffects(sp->second, -1);
+	strikeEffects(sp->second, -1, ri);
 	logf("combat: %s's %s strikes the player with %s", w.refs[ri].id.c_str(), item->id.c_str(), sp->second.id.c_str());
 }
