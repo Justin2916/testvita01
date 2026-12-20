@@ -1,0 +1,104 @@
+# start: Seyda Neen
+# screen: one
+# The Vita's character creation (mwgui/creation.cpp, class.cpp), spellmaking and enchanting, the console and the death screen.
+# For looking at: --shots
+1 0 0 0 0 MSG
+0.3 0 0 0 0 SEED:1+GOD
+0.3 0 0 0 0 HOUR:12
+0.3 0 0 0 0 SCREEN:race
+1 0 0 0
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 Y
+0.3 0 0 0 0 R
+0.3 0 0 0 0 RIGHT
+1 0 0 0
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 EXPECT:screen:none
+0.3 0 0 0 0 SCREEN:classmethod
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 EXPECT:screen:classquiz
+0.3 0 0 0 0 DOWN
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 SCREEN:classlist
+0.3 0 0 0 0 DOWN
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 EXPECT:screen:none
+0.3 0 0 0 0 SCREEN:classcreate
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 DOWN
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 X
+0.3 0 0 0 0 EXPECT:screen:none
+0.3 0 0 0 0 SCREEN:birth
+0.3 0 0 0 0 DOWN
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 EXPECT:screen:none
+0.3 0 0 0 0 SCREEN:review
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 EXPECT:screen:none
+0.1 0 0 0 0 SPELL:argonian_breathing
+0.1 0 0 0 0 SPELL:fire_barrier
+0.1 0 0 0 0 SPELL:lightning_shield
+0.1 0 0 0 0 SPELL:weary
+0.1 0 0 0 0 SPELL:feather
+0.1 0 0 0 0 SPELL:shockball
+0.1 0 0 0 0 SPELL:iron_will
+0.3 0 0 0 0 GIVE:Gold_001:5000
+0.3 0 0 0 0 GOTO:Balmora,_Guild_of_Mages
+4 0 0 0
+0.3 0 0 0 0 SPELLMAKE:estirdalin
+0.5 0 0 0
+0.3 0 0 0 0 EXPECT:screen:spellmake
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 A
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 A
+0.3 0 0 0 0 RIGHT
+0.3 0 0 0 0 A
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 RIGHT
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 EXPECT:makeeffects:eq:2
+0.3 0 0 0 0 B
+0.3 0 0 0 0 LEFT
+0.3 0 0 0 0 UP
+0.3 0 0 0 0 UP
+0.3 0 0 0 0 UP
+0.3 0 0 0 0 UP
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 DOWN
+0.3 0 0 0 0 A
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 SCREEN:none
+0.3 0 0 0 0 ENCHANT
+0.5 0 0 0
+0.3 0 0 0 0 EXPECT:screen:enchant
+0.3 0 0 0 0 A
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 UP
+0.3 0 0 0 0 A
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 B
+0.3 0 0 0 0 SCREEN:none
+0.3 0 0 0 0 SCREEN:console
+0.4 0 0 0 0 SHOT
+0.3 0 0 0 0 SCREEN:none
+0.3 0 0 0 0 SCREEN:death
+0.4 0 0 0 0 SHOT

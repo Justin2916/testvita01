@@ -1,0 +1,58 @@
+// The world's vertices (the Vita's shaders/cell.v.pica and skin.v.pica; what each uniform means is said there). One
+// array, in the order platform/vita/legacygpu.cpp keeps them:
+//   0 projection[4]   4 modelView[4]   8 uvOffset   9 fogVec   10 posOffset   11 posScale   12 uvScale   13 tint
+//   14 lightPos   15 lightColor   16 ambientAdd (w: gamma's exponent)   17 torchVec   18 (stereo 3D's, unused here)
+//   19 lamp, 20 sideLight; or with SKIN the bone palette, three rows a bone
+// Built with SKIN and / or GAMMA defined (legacygpu.cpp worldVertex)
+#ifdef SKIN
+#define UNIFORMS 94
+#else
+#define UNIFORMS 21
+#endif
+
+void main(
+	float4 aPosition,                       // (w: the lamps' brightness on the vertex)
+	float2 aTexcoord,
+	float4 aColor,
+#ifdef SKIN
+	float4 aBones,
+	float4 aWeights,
+#endif
+	uniform float4 u[UNIFORMS],
+	float4 out vPosition : POSITION,
+	float2 out vTexcoord : TEXCOORD0,
+	float2 out vFog : TEXCOORD1,            // the fog, and the torch's reach
+	float4 out vColor : COLOR)
+{
+#ifdef SKIN
+	float4 bind = float4(aPosition.xyz * u[11].xyz, 1.0);
+	float3 blended = float3(0.0, 0.0, 0.0);
+	int4 bone = int4(aBones) * 3 + 19;
+	blended += aWeights.x * float3(dot(u[bone.x], bind), dot(u[bone.x + 1], bind), dot(u[bone.x + 2], bind));
+	blended += aWeights.y * float3(dot(u[bone.y], bind), dot(u[bone.y + 1], bind), dot(u[bone.y + 2], bind));
+	blended += aWeights.z * float3(dot(u[bone.z], bind), dot(u[bone.z + 1], bind), dot(u[bone.z + 2], bind));
+	blended += aWeights.w * float3(dot(u[bone.w], bind), dot(u[bone.w + 1], bind), dot(u[bone.w + 2], bind));
+	float4 p = float4(blended, 1.0);
+#else
+	float4 p = float4(u[10].xyz + aPosition.xyz * u[11].xyz, 1.0);
+#endif
+	float4 eye = float4(dot(u[4], p), dot(u[5], p), dot(u[6], p), dot(u[7], p));
+	float4 clip = float4(dot(u[0], eye), dot(u[1], eye), dot(u[2], eye), dot(u[3], eye));
+	// (the projection's depth runs from -1 near to 0 far: turned round, near is 1 and far 0)
+	vPosition = float4(clip.x, clip.y, -clip.z, clip.w);
+	// (the data's v runs up from the picture's foot, the GPU's down from its top)
+	vTexcoord = float2(u[8].x + aTexcoord.x * u[12].x, 1.0 - (u[8].y + aTexcoord.y * u[12].y));
+	vFog = float2(dot(u[9], eye), 1.0 - dot(u[17], eye));
+
+	float4 color = aColor * u[13];
+#ifndef SKIN
+	float side = max(0.0, aColor.w * 255.0 * u[20].w + u[19].w);
+	color.rgb += aPosition.w * u[19].xyz + side * u[20].xyz;
+#endif
+	float3 toLight = eye.xyz - u[14].xyz;
+	color.rgb += u[16].xyz + u[15].xyz * max(0.0, 1.0 - dot(toLight, toLight) * u[14].w);
+#ifdef GAMMA
+	color.rgb = pow(max(color.rgb, float3(0.001, 0.001, 0.001)), u[16].www);
+#endif
+	vColor = saturate(color);
+}

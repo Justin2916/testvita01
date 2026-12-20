@@ -1,0 +1,3 @@
+GLOBAL: scripts/vwind_golden/global.lua
+NPC: scripts/vwind_golden/npc.lua
+CREATURE: scripts/vwind_golden/creature.lua

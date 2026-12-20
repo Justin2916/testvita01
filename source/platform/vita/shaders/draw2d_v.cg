@@ -1,0 +1,14 @@
+// 2D drawing (platform/vita/draw2d.cpp): positions in screen pixels, top left 0, 0
+void main(
+	float2 aPosition,
+	float2 aTexcoord,
+	float4 aColor,
+	uniform float4 uScreen,                 // 2 / width, 2 / height
+	float4 out vPosition : POSITION,
+	float2 out vTexcoord : TEXCOORD0,
+	float4 out vColor : COLOR)
+{
+	vPosition = float4(aPosition.x * uScreen.x - 1.0, 1.0 - aPosition.y * uScreen.y, 0.5, 1.0);
+	vTexcoord = aTexcoord;
+	vColor = aColor;
+}

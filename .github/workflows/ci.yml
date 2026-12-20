@@ -1,0 +1,48 @@
+name: CI
+
+# What runs here needs no Morrowind data: the Python tools load, the converter's download packs, and the engine compiles
+# for the PC. The real tests (tools/test) need a Morrowind install and are run by hand: a green check here does not mean a
+# change is verified. The Vita build needs VitaSDK (VITA.md) and is made by hand too.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run still going for the older one
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/converter/requirements.txt
+      - run: python -m compileall -q tools
+      - run: python tools/converter/pack.py --to release
+      - name: The download starts on its own
+        run: |
+          unzip -q release/Vita-Wind-Converter.zip -d unpacked
+          python "unpacked/Vita-Wind Converter/tools/converter/app.py" --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vita-Wind-Converter
+          path: release/Vita-Wind-Converter.zip
+
+  native-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt ziglang==0.16.0
+      - run: python tools/test/native/build.py

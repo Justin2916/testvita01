@@ -1,0 +1,644 @@
+// The Vita's other menus, on its whole display: the game menu, the options with the buttons' page, questions and messages, what
+// a chest or a body holds. The tabbed ones are in menus.cpp
+#include <algorithm>
+#include <citro2d.h>
+#include <cmath>
+#include <functional>
+
+#include "components/debug/debuglog.hpp"
+#include "mwbase/session.hpp"
+#include "mwgui/brand.hpp"
+#include "mwgui/savegamedialog.hpp"
+#include "mwgui/windowmanagerimp.hpp"
+#include "mwinput/bindings.hpp"
+#include "mwsound/soundmanagerimp.hpp"
+#include "platform/console.hpp"
+#include "platform/gamma.hpp"
+#include "platform/pad.hpp"
+
+namespace B = Brand;
+
+extern bool g_gyroCalibrate;      // (mwinput/inputmanagerimp.cpp)
+
+// ---- Start
+
+void Session::drawWideGameMenu()
+{
+	const UiInput& in = uiIn();
+	uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.62f));
+	// (save and quit: the word on screen first, then the save, which takes seconds late in a game, then the quit)
+	if (quitSaving)
+	{
+		B::text(B::kW / 2, B::kH / 2 - 20, 1.1f, B::kBone, quitSaving < 0 ? "Game saved. Closing..." : w.game.gmstLabel("snotifymessage4", "Saving..."), 0);
+		if (quitSaving < 0)
+			wantQuit = true;
+		else if (++quitSaving > 2)
+			quitSaving = save() ? -1 : 0;
+		return;
+	}
+	enum { RESUME, QUICKSAVE, SAVES, REST, OPTIONS, QUIT, COUNT };
+	const std::string names[COUNT] = { "Return to game", "Quick save", "Save and load", w.game.gmst("srestmenuxbox", "Rest / Wait"),
+		"Options", "Save and quit" };
+	const bool can = !wantName && pendingMenus.empty();
+	const bool enabled[COUNT] = { true, can, !wantName, restEnabled(), true, can };
+	if (in.down & KEY_DOWN)
+		focus = (focus + 1) % COUNT;
+	if (in.down & KEY_UP)
+		focus = (focus + COUNT - 1) % COUNT;
+	const float mw = 380, mh = 56, x = 84, y = (B::kH - COUNT * mh) / 2;
+	B::plate(0, 0, x + mw + 40, B::kH, 0.66f);
+	uiRect(x + mw + 40, 0, 1, B::kH, B::fade(B::kBronze, 0.8f));
+	int hit = -1;
+	for (int i = 0; i < COUNT; i++)
+		if (B::choice(x, y + i * mh, mw, mh - 6, names[i], "", i == focus, enabled[i]) || (i == focus && enabled[i] && (in.down & KEY_A)))
+			hit = i;
+	// who and where, beside it
+	const float sx = x + mw + 84;
+	B::text(sx, 170, 1.2f, B::kBone, w.stats.name);
+	const ClassDef* c = w.playerClass();
+	B::text(sx, 212, 0.72f, B::kGold, w.game.gmstLabel("slevel", "Level") + " " + std::to_string(w.stats.level) + (c ? " " + c->name : std::string()));
+	B::text(sx, 244, 0.72f, B::kAsh, w.game.cellLabel(w.cellName()));
+	B::text(sx, 270, 0.72f, B::kAsh, dateText());
+	B::hints({ { B::CROSS, "Choose" }, { B::CIRCLE, "Return to game" } }, B::kName);
+	if (hit < 0 && !(in.down & KEY_B))
+		return;
+	playSound(-1, "Menu Click");
+	if (hit == QUIT)
+	{
+		quitSaving = 1;
+		return;
+	}
+	closeScreen();
+	if (hit == QUICKSAVE)
+	{
+		// (save says so itself)
+		if (!save())
+			notify("The game couldn't be saved.");
+	}
+	else if (hit == SAVES)
+	{
+		saveList = savesList(dataDir);
+		openScreen(SCR_SAVES);
+	}
+	else if (hit == REST)
+		openRest(false);
+	else if (hit == OPTIONS)
+		openScreen(SCR_OPTIONS);
+}
+
+// ---- options
+
+void Session::drawWideOptions()
+{
+	static const Screen kTabs[5] = { SCR_OPTIONS, SCR_AUDIO, SCR_DISPLAY, SCR_LOOK, SCR_CONTROLS };
+	int at = 0;
+	while (at < 4 && kTabs[at] != screen)
+		at++;
+	const UiInput kept = uiIn();
+	if (bindingPick >= 0)
+		uiBlock();
+	const int to = B::tabs({ "Game", w.game.gmstLabel("saudio", "Audio"), "Picture", w.game.gmstLabel("scontrols", "Controls"), "Buttons" }, at);
+	if (to >= 0 && to != at)
+	{
+		openScreen(kTabs[to]);
+		uiBlock();
+	}
+	const UiInput& in = uiIn();
+	bool changed = false;
+	if (screen == SCR_CONTROLS)
+	{
+		drawWideButtons(kept);
+		return;
+	}
+	// A setting: its name, what it is now, what it is for. frac 0 to 1: shown as a bar too, which a finger can drag (set)
+	struct Option { std::string name, value, note; std::function<void(int)> step; float frac = -1.0f; std::function<void(float)> set; };
+	std::vector<Option> options;
+	auto number = [&](const std::string& name, const std::string& value, const std::string& note, int& v, int lo, int hi, int by) {
+		Option o = { name, value, note, [&v, lo, hi, by](int d) { v = std::max(lo, std::min(hi, v + d * by)); } };
+		o.frac = (float)(v - lo) / (hi - lo);
+		o.set = [&v, lo, hi, by](float f) { v = lo + (int)roundf(f * (hi - lo) / by) * by; };
+		options.push_back(o);
+	};
+	auto onOff = [](bool on) { return std::string(on ? "On" : "Off"); };
+	auto flag = [&](const std::string& name, bool& v, const std::string& note) {
+		options.push_back({ name, onOff(v), note, [&v](int) { v = !v; } });
+	};
+	char buf[48];
+	if (screen == SCR_OPTIONS)
+	{
+		number(w.game.gmstLabel("sdifficulty", "Difficulty"), std::to_string(difficulty), "0 is Morrowind's own. Above it foes hit harder and take less.", difficulty, -100, 100, 10);
+		options.push_back({ "Combat", combatMode == COMBAT_GBAC ? "Glancing blows" : "Morrowind's", combatMode == COMBAT_GBAC
+			? "A miss glances for half the damage, a strong hit can be critical. The same damage on average."
+			: "Every blow is rolled to hit or miss.", [this](int) { combatMode = combatMode == COMBAT_GBAC ? COMBAT_VANILLA : COMBAT_GBAC; } });
+		flag("Damage numbers", hitIndicators, "What each blow does, by the crosshair.");
+		flag("Best attack", bestAttack, "Always the weapon's best attack. Off: how you move chooses chop, slash or thrust.");
+		flag(w.game.gmstLabel("ssubtitles", "Subtitles"), g_subtitles, "Spoken lines are written out.");
+		number("HUD size", std::to_string(g_picture.hud) + "%", "The bars, the weapon and spell, and the map while you play.", g_picture.hud, kHudMinPct, kHudMaxPct, 10);
+		flag("Minimap", g_picture.minimap, "The map in the corner while you play.");
+		options.push_back({ "Performance", onOff(g_picture.stats > 0), "The frame rate and the memory left, along the top.", [](int) { g_picture.stats = g_picture.stats <= 0; } });
+	}
+	else if (screen == SCR_AUDIO)
+	{
+		number(w.game.gmstLabel("seffects", "Effects"), std::to_string(effectsVolume) + "%", "Voices, steps, weapons, weather.", effectsVolume, 0, 100, 5);
+		number(w.game.gmstLabel("smusic", "Music"), std::to_string(musicVolume) + "%", "", musicVolume, 0, 100, 5);
+	}
+	else if (screen == SCR_DISPLAY)
+	{
+		PictureDials& d = g_picture;
+		auto percent = [](int v) { return std::to_string(v) + "%"; };
+		// (view, small things, people, motion)
+		static const struct { const char* name; int v[4]; } kQuality[5] = { { "Light", { 100, 100, 100, 0 } },
+			{ "Balanced", { 140, 150, 150, 1 } }, { "High", { 200, 200, 200, 1 } }, { "Very high", { 300, 300, 300, 2 } },
+			{ "Ultra", { 600, 300, 300, 2 } } };
+		int q = -1;
+		for (int k = 0; k < 5; k++)
+			if (d.view == kQuality[k].v[0] && d.detail == kQuality[k].v[1] && d.people == kQuality[k].v[2] && d.motion == kQuality[k].v[3])
+				q = k;
+		options.push_back({ "Quality", q < 0 ? "Custom" : kQuality[q].name, "Sets the four below it. Light is the fastest.", [&d, q](int by) {
+			const int* v = kQuality[q < 0 ? 3 : std::max(0, std::min(4, q + by))].v;
+			d.view = v[0], d.detail = v[1], d.people = v[2], d.motion = v[3];
+		} });
+		number("View distance", percent(d.view), "How far you see outdoors. 100% is Morrowind's own farthest.", d.view, kViewMinPct, kViewMaxPct, 20);
+		number("Small things", percent(d.detail), "How far off plants, crates and the like are drawn.", d.detail, kDetailMinPct, kDetailMaxPct, 25);
+		number("People", percent(d.people), "How far off people are drawn, and drawn in full.", d.people, kPeopleMinPct, kPeopleMaxPct, 25);
+		static const char* kMotion[3] = { "Light", "Smooth", "Smoothest" };
+		options.push_back({ "People's movement", kMotion[d.motion], "How often each person in view is animated.", [&d](int by) { d.motion = (d.motion + by + 3) % 3; } });
+		// (of its own, not one of Quality's: what it costs is out of proportion to the rest)
+		options.push_back({ "Far detail", d.scenery == 0 ? "Off" : d.scenery == 1 ? "One cell further" : "Two cells further",
+			"Far land and buildings in full, not simplified. Costs a lot of speed.", [&d](int by) { d.scenery = (d.scenery + by + kSceneryMax + 1) % (kSceneryMax + 1); } });
+		options.push_back({ "Keep it smooth", viewMode != VIEW_AUTO ? "Off" : d.aim >= 60 ? "60 a second" : "30 a second",
+			viewMode == VIEW_AUTO ? d.scenery ? "Far detail goes first while the game runs slower than this, then the view closes in."
+				: "The view closes in while the game runs slower than this." : "The view stays as set, however slow.", [this, &d](int by) {
+				const int at = ((viewMode != VIEW_AUTO ? 0 : d.aim >= 60 ? 2 : 1) + by + 3) % 3;
+				viewMode = at ? VIEW_AUTO : VIEW_MAX;
+				d.aim = at == 1 ? 30 : 60;
+			} });
+		options.push_back({ "Antialiasing", d.antialias == 4 ? "4x" : d.antialias == 2 ? "2x" : "Off", "Smooths edges. Changes when Vita-Wind next starts.",
+			[&d](int by) { const int at = ((d.antialias == 4 ? 2 : d.antialias == 2 ? 1 : 0) + by + 3) % 3; d.antialias = at * 2; } });
+		snprintf(buf, sizeof(buf), "%.2f", g_gammaPct / 100.0f);
+		number("Brightness", buf, "1.00 is Morrowind's own. Higher helps in daylight.", g_gammaPct, kGammaMinPct, kGammaMaxPct, kGammaStepPct);
+	}
+	else
+	{
+		snprintf(buf, sizeof(buf), "%.2fx", g_lookSpeed / 100.0f);
+		number("Look speed", buf, "How fast the right stick turns the view.", g_lookSpeed, kLookMinPct, kLookMaxPct, kLookStepPct);
+		number("Stick dead zone", std::to_string(g_stickZonePct) + "%", "Raise it if the view or your character drifts with the sticks at rest.",
+			g_stickZonePct, kStickZoneMinPct, kStickZoneMaxPct, kStickZoneStepPct);
+		number("Gyro aim", g_gyroAim > 0 ? std::to_string(g_gyroAim) + "%" : "Off", g_gyroAim > 0 ? "Turn the Vita to aim. Lay it down and press Triangle if the view drifts."
+			: "Aim by turning the Vita, along with the right stick.", g_gyroAim, 0, 300, 25);
+		flag("Invert look", g_invertY, g_invertY ? "Pushing up looks down." : "Pushing up looks up.");
+	}
+	const int n = (int)options.size();
+	focus = std::max(0, std::min(focus, n - 1));
+	if (in.down & KEY_DOWN)
+		focus = (focus + 1) % n;
+	if (in.down & KEY_UP)
+		focus = (focus + n - 1) % n;
+	const float x = 130, w0 = B::kW - 2 * x, rh = n > 6 ? 42 : 52, y = B::kTop + (n > 6 ? 2 : 14);
+	for (int i = 0; i < n; i++)
+	{
+		Option& o = options[i];
+		const float ry = y + i * rh;
+		const bool on = i == focus;
+		if (B::choice(x, ry, w0, rh - 6, o.name, "", on))
+			focus = i;
+		const float vx = x + w0 - 170;
+		int d = 0;
+		if (on && (in.down & (KEY_RIGHT | KEY_A)) && (o.frac < 0.0f || (in.down & KEY_RIGHT)))
+			d = 1;
+		if (on && (in.down & KEY_LEFT))
+			d = -1;
+		// the arrows either side of it
+		const u32 ac = on ? B::kGold : B::fade(B::kAsh, 0.5f);
+		const float my = ry + rh / 2 - 3;
+		C2D_DrawTriangle(vx - 106, my, ac, vx - 94, my - 8, ac, vx - 94, my + 8, ac, 0.5f);
+		C2D_DrawTriangle(vx + 106, my, ac, vx + 94, my + 8, ac, vx + 94, my - 8, ac, 0.5f);
+		if (uiHit(vx - 126, ry, 56, rh - 6))
+			d = -1, focus = i;
+		if (uiHit(vx + 70, ry, 56, rh - 6))
+			d = 1, focus = i;
+		B::text(vx, my - uiLineHeight(0.8f) / 2 - (o.frac >= 0.0f ? 4 : 0), 0.8f, on ? B::kBone : B::kGold, o.value, 0);
+		if (o.frac >= 0.0f)
+		{
+			uiRect(vx - 80, ry + rh - 15, 160, 4, B::fade(B::kAsh, 0.28f));
+			uiRect(vx - 80, ry + rh - 15, 160 * o.frac, 4, on ? B::kGold : B::kBronze);
+			if (in.touching && in.touchY >= ry && in.touchY < ry + rh - 6 && in.touchX >= vx - 80 && in.touchX <= vx + 80)
+			{
+				focus = i;
+				o.set((in.touchX - (vx - 80)) / 160.0f);
+				changed = true;
+			}
+		}
+		if (d)
+		{
+			o.step(d);
+			changed = true;
+			playSound(-1, "Menu Click");
+		}
+	}
+	const float ny = y + n * rh + (n > 6 ? 8 : 18);
+	for (size_t i = 0; i < 2; i++)
+	{
+		std::vector<std::string> lines = uiWrap(options[focus].note, w0 - 40, 0.68f);
+		if (i < lines.size())
+			B::text(x + 20, ny + i * uiLineHeight(0.68f), 0.68f, B::kAsh, lines[i]);
+	}
+	if (screen == SCR_DISPLAY && focus == n - 1)
+		for (int i = 0; i < 16; i++)
+		{
+			// dark to light, as the brightness now shows it
+			const int c = (int)(powf(i / 15.0f, 1.0f / gammaValue()) * 255.0f + 0.5f);
+			uiRect(x + 20 + i * (w0 - 40) / 16, ny + 28, (w0 - 40) / 16 + 1, 18, C2D_Color32(c, c, c, 255));
+		}
+	B::hints({ { B::SQUARE, "Defaults" }, { B::TRIANGLE, screen == SCR_OPTIONS ? "Console" : screen == SCR_LOOK && g_gyroAim > 0 ? "Calibrate" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } });
+	if (in.down & KEY_Y)
+	{
+		if (screen == SCR_OPTIONS)
+			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, g_subtitles = true, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
+		else if (screen == SCR_AUDIO)
+			effectsVolume = musicVolume = 100;
+		else if (screen == SCR_DISPLAY)
+		{
+			const PictureDials was = g_picture;
+			g_gammaPct = 100, viewMode = VIEW_AUTO;
+			g_picture = PictureDials();
+			g_picture.hud = was.hud, g_picture.minimap = was.minimap, g_picture.stats = was.stats;      // (the Game page's)
+		}
+		else
+			g_lookSpeed = kLookDefaultPct, g_stickZonePct = kStickZoneDefaultPct, g_invertY = false, g_gyroAim = 0;
+		changed = true;
+	}
+	if (changed)
+	{
+		audioSetScales(effectsVolume / 100.0f, musicVolume / 100.0f);
+		if (screen == SCR_DISPLAY)
+		{
+			pictureApply();
+			viewScale = viewDrawn = g_profile.viewScaleMax;
+		}
+		saveSettings();
+	}
+	if (screen == SCR_LOOK && g_gyroAim > 0 && (in.down & KEY_X))
+		g_gyroCalibrate = true;
+	else if (screen == SCR_OPTIONS && (in.down & KEY_X))
+	{
+		if (target >= 0)
+			console.selected = target;
+		closeScreen();
+		consoleBack = 0.0f;
+		openScreen(SCR_CONSOLE);
+	}
+	else if (in.down & KEY_B)
+		closeScreen();
+}
+
+// What each button does, tapped and held: a layout to start from, then any of them changed. focus: 0 the layout, then the
+// buttons' rows; list2.selected: the column (0 tapped, 1 held)
+void Session::drawWideButtons(const UiInput& kept)
+{
+	const UiInput& in = uiIn();
+	const int n = PAD_COUNT + 1;
+	int& column = bindingColumn;
+	if (in.down & KEY_DOWN)
+		focus = (focus + 1) % n;
+	if (in.down & KEY_UP)
+		focus = (focus + n - 1) % n;
+	const int preset = presetInUse();
+	int usePresetNow = -1;
+	const float x = 90, w0 = B::kW - 2 * x;
+	{
+		const bool on = focus == 0;
+		if (B::choice(x, B::kTop, w0, 46, "Layout", "", on))
+			focus = 0;
+		const float vx = x + w0 - 170, my = B::kTop + 23;
+		const u32 ac = on ? B::kGold : B::fade(B::kAsh, 0.5f);
+		C2D_DrawTriangle(vx - 106, my, ac, vx - 94, my - 8, ac, vx - 94, my + 8, ac, 0.5f);
+		C2D_DrawTriangle(vx + 106, my, ac, vx + 94, my + 8, ac, vx + 94, my - 8, ac, 0.5f);
+		B::text(vx, my - uiLineHeight(0.8f) / 2, 0.8f, on ? B::kBone : B::kGold, presetName(preset), 0);
+		const int d = (on && (in.down & (KEY_RIGHT | KEY_A))) || uiHit(vx + 60, B::kTop, 70, 46) ? 1
+			: (on && (in.down & KEY_LEFT)) || uiHit(vx - 130, B::kTop, 70, 46) ? -1 : 0;
+		if (d)
+			usePresetNow = preset < 0 ? 0 : (preset + d + PRESET_COUNT) % PRESET_COUNT;
+	}
+	// the buttons in a window of rows that follows the one chosen
+	const float top = B::kTop + 76, rh = 37, h = B::kFoot - top;
+	const int fits = (int)(h / rh);
+	bindingTop = std::max(0, std::min(bindingTop, PAD_COUNT - fits));
+	if (focus > 0)
+		bindingTop = std::max(focus - fits, std::min(bindingTop, focus - 1));
+	const float cx[2] = { x + 260, x + 520 };
+	B::text(cx[0] + 12, top - 24, 0.6f, B::kAsh, "Tap");
+	B::text(cx[1] + 12, top - 24, 0.6f, B::kAsh, "Hold");
+	if (focus > 0 && (in.down & (KEY_LEFT | KEY_RIGHT)))
+		column = 1 - column;
+	for (int r = 0; r < fits && bindingTop + r < PAD_COUNT; r++)
+	{
+		const int b = bindingTop + r;
+		const bool on = focus == b + 1;
+		const float ry = top + r * rh;
+		if (on)
+			uiRect(x, ry, w0, rh - 3, B::fade(B::kBronze, 0.22f));
+		float tx = x + 14;
+		if (b <= PAD_TRIANGLE)
+		{
+			static const B::Button kGlyph[4] = { B::CROSS, B::CIRCLE, B::SQUARE, B::TRIANGLE };
+			B::button(kGlyph[b], tx + 11, ry + rh / 2 - 2, 11);
+			tx += 34;
+		}
+		B::text(tx, ry + rh / 2 - 2 - uiLineHeight(0.7f) / 2, 0.7f, on ? B::kBone : B::kGold, padButtonName(b));
+		for (int c = 0; c < 2; c++)
+		{
+			const bool fixed = c == 1 && actWantsHold(g_bindings[b].tap);       // (attacking and jumping need the button whole)
+			const int act = c ? g_bindings[b].hold : g_bindings[b].tap;
+			const bool here = on && column == c;
+			uiRect(cx[c], ry + 1, 250, rh - 5, here ? B::fade(B::kBronze, 0.75f) : B::fade(B::kNight, 0.55f));
+			B::text(cx[c] + 12, ry + rh / 2 - 2 - uiLineHeight(0.66f) / 2, 0.66f, fixed || act == ACT_NONE ? B::fade(B::kAsh, 0.6f) : here ? B::kBone : B::kGold,
+				fixed ? "-" : act == ACT_NONE ? "Nothing" : actName(act));
+			if (uiHit(cx[c], ry, 250, rh - 2))
+			{
+				focus = b + 1;
+				column = c;
+				if (!fixed)
+					bindingPick = b * 2 + c;
+			}
+		}
+		if (on && (in.down & KEY_A) && !(column == 1 && actWantsHold(g_bindings[b].tap)))
+			bindingPick = b * 2 + column;
+	}
+	B::scrollbar(x + w0 + 6, top, fits * rh, bindingTop * rh, PAD_COUNT * rh);
+	// (a layout without these can't be played)
+	const char* missing = buttonFor(ACT_ACTIVATE) == PAD_COUNT ? "No button activates things" : buttonFor(ACT_MENU) == PAD_COUNT ? "No button opens the menus"
+		: buttonFor(ACT_ATTACK) == PAD_COUNT ? "No button attacks" : nullptr;
+	B::hints({ { B::CROSS, focus ? "Change" : "Next layout" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } }, missing ? missing : focus ? "Start is always the game menu" : presetNote(preset));
+	if (usePresetNow >= 0)
+	{
+		usePreset(usePresetNow);
+		saveSettings();
+		playSound(-1, "Menu Click");
+	}
+	if (bindingPick < 0)
+	{
+		if (in.down & KEY_B)
+			closeScreen();
+		else if (in.down & KEY_A)
+			uiBlock();
+		return;
+	}
+	// ---- what it should do
+	const int b = bindingPick / 2, c = bindingPick % 2;
+	u8& act = c ? g_bindings[b].hold : g_bindings[b].tap;
+	if (bindingOpened != bindingPick)
+	{
+		bindingOpened = bindingPick;
+		bindingList = UiList();
+		bindingList.selected = act;
+		uiBlock();
+	}
+	else
+		uiRestore(kept);
+	uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.66f));
+	const float lx = B::kW / 2 - 220, lw = 440;
+	uiRect(lx, 40, lw, B::kH - 100, B::kNight);
+	uiFrame(lx, 40, lw, B::kH - 100, "menu_thin_border", col::border);
+	B::text(B::kW / 2, 52, 0.86f, B::kBone, std::string(padButtonName(b)) + (c ? ", held" : ", tapped"), 0);
+	std::vector<B::Row> rows;
+	std::vector<int> acts;
+	for (int a = 0; a < ACT_COUNT; a++)
+	{
+		if (c == 1 && actWantsHold(a))
+			continue;
+		bool held;
+		const int on = a == ACT_NONE ? PAD_COUNT : buttonFor(a, &held);
+		rows.push_back({ actName(a), on == PAD_COUNT ? "" : std::string(held ? "hold " : "") + padButtonName(on), -1, a == act });
+		acts.push_back(a);
+	}
+	const int pick = B::rows(bindingList, lx + 10, 90, lw - 24, B::kH - 160, 40, rows, true);
+	B::hints({ { B::CROSS, "Choose" }, { B::CIRCLE, w.game.gmst("sback", "Back") } });
+	if (pick >= 0)
+	{
+		act = (u8)acts[pick];
+		if (c == 0 && actWantsHold(act))
+			g_bindings[b].hold = ACT_NONE;
+		saveSettings();
+		playSound(-1, "Menu Click");
+	}
+	if (pick >= 0 || (uiIn().down & KEY_B))
+		bindingPick = bindingOpened = -1;
+}
+
+// ---- a message, or a question the game asks
+
+void Session::drawWideMessage()
+{
+	MessageState& m = messages.front();
+	const UiInput& in = uiIn();
+	const int n = (int)m.buttons.size();
+	if (m.text != messageShown)
+	{
+		messageShown = m.text;
+		messageScroll = UiScroll();
+	}
+	uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.45f));
+	const float bw = 620, scale = 0.80f, lh = uiLineHeight(scale), rh = 42;
+	std::vector<std::string> lines = uiWrap(m.text, bw - 60, scale);
+	const float most = B::kH - 110 - n * rh, th = std::min(most, lines.size() * lh), h = th + n * rh + 52;
+	const float x = (B::kW - bw) / 2, y = (B::kH - h) / 2;
+	uiRect(x, y, bw, h, B::fade(B::kNight, 0.96f));
+	uiFrame(x, y, bw, h, "menu_thin_border", col::border);
+	if (in.touching && in.touchY > y && in.touchY < y + 20 + th)
+		messageScroll.scroll -= in.dragDY;
+	messageScroll.scroll = std::clamp(messageScroll.scroll + uiStickScroll() * 2.0f, 0.0f, std::max(0.0f, lines.size() * lh - th));
+	C2D_Clip(x, y + 20, bw, th);
+	for (size_t i = 0; i < lines.size(); i++)
+		B::text(x + 30, y + 20 + i * lh - messageScroll.scroll, scale, B::kBone, lines[i]);
+	C2D_ClipOff();
+	B::scrollbar(x + bw - 16, y + 20, th, messageScroll.scroll, lines.size() * lh);
+	messageTop = (int)(messageScroll.scroll / lh);
+	messageLeft = std::max(0, (int)lines.size() - messageTop - (int)(th / lh));
+	if (n > 0)
+	{
+		if (in.down & (KEY_DOWN | KEY_RIGHT))
+			focus = (focus + 1) % n;
+		if (in.down & (KEY_UP | KEY_LEFT))
+			focus = (focus + n - 1) % n;
+		focus = std::min(focus, n - 1);
+	}
+	int hit = -1;
+	for (int i = 0; i < n; i++)
+		if (B::choice(x + 20, y + 34 + th + i * rh, bw - 40, rh - 4, m.buttons[i], "", i == focus) || (i == focus && (in.down & KEY_A)))
+			hit = i;
+	if (hit < 0)
+		return;
+	playSound(-1, "Menu Click");
+	if (m.fromScript)
+		buttonPressed = hit;
+	messages.erase(messages.begin());
+	focus = 0;
+	uiConsume(~0u);
+}
+
+// ---- what something holds, beside what one carries
+
+void Session::drawWideContainer()
+{
+	Ref& c = w.refs[containerRef];
+	const UiInput kept = uiIn();
+	if (companionSharing && companionWarning)
+		uiBlock();
+	const UiInput& in = uiIn();
+	const bool canPut = !pickpocketing;
+	std::string load;
+	if (c.recType == REC_CONT && c.obj && c.obj->capacity > 0.0f)
+	{
+		float weight = 0.0f;
+		for (auto& e : c.contents)
+			if (const Object* eo = w.game.object(e.second))
+				weight += eo->weight * stockCount(e.first);
+		load = std::to_string((int)weight) + " / " + std::to_string((int)c.obj->capacity);
+	}
+	float* profit = companionSharing ? companionProfitOf(containerRef) : nullptr;
+	if (profit)
+		load = w.game.gmst("sprofitvalue", "Profit:") + " " + std::to_string((int)*profit);
+	uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.72f));
+	std::vector<int> theirs, mine;
+	std::vector<UiGridItem> cells[2];
+	for (size_t i = 0; i < c.contents.size(); i++)
+		theirs.push_back((int)i);
+	sortListed(w.game, theirs, [&](int i) { return ItemListed{ w.game.object(c.contents[i].second), false, c.contents[i].condition, c.contents[i].charge }; });
+	for (int i : theirs)
+		cells[0].push_back(gridItem(w.game.object(c.contents[i].second), c.contents[i].second, stockCount(c.contents[i].first), false));
+	for (size_t i = 0; i < w.inventory.size(); i++)
+		mine.push_back((int)i);
+	sortListed(w.game, mine, [&](int i) { return ItemListed{ w.game.object(w.inventory[i].id), w.inventory[i].equipped, w.inventory[i].condition, w.inventory[i].charge }; });
+	for (int i : mine)
+		cells[1].push_back(gridItem(w.game.object(w.inventory[i].id), w.inventory[i].id, w.inventory[i].count, w.inventory[i].equipped));
+	// L and R, or the D-pad past the edge between them, go from one side to the other
+	const int cols = 4;
+	const float cell = 70, gw = cols * cell, gy = 76, gh = 280, xs[2] = { 24, B::kW - 24 - gw - 8 };
+	UiGrid& other = containerGrid[containerPutting ? 0 : 1];
+	const int now = containerPutting ? 1 : 0;
+	if (canPut && ((in.down & (KEY_L | KEY_R)) || (!now && (in.down & KEY_RIGHT) && (grid.selected % cols == cols - 1 || grid.selected + 1 >= (int)cells[0].size()))
+		|| (now && (in.down & KEY_LEFT) && grid.selected % cols == 0)))
+	{
+		containerGrid[now] = grid;
+		grid = other;
+		containerPutting = !containerPutting;
+		uiConsume(KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT);
+		playSound(-1, "Menu Click");
+	}
+	const std::string titles[2] = { c.obj ? c.obj->name.str() : c.actor >= 0 ? w.game.actors[c.actor].name.str() : c.id.str(), w.game.gmst("sinventory", "Inventory") };
+	int picked = -1, side = containerPutting ? 1 : 0;
+	for (int s = 0; s < (canPut ? 2 : 1); s++)
+	{
+		const bool on = s == side;
+		B::text(xs[s], 30, 0.92f, on ? B::kBone : B::kAsh, titles[s]);
+		uiRect(xs[s], 62, gw, on ? 2 : 1, on ? B::kGold : B::fade(B::kBronze, 0.6f));
+		UiGrid& g = on ? grid : containerGrid[s];
+		const int was = g.selected;
+		const int pick = B::grid(g, xs[s], gy, gw, gh, cell, cells[s], on);
+		if (cells[s].empty())
+			B::text(xs[s] + gw / 2, gy + 90, 0.76f, B::kAsh, s ? "Nothing" : "Empty", 0);
+		if (on)
+			picked = pick;
+		else if (pick >= 0 || g.selected != was)
+		{
+			// (touched on the other side: that side it is now)
+			containerGrid[side] = grid;
+			grid = g;
+			containerPutting = s == 1;
+			picked = -1;
+			side = s;
+			break;
+		}
+	}
+	if (!load.empty())
+		B::text(xs[0] + gw, 36, 0.62f, B::kAsh, load, 1);
+	// ---- the one chosen, between them
+	const Object* shown = nullptr;
+	InventoryItem state = { "", 0, false };
+	if (side == 1 && grid.selected >= 0 && grid.selected < (int)mine.size())
+	{
+		state = w.inventory[mine[grid.selected]];
+		shown = w.game.object(state.id);
+	}
+	else if (side == 0 && grid.selected >= 0 && grid.selected < (int)theirs.size())
+	{
+		const ContentItem& e = c.contents[theirs[grid.selected]];
+		state = { lower(e.second), stockCount(e.first), false, e.condition, e.soul, e.charge };
+		shown = w.game.object(e.second);
+	}
+	itemTip(shown, &state);
+	drawTipCard(xs[0] + gw + 24, gy, canPut ? xs[1] - xs[0] - gw - 48 : 580, 412, shown ? shown->iconIx : -1);
+	const bool corpse = (c.recType == REC_NPC_ || c.recType == REC_CREA) && c.dead;
+	B::hints({ { B::CROSS, shown ? (side ? "Put in" : w.game.gmst("stake", "Take")) : "" }, { B::TRIANGLE, c.contents.empty() ? "" : w.game.gmst("stakeall", "Take All") },
+		{ B::SQUARE, corpse ? w.game.gmst("sdisposeofcorpse", "Dispose of Corpse") : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } },
+		std::to_string((int)ceilf(w.encumbrance() - 0.001f)) + " / " + std::to_string((int)(w.game.gmstf("fencumbrancestrmult", 5.0f) * w.stats.attributes[ATTR_STRENGTH])));
+	if (companionSharing && companionWarning)
+	{
+		uiRestore(kept);
+		const int answer = wideConfirm(w.game.gmst("scompanionwarningmessage", "Your mercenary is poorer now than when he contracted with you.  Your mercenary will "
+			"quit if you do not give him gold or goods to bring his Profit to a positive value."), w.game.gmst("scompanionwarningbuttonone", "Let the mercenary quit."), "Go back");
+		if (answer == 1)
+		{
+			companionWarning = companionSharing = false;
+			screen = SCR_DIALOGUE;
+			closeScreen();
+		}
+		else if (answer == 0)
+			companionWarning = false;
+		return;
+	}
+	if ((in.down & KEY_Y) && corpse)
+	{
+		if (c.obj && !c.obj->script.empty())
+			notify(w.game.gmst("sdisposecorpsefail", "You can not remove this corpse"));
+		else
+		{
+			w.setEnabled(containerRef, false);
+			closeScreen();
+		}
+		return;
+	}
+	if (picked >= 0 && side == 1 && picked < (int)mine.size())
+		containerPut(mine[picked]);
+	else if (picked >= 0 && side == 0 && picked < (int)theirs.size())
+		containerPick(theirs[picked]);
+	else if ((in.down & KEY_X) && !c.contents.empty())
+		while (screen == SCR_CONTAINER && containerRef >= 0 && !w.refs[containerRef].contents.empty() && containerPick(0))
+			;
+	else if (in.down & KEY_B)
+	{
+		if (companionSharing)
+			companionShareClose();
+		else
+		{
+			if (c.recType == REC_CONT && (!c.obj || !c.obj->organic))
+				playSound(-1, "chest close");
+			closeScreen();
+		}
+	}
+}
+
+// One thing out of it; out of a living pocket a roll each time, harder the more it is worth. False: caught, it is all over
+bool Session::containerPick(int i)
+{
+	Ref& c = w.refs[containerRef];
+	if (pickpocketing)
+	{
+		const Object* o = w.game.object(c.contents[i].second);
+		const float value = o ? (float)(o->value * stockCount(c.contents[i].first)) : 0.0f;
+		if (pickpocketCaught(10.0f * w.game.gmstf("fpickpocketmod", 0.3f) * value))
+		{
+			logf("pickpocket: caught taking %s from %s", c.contents[i].second.c_str(), c.id.c_str());
+			say(containerRef, "", w.game.gmst("scaughtstealingmessage", "Hey he's stealing my stuff!"));
+			crimeSeen(CRIME_PICKPOCKET, 0, containerRef), reportCrime(containerRef, (int)w.game.gmstf("icrimepickpocket", 25));
+			pickpocketing = false;
+			closeScreen();
+			return false;
+		}
+		w.markStolen(c.contents[i].second, stockCount(c.contents[i].first), c.idLower);
+		useSkill(19, 1);
+	}
+	containerTake(i, !pickpocketing);
+	return true;
+}

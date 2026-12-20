@@ -1,0 +1,3 @@
+GLOBAL: scripts/vwind_pf/global.lua
+PLAYER: scripts/vwind_pf/player.lua
+NPC, CREATURE: scripts/vwind_pf/actor.lua

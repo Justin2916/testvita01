@@ -1,0 +1,12 @@
+// The UI's pieces: the picture's colour moved towards the piece's by vBlend (0 to 1), its alpha times the piece's. vBlend
+// 2: the colour alone, whatever texture is bound (so plain rectangles don't break a run of pictures)
+float4 main(
+	float2 vTexcoord : TEXCOORD0,
+	float vBlend : TEXCOORD1,
+	float4 vColor : COLOR,
+	uniform sampler2D uTexture)
+{
+	float4 t = tex2D(uTexture, vTexcoord);
+	float plain = saturate(vBlend - 1.0);
+	return float4(lerp(t.rgb, vColor.rgb, saturate(vBlend)), lerp(t.a, 1.0, plain) * vColor.a);
+}
