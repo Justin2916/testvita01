@@ -17,8 +17,13 @@ PadTouch s_touch = {};
 // Front panel: 1920 x 1088 in the panel's units. Until the game draws its bottom screen on the Vita the whole panel stands
 // for it (platform/display.hpp)
 const int kFrontW = 1920, kFrontH = 1088;
-// Rear panel: its left and right halves are ZL and ZR (the Vita has no second pair of shoulder buttons)
-const int kRearW = 1920;
+// Rear panel: its left and right halves are ZL and ZR (the Vita has no second pair of shoulder buttons). Its active
+// area, read from the system at start (the back panel's y runs about 108 to 889, not from 0); only a touch inside the
+// part of it the player chose counts (padRearCounts)
+int s_rearX0 = 0, s_rearY0 = 108, s_rearX1 = 1919, s_rearY1 = 889;
+const int kRearMost = 4;
+float s_rearXs[kRearMost], s_rearYs[kRearMost];
+int s_rearN = 0;
 
 // A stick's 0..255 (128 centred, down positive) as the 3DS's +-150 (up positive)
 s16 axis(int v, bool flip)
@@ -48,6 +53,13 @@ void padInit()
 	sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
 	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
 	sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
+	SceTouchPanelInfo info;
+	memset(&info, 0, sizeof(info));
+	if (sceTouchGetPanelInfo(SCE_TOUCH_PORT_BACK, &info) >= 0 && info.maxAaX > info.minAaX && info.maxAaY > info.minAaY)
+	{
+		s_rearX0 = info.minAaX, s_rearY0 = info.minAaY, s_rearX1 = info.maxAaX, s_rearY1 = info.maxAaY;
+		logf("pad: rear panel %d,%d to %d,%d", s_rearX0, s_rearY0, s_rearX1, s_rearY1);
+	}
 }
 
 void padScan()
@@ -91,8 +103,17 @@ void padScan()
 			held |= KEY_TOUCH;
 		}
 	}
+	// (the panel's x runs left to right as seen from the front, as its halves' ZL and ZR)
+	s_rearN = 0;
 	for (unsigned i = 0; i < back.reportNum && i < SCE_TOUCH_MAX_REPORT; i++)
-		held |= back.report[i].x < kRearW / 2 ? KEY_ZL : KEY_ZR;
+	{
+		const float x = (float)(back.report[i].x - s_rearX0) / (s_rearX1 - s_rearX0);
+		const float y = (float)(back.report[i].y - s_rearY0) / (s_rearY1 - s_rearY0);
+		if (s_rearN < kRearMost)
+			s_rearXs[s_rearN] = x, s_rearYs[s_rearN] = y, s_rearN++;
+		if (padRearCounts(x, y))
+			held |= x < 0.5f ? KEY_ZL : KEY_ZR;
+	}
 
 	s_down = held & ~s_held;
 	s_up = s_held & ~held;
@@ -105,6 +126,13 @@ u32 padUp() { return s_up; }
 PadStick padLeftStick() { return s_left; }
 PadStick padRightStick() { return s_right; }
 PadTouch padTouch() { return s_touch; }
+int padRearTouches(float* xs, float* ys, int most)
+{
+	int n = 0;
+	for (; n < s_rearN && n < most; n++)
+		xs[n] = s_rearXs[n], ys[n] = s_rearYs[n];
+	return n;
+}
 
 // The motion sensors in the frame the game's gyro aim was made for (gyroPlayerSpace, mwworld/player.hpp): [0] about the
 // console's left-right axis, [1] about the one out of the screen, [2] about the one through its top edge. The Vita's own: x

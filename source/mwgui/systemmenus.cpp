@@ -124,6 +124,7 @@ void Session::drawWideOptions()
 		options.push_back({ name, onOff(v), note, [&v](int) { v = !v; } });
 	};
 	char buf[48];
+	int rearFirst = -1;                  // (the rear pad's two rows, on the Controls page)
 	if (screen == SCR_OPTIONS)
 	{
 		number(w.game.gmstLabel("sdifficulty", "Difficulty"), std::to_string(difficulty), "0 is Morrowind's own. Above it foes hit harder and take less.", difficulty, -100, 100, 10);
@@ -134,6 +135,8 @@ void Session::drawWideOptions()
 		flag("Best attack", bestAttack, "Always the weapon's best attack. Off: how you move chooses chop, slash or thrust.");
 		flag(w.game.gmstLabel("ssubtitles", "Subtitles"), g_subtitles, "Spoken lines are written out.");
 		number("HUD size", std::to_string(g_picture.hud) + "%", "The bars, the weapon and spell, and the map while you play.", g_picture.hud, kHudMinPct, kHudMaxPct, 10);
+		number("Text size", std::to_string(g_textSizePct) + "%", "What people say, the subtitles and the message boxes.", g_textSizePct,
+			kTextSizeMinPct, kTextSizeMaxPct, kTextSizeStepPct);
 		flag("Minimap", g_picture.minimap, "The map in the corner while you play.");
 		options.push_back({ "Performance", onOff(g_picture.stats > 0), "The frame rate and the memory left, along the top.", [](int) { g_picture.stats = g_picture.stats <= 0; } });
 	}
@@ -187,6 +190,14 @@ void Session::drawWideOptions()
 		number("Gyro aim", g_gyroAim > 0 ? std::to_string(g_gyroAim) + "%" : "Off", g_gyroAim > 0 ? "Turn the Vita to aim. Lay it down and press Triangle if the view drifts."
 			: "Aim by turning the Vita, along with the right stick.", g_gyroAim, 0, 300, 25);
 		flag("Invert look", g_invertY, g_invertY ? "Pushing up looks down." : "Pushing up looks up.");
+		// The rear pad's area that counts (as Borderlands 2's "Scale back touch X / Y"): the picture beside the note shows it
+		rearFirst = (int)options.size();
+		number("Rear pad width", g_rearTouchX > 0 ? std::to_string(g_rearTouchX) + "%" : "Off",
+			"How wide the part of the rear pad that presses its buttons is, from the middle. Lower it if holding the Vita presses them.",
+			g_rearTouchX, kRearTouchMinPct, kRearTouchMaxPct, kRearTouchStepPct);
+		number("Rear pad height", g_rearTouchY > 0 ? std::to_string(g_rearTouchY) + "%" : "Off",
+			"How tall the part of the rear pad that presses its buttons is, from the middle. Lower it if holding the Vita presses them.",
+			g_rearTouchY, kRearTouchMinPct, kRearTouchMaxPct, kRearTouchStepPct);
 	}
 	const int n = (int)options.size();
 	focus = std::max(0, std::min(focus, n - 1));
@@ -237,9 +248,29 @@ void Session::drawWideOptions()
 		}
 	}
 	const float ny = y + n * rh + (n > 6 ? 8 : 18);
+	const bool rearShown = rearFirst >= 0 && (focus == rearFirst || focus == rearFirst + 1);
+	if (rearShown)
+	{
+		// the rear pad as seen from the front (its 1920 x 781 shape), the part that counts lit, the line between ZL and ZR,
+		// and the fingers on it now: gold where they press, grey where they don't
+		const float pw = 130, ph = 53, px = x + w0 - pw - 10, py = ny - 4;
+		uiRect(px, py, pw, ph, B::fade(B::kNight, 0.8f));
+		const float aw = pw * g_rearTouchX / 100.0f, ah = ph * g_rearTouchY / 100.0f;
+		if (aw > 0 && ah > 0)
+			uiRect(px + (pw - aw) / 2, py + (ph - ah) / 2, aw, ah, B::fade(B::kBronze, 0.55f));
+		const u32 edge = B::fade(B::kAsh, 0.7f);
+		uiRect(px, py, pw, 1, edge), uiRect(px, py + ph - 1, pw, 1, edge), uiRect(px, py, 1, ph, edge), uiRect(px + pw - 1, py, 1, ph, edge);
+		uiRect(px + pw / 2, py + 3, 1, ph - 6, edge);
+		B::text(px + pw * 0.25f, py + ph / 2 - uiLineHeight(0.5f) / 2, 0.5f, B::kAsh, "L", 0);
+		B::text(px + pw * 0.75f, py + ph / 2 - uiLineHeight(0.5f) / 2, 0.5f, B::kAsh, "R", 0);
+		float fx[4], fy[4];
+		const int fingers = padRearTouches(fx, fy, 4);
+		for (int k = 0; k < fingers; k++)
+			uiRect(px + fx[k] * pw - 3, py + fy[k] * ph - 3, 6, 6, padRearCounts(fx[k], fy[k]) ? B::kGold : B::kAsh);
+	}
 	for (size_t i = 0; i < 2; i++)
 	{
-		std::vector<std::string> lines = uiWrap(options[focus].note, w0 - 40, 0.68f);
+		std::vector<std::string> lines = uiWrap(options[focus].note, w0 - 40 - (rearShown ? 150 : 0), 0.68f);
 		if (i < lines.size())
 			B::text(x + 20, ny + i * uiLineHeight(0.68f), 0.68f, B::kAsh, lines[i]);
 	}
@@ -254,7 +285,7 @@ void Session::drawWideOptions()
 	if (in.down & KEY_Y)
 	{
 		if (screen == SCR_OPTIONS)
-			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, g_subtitles = true, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
+			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, g_subtitles = true, g_textSizePct = kTextSizeDefaultPct, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
 		else if (screen == SCR_AUDIO)
 			effectsVolume = musicVolume = 100;
 		else if (screen == SCR_DISPLAY)
@@ -265,7 +296,8 @@ void Session::drawWideOptions()
 			g_picture.hud = was.hud, g_picture.minimap = was.minimap, g_picture.stats = was.stats;      // (the Game page's)
 		}
 		else
-			g_lookSpeed = kLookDefaultPct, g_stickZonePct = kStickZoneDefaultPct, g_invertY = false, g_gyroAim = 0;
+			g_lookSpeed = kLookDefaultPct, g_stickZonePct = kStickZoneDefaultPct, g_invertY = false, g_gyroAim = 0,
+			g_rearTouchX = g_rearTouchY = kRearTouchDefaultPct;
 		changed = true;
 	}
 	if (changed)
@@ -439,6 +471,7 @@ void Session::drawWideMessage()
 		messageScroll = UiScroll();
 	}
 	uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.45f));
+	UiTextSize reading(uiReadingSize());          // (the words; the buttons below at their own size)
 	const float bw = 620, scale = 0.80f, lh = uiLineHeight(scale), rh = 42;
 	std::vector<std::string> lines = uiWrap(m.text, bw - 60, scale);
 	const float most = B::kH - 110 - n * rh, th = std::min(most, lines.size() * lh), h = th + n * rh + 52;
@@ -452,6 +485,7 @@ void Session::drawWideMessage()
 	for (size_t i = 0; i < lines.size(); i++)
 		B::text(x + 30, y + 20 + i * lh - messageScroll.scroll, scale, B::kBone, lines[i]);
 	C2D_ClipOff();
+	uiSetTextMult(reading.was);
 	B::scrollbar(x + bw - 16, y + 20, th, messageScroll.scroll, lines.size() * lh);
 	messageTop = (int)(messageScroll.scroll / lh);
 	messageLeft = std::max(0, (int)lines.size() - messageTop - (int)(th / lh));

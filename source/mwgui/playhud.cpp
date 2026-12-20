@@ -306,6 +306,7 @@ void Session::drawPlayHud()
 	// ---- what is being said, over the bars' height
 	if (w.time < subtitleUntil && !subtitle.empty())
 	{
+		UiTextSize reading(uiReadingSize());
 		const float scale = 0.74f, lh = uiLineHeight(scale);
 		std::vector<std::string> lines = uiWrap(subtitle, 560, scale);
 		float tw = 0.0f;

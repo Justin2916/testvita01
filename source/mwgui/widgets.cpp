@@ -456,12 +456,21 @@ void uiConsume(u32 keys)
 	s_in.down &= ~keys;
 }
 
+// The text size of the words drawn now (UiTextSize): 1 but for the player's reading text
+static float s_textMult = 1.0f;
+float uiSetTextMult(float m)
+{
+	const float was = s_textMult;
+	s_textMult = m > 0.0f ? m : 1.0f;
+	return was;
+}
+
 // The Morrowind font is drawn at its own pixel size when that is close to the size asked for
-// (crisp), else scaled
+// (crisp), else scaled; then by the text size asked for (not rounded away: it is the player's)
 static float fontScale(float scale)
 {
 	float k = scale * s_lineFeed / s_def.fontLine;
-	return fabsf(k - 1.0f) < 0.2f ? 1.0f : k;
+	return (fabsf(k - 1.0f) < 0.2f ? 1.0f : k) * s_textMult;
 }
 
 bool uiFontGlyph(unsigned cp, int& x, int& y, float& advance, int* w, int* h)
@@ -497,7 +506,7 @@ float uiLineHeight(float scale)
 {
 	if (s_fontOn)
 		return s_def.fontLine * fontScale(scale);
-	return s_lineFeed * scale;
+	return s_lineFeed * scale * s_textMult;
 }
 
 static float glyphWidth(u32 cp, float scale)
@@ -533,7 +542,7 @@ float uiTextWidth(const std::string& s, float scale)
 		if (n <= 0)
 			break;
 		p += n;
-		w += glyphWidth(cp, scale);
+		w += glyphWidth(cp, scale * s_textMult);
 	}
 	return w;
 }
@@ -545,7 +554,7 @@ std::vector<std::string> uiWrap(const std::string& text, float width, float scal
 {
 	auto& cache = s_wrapCache;
 	char key[32];
-	snprintf(key, sizeof(key), "%.1f|%.3f|", width, scale);
+	snprintf(key, sizeof(key), "%.1f|%.3f|%.2f|", width, scale, s_textMult);
 	std::string k = key + text;
 	auto it = cache.find(k);
 	if (it != cache.end())
@@ -593,7 +602,7 @@ void uiText(float x, float y, float scale, u32 color, const std::string& s)
 {
 	if (s.empty())
 		return;
-	sumDraw(s.data(), s.size(), x, y, scale, 0.0f, color);
+	sumDraw(s.data(), s.size(), x, y, scale * s_textMult, 0.0f, color);
 	if (s_fontOn)
 	{
 		float k = fontScale(scale);
@@ -630,7 +639,7 @@ void uiText(float x, float y, float scale, u32 color, const std::string& s)
 		return;
 	C2D_TextOptimize(&t);
 	g_uiDraws++;
-	C2D_DrawText(&t, C2D_WithColor, x, y, 0.5f, scale, scale, color);
+	C2D_DrawText(&t, C2D_WithColor, x, y, 0.5f, scale * s_textMult, scale * s_textMult, color);
 }
 
 void uiTextCentered(float cx, float y, float scale, u32 color, const std::string& s)

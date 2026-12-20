@@ -124,6 +124,7 @@ u32 padUp() { return 0; }
 PadStick padLeftStick() { return { 0, 0 }; }
 PadStick padRightStick() { return { 0, 0 }; }
 PadTouch padTouch() { return { 0, 0 }; }
+int padRearTouches(float*, float*, int) { return 0; }
 void padMotionStart() {}
 void padMotionStop() {}
 bool padGyroDps(float out[3]) { out[0] = out[1] = out[2] = 0.0f; return false; }

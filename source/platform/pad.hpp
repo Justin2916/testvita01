@@ -40,6 +40,21 @@ PadStick padLeftStick();
 PadStick padRightStick();
 PadTouch padTouch();                // (valid while padHeld() & KEY_TOUCH)
 
+// The rear touch pad's area that counts, percent of the pad's width and height about its centre (Controls > Look: Rear
+// pad width / height; settings.txt reartouchx= / reartouchy=). Smaller keeps fingers holding the Vita from pressing ZL /
+// ZR by accident; 0 turns the rear pad off. Defined in components/settings/settings.cpp
+extern int g_rearTouchX, g_rearTouchY;
+static const int kRearTouchMinPct = 0, kRearTouchMaxPct = 100, kRearTouchStepPct = 10, kRearTouchDefaultPct = 100;
+// The fingers on the rear pad now, 0 to 1 across and down as seen from the front (x 0 under the left hand), whether
+// inside the area or not: for the options' picture of it. Returns how many (at most `most`)
+int padRearTouches(float* xs, float* ys, int most);
+// Whether a rear-pad point (0 to 1 across and down) is in the area that counts
+inline bool padRearCounts(float x, float y)
+{
+	const float hw = g_rearTouchX / 200.0f, hh = g_rearTouchY / 200.0f;
+	return g_rearTouchX > 0 && g_rearTouchY > 0 && x >= 0.5f - hw && x <= 0.5f + hw && y >= 0.5f - hh && y <= 0.5f + hh;
+}
+
 // The motion sensors for gyro aim, in the 3DS's axes and units (degrees a second; gravity 512 counts a g). False: no
 // reading (the sensors are off, or the console has none)
 void padMotionStart();

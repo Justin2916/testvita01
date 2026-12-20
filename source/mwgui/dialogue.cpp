@@ -97,7 +97,6 @@ void Session::drawDialogue()
 	const float tx = wide ? 40 : 4, ty = wide ? 214 : 24, tw = wide ? 600 : 206, th = wide ? 272 : 212;
 	const float px = wide ? 672 : 214, py = wide ? 214 : 24, pw = wide ? 264 : 104, ph = wide ? 272 : 180, ps = wide ? 0.72f : 0.38f;
 	dlgTextScale = wide ? 0.76f : 0.5f;
-	const float wordH = uiLineHeight(dlgTextScale);
 	if (wide)
 	{
 		Brand::plate(24, 160, Brand::kW - 48, 332, 0.84f);
@@ -115,8 +114,14 @@ void Session::drawDialogue()
 	}
 	else
 		header(name);
+	// What is said and the topics at the player's text size (Options > Game > Text size): laid out again when it changes
+	UiTextSize reading(uiReadingSize());
+	static float laidAt = 0.0f;
+	if (laidAt != uiReadingSize())
+		laidAt = uiReadingSize(), wordsRevision = -1;
 	if (wordsRevision != dlg.revision)
 		layoutDialogue(tw - 6);
+	const float wordH = uiLineHeight(dlgTextScale);
 	const UiInput& in = uiIn();
 	if (in.touching && in.touchX < tx + tw && in.touchY > ty)
 		dlgScroll -= in.dragDY;
@@ -268,6 +273,7 @@ void Session::drawDialogue()
 	}
 	if (pick >= lead && pick < (int)rows.size())
 		clicked = -3000 - pick;
+	uiSetTextMult(reading.was);                  // (the hints and the Goodbye button at their own size)
 	if (wide)
 		Brand::hints({ { Brand::CROSS, choosing ? "Answer" : dlg.goodbye ? "" : "Ask" }, { Brand::CIRCLE, choosing ? "" : w.game.gmst("sgoodbye", "Goodbye") } },
 			w.game.gmstLabel("sgold", "Gold") + " " + std::to_string(w.itemCount("gold_001")));

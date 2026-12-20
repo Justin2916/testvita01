@@ -15,6 +15,7 @@
 #include "platform/console.hpp"
 #include "platform/display.hpp"
 #include "platform/gamma.hpp"
+#include "platform/pad.hpp"
 #include <malloc.h>
 
 static const char* kSettingsPath = "ux0:data/vitawind/settings.txt";
@@ -27,6 +28,8 @@ int g_gyroAim = 0;                // gyro aim starts off (until it is tried on t
 int g_lookSpeed = kLookDefaultPct, g_geTurnSpeed = 100, g_stylusSpeed = 100;
 bool g_stylusButtons = true;
 int g_stickZonePct = kStickZoneDefaultPct;
+int g_rearTouchX = kRearTouchDefaultPct, g_rearTouchY = kRearTouchDefaultPct;
+int g_textSizePct = kTextSizeDefaultPct;
 bool g_invertY = false;
 bool g_geLookAhead = true;       // (on, as GoldenEye 64's; scripted runs start with it off: LOOKAHEAD:on)
 bool g_subtitles = true;
@@ -48,6 +51,8 @@ void Session::loadSettings()
 		g_lookSpeed = g_geTurnSpeed = g_stylusSpeed = 100;
 		g_stylusButtons = true;
 		g_stickZonePct = kStickZoneDefaultPct;
+		g_rearTouchX = g_rearTouchY = kRearTouchDefaultPct;
+		g_textSizePct = kTextSizeDefaultPct;
 		g_invertY = false;
 		g_geLookAhead = false;
 		g_subtitles = true;
@@ -96,6 +101,12 @@ void Session::loadSettings()
 		else if (strncmp(line, "autogamma=off", 13) == 0) g_autoGamma = 0;
 		else if (strncmp(line, "stickzone=", 10) == 0)
 			g_stickZonePct = std::max(kStickZoneMinPct, std::min(kStickZoneMaxPct, atoi(line + 10)));
+		else if (strncmp(line, "textsize=", 9) == 0)
+			g_textSizePct = std::max(kTextSizeMinPct, std::min(kTextSizeMaxPct, atoi(line + 9)));
+		else if (strncmp(line, "reartouchx=", 11) == 0)
+			g_rearTouchX = std::max(kRearTouchMinPct, std::min(kRearTouchMaxPct, atoi(line + 11)));
+		else if (strncmp(line, "reartouchy=", 11) == 0)
+			g_rearTouchY = std::max(kRearTouchMinPct, std::min(kRearTouchMaxPct, atoi(line + 11)));
 		else if (strncmp(line, "lookspeed=", 10) == 0) g_lookSpeed = std::max(kLookMinPct, std::min(kLookMaxPct, atoi(line + 10)));
 		else if (strncmp(line, "geturn=", 7) == 0) g_geTurnSpeed = std::max(kGeTurnMinPct, std::min(kGeTurnMaxPct, atoi(line + 7)));
 		else if (strncmp(line, "stylusbuttons=", 14) == 0) g_stylusButtons = strncmp(line + 14, "off", 3) != 0;
@@ -153,6 +164,8 @@ void Session::saveSettings()
 	fprintf(f, "lookspeed=%d\ngeturn=%d\ninverty=%s\n", g_lookSpeed, g_geTurnSpeed, g_invertY ? "on" : "off");
 	fprintf(f, "stylusspeed=%d\nstylusbuttons=%s\n", g_stylusSpeed, g_stylusButtons ? "on" : "off");
 	fprintf(f, "stickzone=%d\n", g_stickZonePct);
+	fprintf(f, "reartouchx=%d\nreartouchy=%d\n", g_rearTouchX, g_rearTouchY);
+	fprintf(f, "textsize=%d\n", g_textSizePct);
 	fprintf(f, "lookahead=%s\n", g_geLookAhead ? "on" : "off");
 	fprintf(f, "subtitles=%s\n", g_subtitles ? "on" : "off");
 	fprintf(f, "depth=%s\n", g_depthMode == DEPTH_24 ? "24" : g_depthMode == DEPTH_16_IN_3D ? "16in3d" : "16");

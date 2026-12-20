@@ -60,6 +60,22 @@ u32 uiSumEnd();
 int uiMisses();                           // pictures and icons not drawn so far, their texture not in memory
 
 // Text (system font). scale 0.5 ~ 15 px lines.
+// The player's text size for words that are read (Options > Game > Text size; settings.txt textsize=), percent: the
+// talk, the subtitles, the message boxes. Defined in components/settings/settings.cpp
+extern int g_textSizePct;
+static const int kTextSizeMinPct = 80, kTextSizeMaxPct = 150, kTextSizeStepPct = 10, kTextSizeDefaultPct = 100;
+// While one of these lives, every text measured or drawn is that many times its size, after the game font's own
+// rounding to its crisp pixel size (which would otherwise swallow a step of 10 or 20%): UiTextSize big(uiReadingSize());
+float uiSetTextMult(float m);          // returns the one before
+inline float uiReadingSize() { return g_textSizePct / 100.0f; }
+struct UiTextSize
+{
+	float was;
+	explicit UiTextSize(float m) : was(uiSetTextMult(m)) {}
+	~UiTextSize() { uiSetTextMult(was); }
+	UiTextSize(const UiTextSize&) = delete;
+	UiTextSize& operator=(const UiTextSize&) = delete;
+};
 float uiLineHeight(float scale);
 float uiTextWidth(const std::string& s, float scale);
 // The game font's own glyph for a character (not the '?' a missing one is drawn as): where it is in the font's picture
