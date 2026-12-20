@@ -35,10 +35,13 @@ float shownFor(Called& c, const std::string& now, float time)
 
 void Session::drawPlayHud()
 {
-	// Its size is the player's (Options > Game > HUD size). The words shrink half as fast as the rest: they are to be read
+	// Its size is the player's (Options > Game > HUD size). The words shrink half as fast as the rest: they are to be read.
+	// They take that size after the font's rounding to its crisp pixel size (UiTextSize), which swallowed most steps when
+	// it was in their scale; the subtitles below take the reading text size instead
 	const float size = g_picture.hud / 100.0f, words = 0.5f + 0.5f * size;
+	UiTextSize hudWords(words);
 	const float edge = roundf(8.0f + 16.0f * size), kSlot = roundf(60.0f * size), kBarW = roundf(210.0f * size), kMapSize = roundf(164.0f * size);
-	const float kTiny = 0.5f * words, kSmall = 0.62f * words, kNote = 0.68f * words;
+	const float kTiny = 0.5f, kSmall = 0.62f, kNote = 0.68f;
 	// ---- over the whole view, under everything else
 	if (w.stats.werewolf && !thirdPerson)
 	{
@@ -320,6 +323,7 @@ void Session::drawPlayHud()
 	}
 	if (fade > 0.0f)
 		uiRect(0, 0, kW, kH, C2D_Color32(0, 0, 0, (u8)(fminf(fade, 1.0f) * 255)));
+	uiSetTextMult(hudWords.was);                 // (the wheel at its own size)
 	drawPlayWheel();
 	tip.clear();
 	topModal = TopModal();
