@@ -6,6 +6,7 @@ The launchers (Windows.bat, Mac.command, Linux.sh) bring a Python and the packag
 
     python tools/converter/app.py                                                # the window
     python tools/converter/app.py --morrowind <folder> --to <folder>             # no window: converts and ends
+    python tools/converter/app.py --morrowind <folder> --to <folder> --plugins "LeFemmArmor.esp;EBQ_Artifact.esp"
 """
 import argparse
 import math
@@ -122,6 +123,86 @@ def addons(folder):
     return [n for n in ("Tribunal", "Bloodmoon") if data and entry(data, n + ".esm") and entry(data, n + ".bsa")]
 
 
+# ---- plugins (.esp / .esm in Data Files besides the game's own)
+
+GAME_FILES = ("morrowind.esm", "tribunal.esm", "bloodmoon.esm")
+
+
+def plugin_masters(path):
+    """The MAST names in a plugin's TES3 header (as tools/convert/mwfiles.py masters, without loading it), or None when
+    the file isn't a Morrowind plugin."""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+            if len(head) < 16 or head[:4] != b"TES3":
+                return None
+            body = f.read(struct.unpack_from("<I", head, 4)[0])
+    except OSError:
+        return None
+    out, at = [], 0
+    while at + 8 <= len(body):
+        tag, size = body[at:at + 4], struct.unpack_from("<I", body, at + 4)[0]
+        if tag == b"MAST":
+            out.append(body[at + 8:at + 8 + size].split(b"\0", 1)[0].decode("cp1252", errors="replace"))
+        at += 8 + size
+    return out
+
+
+def plugins(folder):
+    """[(file name, its masters)] of the plugins in Data Files, in Morrowind's own load order: .esm before .esp, then the
+    older file first (the launcher's rule), then by name."""
+    data = entry(folder, "Data Files") if folder else None
+    if not data:
+        return []
+    found = []
+    try:
+        files = [p for p in data.iterdir() if p.is_file() and p.suffix.lower() in (".esm", ".esp")
+                 and p.name.lower() not in GAME_FILES]
+    except OSError:
+        return []
+    for p in files:
+        m = plugin_masters(p)
+        if m is not None:
+            try:
+                when = p.stat().st_mtime
+            except OSError:
+                when = 0
+            found.append((p.suffix.lower() != ".esm", when, p.name.lower(), p.name, m))
+    return [(name, m) for *_, name, m in sorted(found)]
+
+
+def plugin_problems(found, ticked, have):
+    """{plugin: why it can't be converted} for the plugins found, with those ticked (names) loaded and the add-ons in
+    `have` (["Tribunal", ...]). The same rule as mwfiles.load_order: each master must be loaded before the plugin."""
+    loaded = {"morrowind.esm"} | {n.lower() + ".esm" for n in have}
+    out = {}
+    for name, masters in found:
+        lacking = [m for m in masters if m.lower() not in loaded]
+        if lacking:
+            m = lacking[0]
+            if m.lower() in GAME_FILES:
+                out[name] = f"needs {m}, which isn't installed"
+            elif any(n.lower() == m.lower() for n, _ in found):
+                out[name] = f"tick {m} first" if not any(n.lower() == m.lower() for n in ticked) else \
+                    f"needs {m} to load before it"
+            else:
+                out[name] = f"needs {m}, which isn't in Data Files"
+        if name in ticked and name not in out:
+            loaded.add(name.lower())
+    return out
+
+
+def plugin_order(found, ticked, have):
+    """The ticked plugins that can be converted, in load order: what VITAWIND_PLUGINS gets."""
+    while True:
+        bad = plugin_problems(found, ticked, have)
+        keep = [n for n, _ in found if n in ticked and n not in bad]
+        if len(keep) == len([n for n in ticked if any(n == f for f, _ in found)]):
+            return keep
+        ticked = set(keep)
+
+
 # ---- converting
 
 # What the converter says as a step begins, what is shown for it, and the seconds it took in a run of the whole game on the
@@ -221,12 +302,14 @@ NOT_COPIED = ("meshes", "video", ".esm", ".esp", ".ess", ".omwaddon", ".omwgame"
 class Conversion:
     """level.py beside this program, read as it goes. It runs in a thread of its own: how (an Estimate) says how far it is."""
 
-    def __init__(self, game, to, names, area=None, jobs=0):
+    def __init__(self, game, to, names, area=None, jobs=0, plugins=()):
         self.game, self.out, self.names, self.area, self.jobs = Path(game), Path(to) / MADE / "data", names, area, jobs
+        self.plugins = list(plugins)             # (in load order)
         self.log = Path(to) / MADE / "converter-log.txt"
         self.wanted = Path(to) / MADE / "converter-cores.txt"      # (crew.jobs_wanted reads it as it goes)
         self.how = Estimate(time.time())
         self.proc, self.stopped, self.error = None, False, ""
+        self.report = []                         # (level.py's line per plugin: what of its scripts the engine doesn't run)
 
     def command(self):
         args = [sys.executable, "-u", str(ROOT / "tools" / "vita" / "convert.py")]
@@ -252,6 +335,8 @@ class Conversion:
                    VITAWIND_JOBS_FILE=str(self.wanted))
         for k in ("VITAWIND_PLUGINS", "VITAWIND_OVERLAY_DIRS", "VITAWIND_TRIBUNAL", "VITAWIND_BLOODMOON"):
             env.pop(k, None)
+        if self.plugins:
+            env["VITAWIND_PLUGINS"] = ";".join(self.plugins)
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
         last = []
         self.how = Estimate(time.time())
@@ -262,6 +347,8 @@ class Conversion:
                 log.write(f"{time.time() - self.how.began:7.1f} {line}")
                 log.flush()
                 last = (last + [line.rstrip()])[-12:]
+                if line.startswith("  plugin "):
+                    self.report.append(line.strip())
                 self.how.line(line, time.time())
                 step(self.how)
             code = self.proc.wait()
@@ -365,6 +452,35 @@ def took(seconds):
     return f"{m} min {int(seconds % 60)} s" if m else f"{int(seconds)} s"
 
 
+def plugin_summary(report):
+    """What the window and the terminal say of the plugins after a conversion: level.py's lines for those whose scripts
+    call what the engine doesn't run (the rest work as far as their scripts go)."""
+    if not report:
+        return ""
+    short = [r for r in report if "all run by the engine" not in r or "don't compile" in r or "without effect" in r]
+    if not short:
+        return f"\n\nPlugins: {len(report)} converted, every script command they use runs on the Vita."
+    return f"\n\nPlugins: {len(report)} converted. Some may half work:\n" + "\n".join("  " + r[len("plugin "):] for r in short)
+
+
+PLUGINS_KEPT = Path.home() / ".vitawind-converter-plugins.txt"
+
+
+def remembered():
+    """The plugins ticked the last time (names)."""
+    try:
+        return {n.strip() for n in PLUGINS_KEPT.read_text(encoding="utf-8").splitlines() if n.strip()}
+    except OSError:
+        return set()
+
+
+def remember(names):
+    try:
+        PLUGINS_KEPT.write_text("".join(n + "\n" for n in names), encoding="utf-8")
+    except OSError:
+        pass
+
+
 # ---- the window
 
 NIGHT, PLATE, BRONZE, GOLD, BONE, ASH = "#0c0a08", "#1c1712", "#8c5c26", "#d4ac66", "#eedebe", "#968a74"
@@ -416,20 +532,80 @@ def window(tk, filedialog, ttk):
     widgets += [find, *field(6, "2. Where to save", f"A new folder named {MADE} is made in here. That is the one to copy to your Vita.",
                              to, "Where to make the folder to copy")]
     # How many cores, and whether there is memory for that many: it can be changed while it converts
-    label(f"3. Processor cores to use (1 to {crew.most_jobs()} on this computer)", 14, GOLD).grid(row=9, column=0, columnspan=2, sticky="w", pady=(16, 0))
+    # Plugins: every .esp / .esm in Data Files, ticked to be converted with the game; those that can't be greyed, with why
+    label("3. Plugins", 14, GOLD).grid(row=9, column=0, columnspan=2, sticky="w", pady=(16, 0))
+    plug_note = label("", 12)
+    plug_note.grid(row=10, column=0, columnspan=2, sticky="w", pady=(2, 4))
+    box = tk.Frame(app, bg=PLATE, highlightthickness=1, highlightbackground=BRONZE)
+    box.grid(row=11, column=0, columnspan=2, sticky="we")
+    canvas = tk.Canvas(box, bg=PLATE, height=150, highlightthickness=0)
+    scroll = tk.Scrollbar(box, orient="vertical", command=canvas.yview)
+    canvas.configure(yscrollcommand=scroll.set)
+    inner = tk.Frame(canvas, bg=PLATE)
+    canvas.create_window((0, 0), window=inner, anchor="nw")
+    inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.pack(side="left", fill="both", expand=True)
+    scroll.pack(side="right", fill="y")
+
+    def wheel(e):
+        steps = -1 if getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0 else 1
+        canvas.yview_scroll(steps, "units")
+    for w_ in (canvas, inner):
+        w_.bind("<Enter>", lambda e: [app.bind_all(k, wheel) for k in ("<MouseWheel>", "<Button-4>", "<Button-5>")])
+        w_.bind("<Leave>", lambda e: [app.unbind_all(k) for k in ("<MouseWheel>", "<Button-4>", "<Button-5>")])
+    plug = {"folder": None, "found": [], "have": [], "vars": {}, "boxes": {}, "whys": {}}
+
+    def recheck():
+        found, have = plug["found"], plug["have"]
+        ticked = {n for n, v in plug["vars"].items() if v.get()}
+        keep = set(plugin_order(found, ticked, have))
+        for n in ticked - keep:
+            plug["vars"][n].set(False)
+        bad = plugin_problems(found, keep, have)
+        for n, _ in found:
+            ok = n not in bad
+            plug["boxes"][n].config(state="normal" if ok and not now["job"] else "disabled")
+            plug["whys"][n].config(text=bad.get(n, ""))
+        if not found:
+            plug_note.config(text="No plugins in Data Files. Put official plugins or mods (.esp) there to see them here.")
+        else:
+            plug_note.config(text=f"{len(found)} found in Data Files, {len(keep)} ticked. Ticked plugins are converted with "
+                             "the game, in the order shown (Morrowind's own load order).")
+
+    def show_plugins(f):
+        if f == plug["folder"]:
+            return
+        plug["folder"] = f
+        before = {n for n, v in plug["vars"].items() if v.get()} or remembered()
+        for x in inner.winfo_children():
+            x.destroy()
+        plug.update(found=plugins(f) if f else [], have=addons(f) if f else [], vars={}, boxes={}, whys={})
+        for k, (n, _) in enumerate(plug["found"]):
+            v = tk.BooleanVar(value=n.lower() in {b.lower() for b in before})
+            cb = tk.Checkbutton(inner, text=n, variable=v, command=recheck, bg=PLATE, fg=BONE, selectcolor=NIGHT, anchor="w",
+                                activebackground=PLATE, activeforeground=GOLD, disabledforeground=ASH, highlightthickness=0,
+                                font=("", 12))
+            cb.grid(row=k, column=0, sticky="w", padx=(6, 10))
+            why = tk.Label(inner, text="", bg=PLATE, fg=ASH, font=("", 11), anchor="w")
+            why.grid(row=k, column=1, sticky="w")
+            plug["vars"][n], plug["boxes"][n], plug["whys"][n] = v, cb, why
+        canvas.yview_moveto(0)
+        recheck()
+
+    label(f"4. Processor cores to use (1 to {crew.most_jobs()} on this computer)", 14, GOLD).grid(row=12, column=0, columnspan=2, sticky="w", pady=(16, 0))
     cores = tk.Frame(app, bg=NIGHT)
-    cores.grid(row=10, column=0, columnspan=2, sticky="w", pady=(6, 0))
+    cores.grid(row=13, column=0, columnspan=2, sticky="w", pady=(6, 0))
     fewer, more = ttk.Button(cores, text="\u2212", width=2), ttk.Button(cores, text="+", width=2)
     number = tk.Label(cores, text="", bg=NIGHT, fg=BONE, font=("", 16, "bold"), width=3)
     room = tk.Label(cores, text="", bg=NIGHT, fg=ASH, font=("", 11), justify="left", anchor="w")
     for k, x in enumerate((fewer, number, more, room)):
         x.grid(row=0, column=k, padx=(0, 14 if x is more else 4))
     state = label("", 12)
-    state.grid(row=11, column=0, columnspan=2, sticky="w", pady=(16, 4))
+    state.grid(row=14, column=0, columnspan=2, sticky="w", pady=(16, 4))
     bar = ttk.Progressbar(app, style="Gold.Horizontal.TProgressbar", maximum=1.0, length=640)
-    bar.grid(row=12, column=0, columnspan=2, sticky="we")
+    bar.grid(row=15, column=0, columnspan=2, sticky="we")
     buttons = tk.Frame(app, bg=NIGHT)
-    buttons.grid(row=13, column=0, columnspan=2, pady=(18, 0))
+    buttons.grid(row=16, column=0, columnspan=2, pady=(18, 0))
     go = ttk.Button(buttons, text="Convert", style="Go.TButton")
     go.grid(row=0, column=1)
     # (once there is something to show: then that is the thing to press, and converting again the other one)
@@ -482,6 +658,7 @@ def window(tk, filedialog, ttk):
                     "should be in there." if not f else
                     "That's it: Morrowind" + (" with " + " and ".join(have) if have else "") + ".", fg=GOLD if game.get() and not f else ASH)
         state.config(text="")
+        show_plugins(f)
     game.trace_add("write", look)
     look()
 
@@ -496,6 +673,9 @@ def window(tk, filedialog, ttk):
     def busy(on):
         for x in widgets:
             x.configure(state="disabled" if on else "normal")
+        if on:
+            for x in plug["boxes"].values():
+                x.configure(state="disabled")
         finished(False)
         if on:
             go.config(text="Stop")
@@ -512,9 +692,10 @@ def window(tk, filedialog, ttk):
             return
         now["job"] = None
         busy(False)
+        recheck()
         if now["done"]:
             bar["value"] = 1.0
-            state.config(text=f"Done in {took(gone)}. " + after(to.get()), fg=BONE)
+            state.config(text=f"Done in {took(gone)}. " + after(to.get()) + plugin_summary(job.report), fg=BONE)
             finished(True)
         else:
             bar["value"] = 0.0
@@ -529,7 +710,9 @@ def window(tk, filedialog, ttk):
             state.config(text=why, fg=GOLD)
             return
         f = morrowind(game.get())
-        job = now["job"] = Conversion(f, Path(to.get()).expanduser(), addons(f), jobs=now["cores"])
+        chosen = plugin_order(plug["found"], {n for n, v in plug["vars"].items() if v.get()}, addons(f))
+        remember(chosen)
+        job = now["job"] = Conversion(f, Path(to.get()).expanduser(), addons(f), jobs=now["cores"], plugins=chosen)
         now.update(began=time.time(), done=None)
         busy(True)
 
@@ -577,7 +760,30 @@ def terminal(a):
     game = morrowind(game)
     names = addons(game)
     print(f"Morrowind: {game}" + (f", with {' and '.join(names)}" if names else ""))
-    job, began, shown = Conversion(game, to, names, a.towns, a.jobs), time.time(), [None]
+    found = plugins(game)
+    want = a.plugins
+    if found and want is None and ask:
+        bad = plugin_problems(found, {n for n, _ in found}, names)
+        print("\nPlugins in Data Files (in load order):")
+        for k, (n, _) in enumerate(found, 1):
+            print(f"  {k:2d}. {n}" + (f"  ({bad[n]})" if n in bad else ""))
+        want = input("Plugins to convert with the game: numbers or names, ';' between them, 'all', or Enter for none: ").strip()
+        want = ";".join(found[int(x) - 1][0] if x.strip().isdigit() and 0 < int(x) <= len(found) else x
+                        for x in want.split(";")) if want and want.lower() != "all" else want
+    if want and want.lower() == "all":
+        ticked = {n for n, _ in found}
+    else:
+        asked = [x.strip() for x in (want or "").split(";") if x.strip()]
+        ticked = {n for n, _ in found if n.lower() in {x.lower() for x in asked}}
+        for x in asked:
+            if x.lower() not in {n.lower() for n in ticked}:
+                sys.exit(f"{x} isn't a plugin in Data Files")
+    chosen = plugin_order(found, ticked, names)
+    for n in sorted(ticked - set(chosen)):
+        print(f"Left out {n}: {plugin_problems(found, set(chosen), names).get(n, 'its masters are not loaded')}")
+    if chosen:
+        print("Plugins: " + "; ".join(chosen))
+    job, began, shown = Conversion(game, to, names, a.towns, a.jobs, chosen), time.time(), [None]
 
     def step(how):
         says, share, left = how.says(time.time())
@@ -591,7 +797,7 @@ def terminal(a):
         sys.exit("Stopped.")
     if not ok:
         sys.exit(job.error)
-    print(f"Done in {took(time.time() - began)}. {after(to)}")
+    print(f"Done in {took(time.time() - began)}. {after(to)}{plugin_summary(job.report)}")
 
 
 def main():
@@ -600,6 +806,7 @@ def main():
     ap.add_argument("--to", help="where the vitawind folder is made")
     ap.add_argument("--towns", help="only the land round these towns (Balmora,Seyda Neen): a quick try")
     ap.add_argument("--jobs", type=int, default=0, help="processor cores to use")
+    ap.add_argument("--plugins", help="plugins in Data Files to convert with the game, ';' between them, or 'all'")
     ap.add_argument("--no-window", action="store_true")
     a = ap.parse_args()
     if not (a.no_window or a.morrowind or a.to):
