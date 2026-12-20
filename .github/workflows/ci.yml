@@ -63,8 +63,9 @@ jobs:
           git clone --depth 1 https://github.com/vitasdk/vdpm "$RUNNER_TEMP/vdpm"
           "$RUNNER_TEMP/vdpm/bootstrap-vitasdk.sh" --install-dir "$VITASDK"
           echo "$VITASDK/bin" >> "$GITHUB_PATH"
-          # (what CMakeLists.txt links beyond the SDK: zlib, the shader compiler and its taiHEN hooks)
-          "$VITASDK/bin/vdpm" install zlib taihen vitaShaRK SceShaccCgExt
+          # (what CMakeLists.txt links beyond the SDK: zlib, the shader compiler and its taiHEN hooks; no one is there to
+          # answer pacman's "Proceed?")
+          VDPM_NONINTERACTIVE=1 "$VITASDK/bin/vdpm" install zlib taihen vitaShaRK SceShaccCgExt
       - run: cmake -S . -B build-vita
       - run: cmake --build build-vita -j 4
       - uses: actions/upload-artifact@v4
