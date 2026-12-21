@@ -425,10 +425,8 @@ void Session::placeStart(const InventoryItem& item, int count)
 	placeItem = item;
 	placeItem.count = std::max(1, count);
 	placeItem.equipped = false;
-	// (a model's front is its +Y: turned half round from the way the player looks, it faces them, the way a
-	// shop's things face you; on a wall that same half turn stands it the right way up)
-	const float facing = w.player.yaw + 3.14159265f;
-	placeYaw = placeSnap ? roundf(facing / kPlaceStep) * kPlaceStep : facing;
+	// (on the ground the way the player looks; on a wall a half turn about its face stands it the right way up)
+	placeYaw = placeSnap ? roundf(w.player.yaw / kPlaceStep) * kPlaceStep : w.player.yaw;
 	placeOk = placeWall = false;
 	placeSpin = 3.14159265f;
 	logf("place: %d x %s", placeItem.count, placeItem.id.c_str());

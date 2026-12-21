@@ -49,6 +49,8 @@ static int questLine(const std::string& quest)
 
 void Session::drawJournal()
 {
+	if (journalCat > kQuestLineCount)
+		journalCat = 0;               // (the Vita's Active quests)
 	header(w.game.gmst("sjournal", "Journal"));
 	// Entries / Topics (L / R or tap), and Search
 	const UiInput& in = uiIn();
@@ -287,6 +289,7 @@ void Session::wideJournal()
 		journalTopic.clear();
 		list2 = journalCatList = UiList();
 		journalPicking = false;
+		journalLetter = 0;
 		playSound(-1, "Menu Click");
 	}
 	if (menuAbove && (in.down & (KEY_DOWN | KEY_A)))
@@ -306,38 +309,53 @@ void Session::wideJournal()
 		const std::string title = j != w.game.journals.end() ? j->second.title : "";
 		return (title.empty() ? "" : title + "\n") + dialogueSubstitute(w, l.text, -1);
 	};
-	const long key = (long)(std::hash<std::string>()("wide|" + std::to_string(journalCat) + "|" + find + "|" + std::to_string(w.journal.size())) & 0x7fffffff);
+	// (journalCat kActive: the quests not finished yet, every questline's)
+	const int kActive = kQuestLineCount + 1;
+	const long key = (long)(std::hash<std::string>()("wide|" + std::to_string(journalCat) + "|" + find + "|" + std::to_string(w.journal.size())
+		+ "|" + std::to_string(w.questFinished.size())) & 0x7fffffff);
 	if (key != journalShownKey)
 	{
 		journalShownKey = key;
 		journalShown.clear();
-		journalCatCount.assign(kQuestLineCount + 1, 0);
+		journalCatCount.assign(kQuestLineCount + 2, 0);
 		for (int i = (int)w.journal.size() - 1; i >= 0; i--)
 		{
-			const int line = questLine(lower(w.journal[i].quest));
+			const std::string quest = lower(w.journal[i].quest);
+			const int line = questLine(quest);
 			if (!find.empty() && lower(entryText(w.journal[i])).find(find) == std::string::npos)
 				continue;
+			const bool active = !w.questFinished.count(quest);
 			journalCatCount[0]++;
 			journalCatCount[line + 1]++;
-			if (journalCat == 0 || journalCat == line + 1)
+			journalCatCount[kActive] += active;
+			if (journalCat == 0 || journalCat == line + 1 || (journalCat == kActive && active))
 				journalShown.push_back(i);
 		}
 	}
+	// The topics by their first letter (anything else: #)
+	auto letterOf = [](const std::string& t) {
+		const int c = t.empty() ? '#' : toupper((u8)t[0]);
+		return (char)(c >= 'A' && c <= 'Z' ? c : '#');
+	};
 	// ---- the list. (journalPicking: here, that the D-pad is in the page)
 	const float ly = B::kTop + 44, lh = B::kFoot - ly;
 	const bool inPage = journalPicking && !menuAbove;
 	std::vector<B::Row> rows;
 	bool above = false;
 	int pages = 1;
+	std::string letterPage;           // the letters shown: the lit one's topics
 	if (journalTab == 0)
 	{
 		std::vector<int> cats;
-		for (int c = 0; c <= kQuestLineCount; c++)
-			if (c == 0 || journalCatCount[c] > 0)
+		for (int k = 0; k <= kQuestLineCount + 1; k++)
+		{
+			const int c = k == 0 ? 0 : k == 1 ? kActive : k - 1;      // All, Active, then the questlines
+			if (c == 0 || c == kActive || journalCatCount[c] > 0)
 			{
-				rows.push_back({ c == 0 ? "All quests" : kQuestLines[c - 1].name, std::to_string(journalCatCount[c]) });
+				rows.push_back({ c == 0 ? "All quests" : c == kActive ? "Active quests" : kQuestLines[c - 1].name, std::to_string(journalCatCount[c]) });
 				cats.push_back(c);
 			}
+		}
 		B::rows(journalCatList, 24, ly, 272, lh, 38, rows, !inPage && !menuAbove, &above);
 		const int cat = cats[std::max(0, std::min(journalCatList.selected, (int)cats.size() - 1))];
 		if (cat != journalCat)
@@ -348,11 +366,44 @@ void Session::wideJournal()
 		pages = std::max(1, ((int)journalShown.size() + kJournalPageEntries - 1) / kJournalPageEntries);
 		journalPage = std::max(0, std::min(journalPage, pages - 1));
 	}
+	else if (journalLetter == 0 && !journalTopicWanted)
+	{
+		// The letters first (Tribunal's journal's index): those with no topic dimmed
+		std::string have;
+		for (auto& t : topics)
+			if (have.find(letterOf(t)) == std::string::npos)
+				have += letterOf(t);
+		std::vector<UiGridItem> letters;
+		std::string order;
+		for (char c = 'A'; c <= 'Z'; c++)
+			order += c;
+		if (have.find('#') != std::string::npos)
+			order += '#';
+		for (char c : order)
+			letters.push_back({ -1, 0, have.find(c) == std::string::npos ? (u32)UIGRID_DIM : 0u, std::string(1, c) });
+		const int pick = B::grid(journalLetters, 24, ly, 272, lh, 54, letters, !menuAbove, &above);
+		const char lit = order[std::max(0, std::min(journalLetters.selected, (int)order.size() - 1))];
+		if (pick >= 0 && have.find(order[pick]) != std::string::npos)
+		{
+			journalLetter = order[pick];
+			list2 = UiList();
+			uiConsume(KEY_A);
+			playSound(-1, "Menu Click");
+		}
+		// (the page: the lit letter's topics, each a link)
+		journalTopic.clear();
+		letterPage = std::string(1, lit) + "\n\n";
+		for (auto& t : topics)
+			if (letterOf(t) == lit)
+				letterPage += t + "\n";
+	}
 	else
 	{
+		if (journalTopicWanted && !journalTopic.empty())
+			journalLetter = letterOf(journalTopic);
 		std::vector<std::string> names;
 		for (auto& t : topics)
-			if (find.empty() || lower(t).find(find) != std::string::npos)
+			if (letterOf(t) == journalLetter && (find.empty() || lower(t).find(find) != std::string::npos))
 			{
 				names.push_back(t);
 				rows.push_back({ t });
@@ -372,7 +423,8 @@ void Session::wideJournal()
 	const float px = 322, py = B::kTop, pw = B::kW - 24 - px, ph = B::kFoot - py;
 	B::plate(px, py, pw, ph, 0.62f);
 	uiRect(px, py, pw, 1, B::fade(inPage ? B::kGold : B::kBronze, 0.9f));
-	const std::string what = journalTab == 0 ? "wide|" + std::to_string(journalCat) + "|" + std::to_string(journalPage) + "|" + find : "wide topic|" + journalTopic;
+	const std::string what = journalTab == 0 ? "wide|" + std::to_string(journalCat) + "|" + std::to_string(journalPage) + "|" + find
+		: !letterPage.empty() ? "wide letter|" + letterPage : "wide topic|" + journalTopic;
 	const long rev = (long)(std::hash<std::string>()(what + "|" + std::to_string(w.journal.size()) + "|" + std::to_string(w.topicLog.size())) & 0x7fffffff);
 	std::string text;
 	std::vector<UiLink> links;
@@ -382,6 +434,11 @@ void Session::wideJournal()
 		if (journalTab == 0)
 			for (int k = journalPage * kJournalPageEntries; k < (int)journalShown.size() && k < (journalPage + 1) * kJournalPageEntries; k++)
 				text += entryText(w.journal[journalShown[k]]) + "\n\n";
+		else if (!letterPage.empty())
+		{
+			text = letterPage;
+			skip = 1;                 // (the letter itself no link)
+		}
 		else if (!journalTopic.empty())
 		{
 			text = journalTopic + "\n\n";
@@ -398,8 +455,10 @@ void Session::wideJournal()
 				links.push_back({ m.begin, m.end, m.keyword });
 	}
 	const int hit = uiLinkTextBox(journalText, rev, px + 14, py + 10, pw - 28, ph - 20, text, links, 0.76f, inPage);
-	B::hints({ { B::CROSS, inPage ? "Open the topic" : "Read" }, { B::SQUARE, journalTab == 0 && journalPage < pages - 1 ? "Older" : "" },
-		{ B::TRIANGLE, journalTab == 0 && journalPage > 0 ? "Newer" : "" }, { B::CIRCLE, inPage ? w.game.gmst("sback", "Back") : w.game.gmst("sclose", "Close") } },
+	const bool letters = !letterPage.empty();
+	B::hints({ { B::CROSS, inPage ? "Open the topic" : letters ? "Choose" : "Read" }, { B::SQUARE, journalTab == 0 && journalPage < pages - 1 ? "Older" : "" },
+		{ B::TRIANGLE, journalTab == 0 && journalPage > 0 ? "Newer" : "" }, { B::CIRCLE, inPage ? w.game.gmst("sback", "Back")
+		: journalTab == 1 && journalLetter ? "Letters" : w.game.gmst("sclose", "Close") } },
 		journalTab == 0 && pages > 1 ? std::to_string(journalPage + 1) + " / " + std::to_string(pages) : dateText());
 	if (hit >= 0 && hit < (int)topics.size())
 	{
@@ -414,8 +473,17 @@ void Session::wideJournal()
 		journalPage--;
 	else if (inPage && (in.down & KEY_B))
 		journalPicking = false;
+	else if (journalTab == 1 && journalLetter && (in.down & KEY_B))
+	{
+		// back to the letters, on the one left
+		const size_t at = std::string("ABCDEFGHIJKLMNOPQRSTUVWXYZ#").find(journalLetter);
+		journalLetters.selected = at == std::string::npos ? 0 : (int)at;
+		journalLetter = 0;
+		journalTopic.clear();
+		playSound(-1, "Menu Click");
+	}
 	else if (in.down & KEY_B)
 		closeScreen();
-	else if (!inPage && !menuAbove && (in.down & (KEY_A | KEY_RIGHT)))
+	else if (!inPage && !menuAbove && !letters && (in.down & (KEY_A | KEY_RIGHT)))
 		journalPicking = true;
 }

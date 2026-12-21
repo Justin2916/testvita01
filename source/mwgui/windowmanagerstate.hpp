@@ -97,6 +97,8 @@ struct WindowManagerState
 	bool journalPicking = false;      // the questline list is open over the page (on the Vita: the D-pad is in the page)
 	bool journalTopicWanted = false;  // a link was followed: the list of topics goes to journalTopic
 	UiList journalCatList;
+	char journalLetter = 0;           // the topics shown: those starting with it (0: the letters to choose from)
+	UiGrid journalLetters;
 	std::vector<int> journalShown;    // w.journal's entries in the questline and the search, newest first
 	std::vector<int> journalCatCount; // entries per questline (0: all)
 	long journalShownKey = -1;        // what journalShown was worked out for
