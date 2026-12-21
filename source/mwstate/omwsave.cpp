@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -61,6 +63,18 @@ Id readId(const u8* p, u32 n)
 	Id id;
 	if (n == 0)
 		return id;
+	// (OpenMW 0.48 and before, format 23 and below, wrote ids as their plain names, a record made in play as "$dynamic" and
+	// its number: these begin with a letter where the kinds below are a byte under 32)
+	if (p[0] >= 32)
+	{
+		id.name.assign((const char*)p, strnlen((const char*)p, n));
+		if (id.name.compare(0, 8, "$dynamic") == 0 && id.name.size() > 8)
+		{
+			id.made = true;
+			id.number = strtoull(id.name.c_str() + 8, nullptr, 10);
+		}
+		return id;
+	}
 	u32 len = 0;
 	switch (p[0])
 	{
@@ -83,6 +97,32 @@ Id readId(const u8* p, u32 n)
 	return id;
 }
 Id readId(const Sub& s) { return readId(s.p, s.n); }
+
+// A cell's id at subs[k]: NAME (0.49 on), or SPAC, its name, with CIDX after it for an exterior's square (0.48 and before).
+// Where the subrecords after it start; k itself when there is none there
+size_t readCell(const std::vector<Sub>& subs, size_t k, Id& id)
+{
+	if (k >= subs.size())
+		return k;
+	if (subs[k].is("NAME"))
+	{
+		id = readId(subs[k]);
+		return k + 1;
+	}
+	if (!subs[k].is("SPAC"))
+		return k;
+	id = Id();
+	id.name.assign((const char*)subs[k].p, strnlen((const char*)subs[k].p, subs[k].n));
+	if (k + 1 < subs.size() && subs[k + 1].is("CIDX") && subs[k + 1].n >= 8)
+	{
+		memcpy(&id.x, subs[k + 1].p, 4);
+		memcpy(&id.y, subs[k + 1].p + 4, 4);
+		id.outside = true;
+		id.name.clear();
+		return k + 2;
+	}
+	return k + 1;
+}
 
 std::string lowered(std::string s)
 {
@@ -159,6 +199,19 @@ cJSON* effectsOf(const Subs& subs, bool potion)
 		if (!subs[k].is("ENAM") || subs[k].n < 20)
 			continue;
 		int effect = -1, skill = -1, attribute = -1;
+		const bool named = k + 1 < subs.size() && subs[k + 1].is("ENID");
+		if (!named && subs[k].n >= 24)
+		{
+			// (0.48 and before: the effect as Morrowind's own files have it, its numbers in it: effect, skill, attribute,
+			// range, area, seconds, least, most)
+			const Sub& e = subs[k];
+			const int v7[7] = { (int)(int16_t)(e.p[0] | e.p[1] << 8), (int)(int8_t)e.p[2], (int)(int8_t)e.p[3], e.i(16), e.i(20), e.i(12),
+				e.i(4) };
+			const int v5[5] = { v7[0], v7[1], v7[2], v7[3], v7[5] };
+			if (v7[0] >= 0 && v7[0] < 143)
+				cJSON_AddItemToArray(out, potion ? cJSON_CreateIntArray(v5, 5) : cJSON_CreateIntArray(v7, 7));
+			continue;
+		}
 		for (size_t j = k + 1; j < subs.size() && !subs[j].is("ENAM"); j++)
 			if (subs[j].is("ENID"))
 				effect = placeIn(kEffects, 143, readId(subs[j]));
@@ -249,7 +302,7 @@ size_t readState(const Subs& subs, size_t from, State& s)
 {
 	size_t k = from;
 	enum { OWN, PACK, REST } part = OWN;
-	bool first = true, named = false, ai = false;
+	bool first = true, named = false, ai = false, counted = false;
 	for (; k < subs.size() && !subs[k].is("OBJE") && !subs[k].is("MVRF") && !subs[k].is("MOVE"); k++)
 	{
 		const Sub& b = subs[k];
@@ -282,7 +335,7 @@ size_t readState(const Subs& subs, size_t from, State& s)
 			if (b.is("FRMR")) { s.pack.emplace_back(); s.packEnd = k + 1; continue; }
 			Item* it = s.pack.empty() ? nullptr : &s.pack.back();
 			if (it && b.is("NAME")) { const Id id = readId(b); it->id = id.made ? nameOf(id, '?') : nameOf(id, 'i'); s.packEnd = k + 1; continue; }
-			if (it && b.is("NAM9")) { it->count = b.i(); s.packEnd = k + 1; continue; }
+			if (it && (b.is("NAM9") || b.is("COUN"))) { it->count = b.i(); s.packEnd = k + 1; continue; }
 			if (it && b.is("INTV")) { it->charge = b.i(); s.packEnd = k + 1; continue; }
 			if (it && b.is("XCHG")) { it->enchant = b.f(); s.packEnd = k + 1; continue; }
 			if (it && b.is("XSOL")) { it->soul = nameOf(readId(b), 'i'); s.packEnd = k + 1; continue; }
@@ -294,7 +347,8 @@ size_t readState(const Subs& subs, size_t from, State& s)
 		if (b.is("NAME") && !named) { s.id = readId(b); named = true; }
 		else if (b.is("DATA") && b.n == 24 && !s.hasAt) { memcpy(s.at, b.p, 24); s.hasAt = true; }
 		else if (b.is("POS_") && b.n == 24) { memcpy(s.now, b.p, 24); s.hasNow = true; }
-		else if (b.is("NAM9") && part == OWN) s.count = b.i();
+		else if (b.is("NAM9") && part == OWN && !counted) s.count = b.i();
+		else if (b.is("COUN") && part == OWN) s.count = b.i(), counted = true;      // (0.48 and before: how many there are now)
 		else if (b.is("INTV") && part == OWN) s.wear = b.i();
 		else if (b.is("XCHG") && part == OWN) s.charge = b.f();
 		else if (b.is("XSOL") && part == OWN) s.soul = nameOf(readId(b), 'i');
@@ -519,6 +573,55 @@ bool readTable(World& w, std::unordered_map<u32, std::pair<int, int>>& wanted, s
 	return ok;
 }
 
+// The plugins refnums.bin numbers 3 on (its 'PLUG' part, after the journal's): their file names, lower case. Empty for data
+// converted before it was written, or with no plugins
+std::vector<std::string> readPlugins(World& w)
+{
+	std::vector<std::string> out;
+	size_t n = 0;
+	char* raw = zreadAll((std::string(w.dataDir) + "/refnums.bin").c_str(), &n);
+	if (!raw || n < 12 || memcmp(raw, "MWRN", 4) != 0)
+	{
+		free(raw);
+		return out;
+	}
+	const u8 *p = (const u8*)raw + 4, *end = (const u8*)raw + n;
+	auto word = [&](u32& v) { if (end - p < 4) return false; memcpy(&v, p, 4); p += 4; return true; };
+	u32 cells = 0, count = 0;
+	bool ok = word(cells);
+	for (u32 c = 0; c < cells && ok; c++)
+	{
+		u16 len = 0;
+		if (end - p < 2) { ok = false; break; }
+		memcpy(&len, p, 2);
+		p += 2 + len;
+		ok = p <= end && word(count) && (size_t)(end - p) >= (size_t)count * 4;
+		if (ok)
+			p += (size_t)count * 4;
+	}
+	u32 entries = 0;
+	ok = ok && word(entries);
+	for (u32 e = 0; e < entries && ok; e++)
+	{
+		ok = end - p >= 1 && end - p >= 1 + p[0] + 4;
+		if (ok)
+			p += 1 + p[0] + 4;
+	}
+	if (ok && end - p >= 8 && memcmp(p, "PLUG", 4) == 0)
+	{
+		p += 4;
+		u32 plugins = 0;
+		word(plugins);
+		for (u32 k = 0; k < plugins && end - p >= 1 && end - p >= 1 + p[0]; k++)
+		{
+			out.push_back(lowered(std::string((const char*)p + 1, p[0])));
+			p += 1 + p[0];
+		}
+	}
+	free(raw);
+	return out;
+}
+
 // The line of a conversation or a journal as it reads: the marks round its topics taken out
 std::string plain(std::string s)
 {
@@ -604,8 +707,11 @@ std::string omwCell(const std::string& path)
 			State s;
 			readState(subs, 0, s);
 			for (size_t k = s.after; k < subs.size(); k++)
-				if (subs[k].is("NAME"))
-					return cellFile(readId(subs[k]));
+			{
+				Id id;
+				if (readCell(subs, k, id) > k)
+					return cellFile(id);
+			}
 		}
 	return "";
 }
@@ -624,7 +730,9 @@ cJSON* omwConvert(World& w, const std::string& path)
 	const std::vector<Rec> recs = recsOf(f);
 	Reader in(w);
 	GameData& g = w.game;
-	// ---- which plugin a number in it is of: their places in its list
+	// ---- which plugin a number in it is of: their places in its list. The converted data's plugins come after the
+	// add-ons, in refnums.bin's order; one the data wasn't converted with is left out
+	const std::vector<std::string> converted = readPlugins(w);
 	std::vector<int> plugin;
 	int format = 0;
 	for (const Sub& s : subsOf(recs[0].p, recs[0].n))
@@ -633,7 +741,11 @@ cJSON* omwConvert(World& w, const std::string& path)
 		else if (s.is("MAST"))
 		{
 			const std::string m = lowered(s.text());
-			plugin.push_back(m == "morrowind.esm" ? 0 : m == "tribunal.esm" ? 1 : m == "bloodmoon.esm" ? 2 : -1);
+			int at = m == "morrowind.esm" ? 0 : m == "tribunal.esm" ? 1 : m == "bloodmoon.esm" ? 2 : -1;
+			for (size_t k = 0; at < 0 && k < converted.size(); k++)
+				if (converted[k] == m)
+					at = 3 + (int)k;
+			plugin.push_back(at);
 		}
 	auto keyOf = [&](u32 num, int content) {
 		return content >= 0 && content < (int)plugin.size() && plugin[content] >= 0 ? (u32)plugin[content] << 24 | (num & 0xFFFFFF) : 0xFFFFFFFFu;
@@ -650,14 +762,15 @@ cJSON* omwConvert(World& w, const std::string& path)
 		else if (r.is("CSTA"))
 		{
 			const Subs subs = subsOf(r.p, r.n);
-			if (subs.empty() || !subs[0].is("NAME"))
+			Id id;
+			const size_t body = readCell(subs, 0, id);
+			if (body == 0)
 				continue;
-			const Id id = readId(subs[0]);
 			cells.emplace_back(cellFile(id), std::vector<State>());
 			if (id.outside)
 				seen.push_back({ id.x, id.y });
 			std::vector<State>& out = cells.back().second;
-			for (size_t k = 1; k < subs.size();)
+			for (size_t k = body; k < subs.size();)
 			{
 				if (!subs[k].is("OBJE"))
 				{
@@ -853,8 +966,13 @@ cJSON* omwConvert(World& w, const std::string& path)
 	for (size_t k = me.after; k < psubs.size(); k++)
 	{
 		const Sub& s = psubs[k];
-		if (s.is("NAME") && cell.empty()) cell = cellFile(readId(s));
-		else if (s.is("NAME") && marked && markCell.empty()) markCell = cellFile(readId(s));
+		Id at;
+		const size_t past = (s.is("NAME") || s.is("SPAC")) && (cell.empty() || (marked && markCell.empty())) ? readCell(psubs, k, at) : k;
+		if (past > k)
+		{
+			(cell.empty() ? cell : markCell) = cellFile(at);
+			k = past - 1;
+		}
 		else if (s.is("LKEP") && s.n >= 12) memcpy(lastOut, s.p, 12);
 		else if (s.is("MARK") && s.n >= 24) memcpy(mark, s.p, 24), marked = true;
 		else if (s.is("SIGN")) sign = readId(s).name;

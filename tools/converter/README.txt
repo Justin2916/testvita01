@@ -37,3 +37,5 @@ The Steam version is recommended: it is the one this is tested with. Others, suc
 Convert again only when you add an add-on or change the plugins, or if a new Vita-Wind asks for it. Your saves are kept either way.
 
 Saves from OpenMW (.omwsave) can be copied to ux0:data/vitawind/saves: they are listed under Load game.
+OpenMW 0.48 and 0.49 saves both load. Tick the same plugins the save was made with, so that their quests' places
+(doors, enemies, chests) come across as you left them.

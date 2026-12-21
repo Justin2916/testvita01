@@ -1,9 +1,10 @@
 #pragma once
 
-// OpenMW's own saves (.omwsave, its format 37: version 0.49 and what is near it), read as they are: they show in the Load lists
-// beside the game's, and one that is picked becomes, in memory, what a save of ours holds (World::applySave goes on from there).
-// Nothing is ever written to them or beside them. What doesn't come across: what mods added, the map's fog indoors, running
-// spells, creatures from levelled lists (the spots roll their own again)
+// OpenMW's own saves (.omwsave, its format 37: version 0.49 and what is near it, and format 16: 0.48), read as they are: they
+// show in the Load lists beside the game's, and one that is picked becomes, in memory, what a save of ours holds
+// (World::applySave goes on from there). Nothing is ever written to them or beside them. What doesn't come across: what
+// plugins the data wasn't converted with added, the map's fog indoors, running spells, creatures from levelled lists (the
+// spots roll their own again)
 #include <string>
 #include <vector>
 

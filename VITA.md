@@ -123,10 +123,14 @@ The autosave there was is kept among the saves first, then the character brought
 
 What comes over: the character with custom class, skills and level progress, what they carry and wear, potions, spells and
 items made in play, quests, journal, topics, factions, crimes, kills, the mark, and what changed in the world (containers,
-the dead, doors, locks, things dropped or taken, scripts). What doesn't: things mods added, spell effects still running, the
-map of interiors. Creatures from levelled lists are rolled again. Format 37 (OpenMW 0.49) is what it was made for.
+the dead, doors, locks, things dropped or taken, scripts), the objects of the plugins the data was converted with included
+(a plugin's fort cleared, its doors opened). What doesn't: things of plugins the data wasn't converted with, spell effects
+still running, the map of interiors. Creatures from levelled lists are rolled again. Format 37 (OpenMW 0.49) is what it was
+made for; format 16 (OpenMW 0.48, which wrote ids as plain names, cells as SPAC and CIDX, counts as COUN and effects by number)
+reads too.
 
-It needs `refnums.bin` in the data folder, which the converter writes last. For data converted before it did:
+It needs `refnums.bin` in the data folder, which the converter writes last (with the plugins' objects since it names them:
+data converted before then brings over only Morrowind's, Tribunal's and Bloodmoon's). For data converted before it did:
 `python tools/convert/refnums.py --data out/vita/data`. `tools/test/openmw_saves.py` loads a folder of such saves in the PC
 build and compares each with the original.
 
