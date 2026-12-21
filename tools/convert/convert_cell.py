@@ -1296,7 +1296,10 @@ class Converter:
             if (not env["interior"] or env.get("sky")) and allpos:
                 detail = detail_distance(float(np.linalg.norm(p.max(0) - p.min(0))))
             for s in shapes:
-                s["ref"] = ri if rec.tag != "STAT" else None
+                # (a static a script switches keeps its reference too, so that it is hidden while off: Siege at
+                # Firemoth's boat at the Seyda Neen dock stood over the prison ship from the start, its script having
+                # switched it off and only its collision gone)
+                s["ref"] = ri if rec.tag != "STAT" or ref["id"].lower() in self.toggled else None
             if rec.tag in SHARE_TYPES and candidates.get(model.lower(), [{}])[-1].get("ri") == ri:
                 candidates[model.lower()][-1]["detail"] = detail
                 continue                 # (share_models decides where its shapes go)
