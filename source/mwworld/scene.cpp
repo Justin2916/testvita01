@@ -326,7 +326,9 @@ void World::syncActor(int ri)
 		CellActor& ca = c->actors[r.cellActor];
 		memcpy(ca.pos, r.pos, sizeof(ca.pos));
 		ca.yaw = r.rot[2];
-		ca.radius = r.dead ? 0.0f : 28.0f * r.scaleFactor;     // (SetScale: the cylinder grows with them)
+		// (SetScale: the cylinder grows with them. None while disabled: Siege at Firemoth's crew, switched off on the Seyda
+		// Neen dock until the quest, stood there as invisible walls, one where the player comes off the prison ship)
+		ca.radius = r.dead || !r.visible() ? 0.0f : 28.0f * r.scaleFactor;
 		// a creature's own box, at its size (a Grizzly's record makes it 1.5): a bear blocked only as a cylinder 28 across
 		// at its middle, and the player walked into its head and its back
 		const ActorDef& def = game.actors[r.actor];

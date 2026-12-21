@@ -66,7 +66,7 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 		for (int j : w.loadedActors)
 		{
 			const Ref& o = w.refs[j];
-			if (j == ri || o.dead || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
+			if (j == ri || o.dead || !o.visible() || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
 				continue;
 			float reach = mine + halfWidth(o);
 			float nx = body[0] - o.pos[0], ny = body[1] - o.pos[1];
@@ -98,7 +98,7 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 		for (int j : w.loadedActors)
 		{
 			const Ref& o = w.refs[j];
-			if (j == ri || o.dead || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
+			if (j == ri || o.dead || !o.visible() || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
 				continue;
 			float reach = mine + halfWidth(o) - 0.5f;
 			float nx = body[0] - o.pos[0], ny = body[1] - o.pos[1], ox = r.pos[0] - o.pos[0], oy = r.pos[1] - o.pos[1];

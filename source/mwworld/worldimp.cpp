@@ -871,6 +871,10 @@ void World::setEnabled(int ri, bool on)
 		return;
 	Ref& ref = refs[ri];
 	ref.enabled = on;
+	if (ref.actor >= 0)
+		if (Cell* c = cellOf(ri))
+			if (ref.cellActor >= 0 && ref.cellActor < (int)c->actors.size())
+				c->actors[ref.cellActor].radius = ref.dead || !ref.visible() ? 0.0f : 28.0f * ref.scaleFactor;   // (syncActor's)
 	if (ref.visible())
 		showRanges(*this, ref);
 	else
