@@ -80,8 +80,13 @@ def distant_statics(db, arch, sun_dir, sun, ambient):
     from meshes import extract_shapes, ref_matrix
     from mwfiles import cell_refs
     from nif import Nif
+    from convert_cell import moving_objects, toggled_objects
     objects = db["objects"]
     models, tex_cache = {}, {}
+    # Objects a script enables, disables or moves are left out: this copy is baked and can't follow them (a sail
+    # kept hidden on the Seyda Neen ship stood beside the real one in flat grey). Their own cell draws them as
+    # their state says once it is loaded.
+    switched = toggled_objects(db) | moving_objects(db)
 
     def model_mesh(model):
         key = model.lower()
@@ -133,7 +138,7 @@ def distant_statics(db, arch, sun_dir, sun, ambient):
             continue
         P, C, T, base = [], [], [], 0
         for ref in cell_refs(cell):
-            if ref["deleted"] or not ref["pos"] or not ref["id"]:
+            if ref["deleted"] or not ref["pos"] or not ref["id"] or ref["id"].lower() in switched:
                 continue
             rec = objects.get(ref["id"].lower())
             if rec is None or rec.tag not in STATIC_TYPES:
