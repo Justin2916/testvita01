@@ -1,0 +1,46 @@
+# start: Seyda Neen
+# screen: one
+# A fight with the Vita's own buttons (CONTROLS:vita: A B X Y are Cross, Circle, Triangle, Square): Square readies the weapon,
+# R held winds up and let go strikes, Triangle readies the spell and R casts it, L jumps, down held sneaks, up held opens the
+# quick wheel
+1 0 0 0 0 MSG
+0.3 0 0 0 0 SEED:1+GOD+HOUR:12
+0.3 0 0 0 0 CONTROLS:vita
+0.3 0 0 0 0 CLASS:battlemage
+0.3 0 0 0 0 GIVE:silver%longsword:1
+0.3 0 0 0 0 EQUIP:silver%longsword
+0.3 0 0 0 0 SPELL:shockball
+0.1 0 0 0 0 RIGHT
+0.3 0 0 0
+0.3 0 0 0 0 PLACE:ogrim:130
+1 0 0 0
+0.3 0 0 0 0 FACE:ogrim
+0.1 0 0 0 0 Y
+1.2 0 0 0
+0.1 0 0 0 0 EXPECT:weapondrawn:eq:1
+0.2 0 0 0 0 SHOT
+0.1 0 0 0 0 EXPECT:refhealth:ogrim:ge:100
+1.0 0 0 0 0 R+FACE:ogrim
+1.0 0 0 0
+0.2 0 0 0 0 SHOT
+1.0 0 0 0 0 R+FACE:ogrim
+1.0 0 0 0
+1.0 0 0 0 0 R+FACE:ogrim
+1.0 0 0 0
+1.0 0 0 0 0 R+FACE:ogrim
+1.0 0 0 0
+0.1 0 0 0 0 EXPECT:refhealth:ogrim:lt:165
+0.1 0 0 0 0 X
+1.2 0 0 0
+0.2 0 0 0 0 SHOT
+0.3 0 0 0 0 R+FACE:ogrim
+1.5 0 0 0
+0.2 0 0 0 0 SHOT
+0.1 0 0 0 0 L
+0.15 0 0 0
+0.1 0 0 0 0 EXPECT:onground:eq:0
+1.5 0 0 0
+0.5 0 0 0 0 DOWN
+0.5 0 0 0
+0.1 0 0 0 0 EXPECT:sneaking:eq:1
+0.2 0 0 0 0 SHOT

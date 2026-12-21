@@ -1,0 +1,266 @@
+// Checks the engine's reading of Morrowind's own files on the PC (no console): components/vfs (archives and loose files)
+// and components/resource/image (DDS, TGA, BMP, DXT decoding) against tools/test/vita/make_assets.py's stand-in
+// Data Files and Pillow's decoding of each picture. Built and run by tools/test/vita/run_assets_test.py.
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <chrono>
+#include <dirent.h>
+#include <map>
+#include <string>
+#include <sys/stat.h>
+#include <vector>
+
+#include "components/resource/image.hpp"
+#include "components/vfs/manager.hpp"
+#include "mwsound/decoder.hpp"
+
+// ---- what the two components ask of the platform, on the host
+u64 sysTimeMs() { return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+void sysLock(SysLock*) {}
+void sysUnlock(SysLock*) {}
+bool sysListDir(const char* path, const std::function<void(const char*, bool)>& fn)
+{
+	DIR* d = opendir(path);
+	if (!d)
+		return false;
+	while (dirent* e = readdir(d))
+	{
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		struct stat st;
+		std::string full = std::string(path) + "/" + e->d_name;
+		fn(e->d_name, stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
+	}
+	closedir(d);
+	return true;
+}
+void logf(const char* fmt, ...)
+{
+	va_list a;
+	va_start(a, fmt);
+	vprintf(fmt, a);
+	va_end(a);
+	printf("\n");
+}
+void monitorOnce(const char*, const char*, ...) {}
+
+static int s_failures = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { s_failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static std::vector<u8> readFile(const std::string& path)
+{
+	std::vector<u8> d;
+	if (FILE* f = fopen(path.c_str(), "rb"))
+	{
+		fseek(f, 0, SEEK_END);
+		d.resize(ftell(f));
+		fseek(f, 0, SEEK_SET);
+		if (fread(d.data(), 1, d.size(), f) != d.size())
+			d.clear();
+		fclose(f);
+	}
+	return d;
+}
+
+static std::string str(const std::vector<u8>& v)
+{
+	return std::string(v.begin(), v.end());
+}
+
+// The picture decoded, against Pillow's texels: exact for the uncompressed ones, within `tolerance` for DXT (the two
+// decoders round the interpolated colours their own ways)
+static void checkPicture(const std::string& root, const std::string& key, int tolerance, ImageFormat want)
+{
+	std::vector<u8> file;
+	CHECK(Vfs::read(key, file), "%s: not found", key.c_str());
+	Image img;
+	std::string err;
+	bool ok = imageDecode(file.data(), file.size(), key, img, &err);
+	CHECK(ok, "%s: %s", key.c_str(), err.c_str());
+	if (!ok)
+		return;
+	CHECK(img.format == want, "%s: format %d, wanted %d", key.c_str(), (int)img.format, (int)want);
+	bool compressed = imageCompressed(img.format);
+	if (compressed)
+		imageToRgba(img);
+	std::string base = key.substr(key.rfind('/') + 1);
+	std::vector<u8> expect = readFile(root + "/expected/" + base + ".rgba");
+	CHECK(expect.size() >= 8, "%s: no expected texels", key.c_str());
+	if (expect.size() < 8)
+		return;
+	u32 w, h;
+	memcpy(&w, expect.data(), 4);
+	memcpy(&h, expect.data() + 4, 4);
+	CHECK(img.width == w && img.height == h, "%s: %ux%u, wanted %ux%u", key.c_str(), img.width, img.height, w, h);
+	if (img.width != w || img.height != h)
+		return;
+	int worst = 0, at = -1;
+	for (u32 i = 0; i < w * h * 4; i++)
+	{
+		int d = abs((int)img.data[i] - (int)expect[8 + i]);
+		if (d > worst)
+			worst = d, at = (int)i;
+	}
+	CHECK(worst <= tolerance, "%s: a texel off by %d (byte %d: texel %d, %d)", key.c_str(), worst, at, (at / 4) % (int)w,
+		(at / 4) / (int)w);
+	printf("ok %-24s %ux%u %s, %u level%s, worst %d%s\n", base.c_str(), w, h,
+		want == IMAGE_DXT1 ? "DXT1" : want == IMAGE_DXT3 ? "DXT3" : want == IMAGE_DXT5 ? "DXT5" : "RGBA8", img.levels,
+		img.levels == 1 ? "" : "s", worst, img.alpha ? ", alpha" : "");
+}
+
+// --scan <Data Files>: every picture in a real Data Files decoded, a count of each kind and of what didn't decode
+static int scan(const std::string& dir)
+{
+	if (!Vfs::init(dir))
+		return 1;
+	const char* kinds[] = { "RGBA8", "DXT1", "DXT3", "DXT5" };
+	int count[4] = {}, npot = 0, mipless = 0, failed = 0, alpha = 0;
+	size_t bytes = 0;
+	std::map<std::string, int> reasons;
+	auto t0 = std::chrono::steady_clock::now();
+	std::vector<std::string> names;
+	for (const char* ext : { ".dds", ".tga", ".bmp" })
+		for (auto& n : Vfs::list("", ext, 1000000))
+			names.push_back(n);
+	std::vector<u8> file;
+	for (const std::string& name : names)
+	{
+		Image img;
+		std::string err;
+		if (!Vfs::read(name, file))
+		{
+			failed++;
+			reasons["unreadable"]++;
+			continue;
+		}
+		bytes += file.size();
+		if (!imageDecode(file.data(), file.size(), name, img, &err))
+		{
+			failed++;
+			if (reasons[err]++ < 3)
+				printf("  %s: %s\n", name.c_str(), err.c_str());
+			continue;
+		}
+		count[img.format]++;
+		bool pot = !(img.width & (img.width - 1)) && !(img.height & (img.height - 1));
+		if (!pot)
+			npot++;
+		if (imageCompressed(img.format) && img.levels == 1 && img.width > 4 && img.height > 4)
+			mipless++;
+		if (img.alpha)
+			alpha++;
+	}
+	double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	printf("%zu pictures (%.1f MB) decoded in %.2f s: ", names.size(), bytes / 1048576.0, secs);
+	for (int k = 0; k < 4; k++)
+		printf("%s %d%s", kinds[k], count[k], k < 3 ? ", " : "\n");
+	printf("  not a power of two: %d (become RGBA8 on the Vita), DXT with no mip levels: %d, with alpha: %d, failed: %d\n",
+		npot, mipless, alpha, failed);
+	for (auto& r : reasons)
+		printf("  failed: %d x %s\n", r.second, r.first.c_str());
+
+	// Every sound, decoded whole as the game decodes effects and voices (kept apart: the runner checks some lengths
+	// against ffmpeg's, from the list this writes), and one music track streamed against its whole decode
+	t0 = std::chrono::steady_clock::now();
+	int sounds = 0, soundFailed = 0;
+	double seconds = 0;
+	size_t soundBytes = 0;
+	std::map<std::string, int> formats;
+	FILE* list = fopen("audio-lengths.txt", "w");
+	std::vector<std::string> audio;
+	for (const char* ext : { ".wav", ".mp3" })
+		for (auto& n : Vfs::list("", ext, 1000000))
+			audio.push_back(n);
+	std::string music;
+	for (const std::string& name : audio)
+	{
+		if (!Vfs::read(name, file))
+			continue;
+		soundBytes += file.size();
+		PcmSound pcm;
+		std::string err;
+		if (!soundDecode(file.data(), file.size(), false, pcm, &err))
+		{
+			if (soundFailed++ < 5)
+				printf("  %s: %s\n", name.c_str(), err.c_str());
+			continue;
+		}
+		sounds++;
+		seconds += (double)pcm.frames / pcm.rate;
+		char k[64];
+		snprintf(k, sizeof(k), "%s %u Hz %s", name.substr(name.size() - 3).c_str(), pcm.rate, pcm.channels == 2 ? "stereo" : "mono");
+		formats[k]++;
+		if (list)
+			fprintf(list, "%s\t%u\t%u\t%u\n", name.c_str(), pcm.frames, pcm.rate, pcm.channels);
+		if (music.empty() && name.rfind("music/explore/", 0) == 0)
+			music = name;
+	}
+	if (list)
+		fclose(list);
+	secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	printf("%d sounds (%.1f MB, %.0f minutes) decoded in %.1f s, %d failed\n", sounds, soundBytes / 1048576.0, seconds / 60, secs,
+		soundFailed);
+	for (auto& f : formats)
+		printf("  %5d x %s\n", f.second, f.first.c_str());
+	if (!music.empty() && Vfs::read(music, file))
+	{
+		PcmSound whole;
+		soundDecode(file.data(), file.size(), false, whole);
+		SoundStream st;
+		CHECK(st.open(std::vector<u8>(file)), "%s: the stream didn't open", music.c_str());
+		std::vector<s16> buf(32768 * 2), all;
+		u32 got;
+		while ((got = st.read(buf.data(), 32768)) > 0)
+			all.insert(all.end(), buf.begin(), buf.begin() + got * st.channels());
+		CHECK(all.size() == whole.pcm.size() && all == whole.pcm, "%s: streamed %zu samples, whole %zu", music.c_str(), all.size(),
+			whole.pcm.size());
+		printf("  %s streamed: %u Hz, %u channels, %zu frames, the same as decoded whole\n", music.c_str(), st.rate(),
+			st.channels(), all.size() / st.channels());
+	}
+	return failed || soundFailed || s_failures ? 1 : 0;
+}
+
+int main(int argc, char** argv)
+{
+	if (argc >= 3 && std::string(argv[1]) == "--scan")
+		return scan(argv[2]);
+	if (argc < 2)
+	{
+		printf("usage: assets_test <folder from make_assets.py> | --scan <Data Files>\n");
+		return 2;
+	}
+	std::string root = argv[1];
+	CHECK(Vfs::init(root + "/Data Files"), "Vfs::init failed");
+
+	// Look-ups in any case and with either slash; a loose file over the archive's; Tribunal over Morrowind
+	std::vector<u8> d;
+	CHECK(Vfs::read("Sound\\Fx\\override.wav", d) && str(d) == "loose", "loose file not over the archive's: '%s'", str(d).c_str());
+	CHECK(Vfs::read("icons/only.txt", d) && str(d) == "archive only", "the archive's own file: '%s'", str(d).c_str());
+	CHECK(Vfs::read("ICONS\\LATER.TXT", d) && str(d) == "tribunal", "Tribunal's not over Morrowind's: '%s'", str(d).c_str());
+	CHECK(!Vfs::exists("morrowind.esm"), "the root's own files counted as game files");
+	CHECK(!Vfs::exists("textures/none.dds"), "a file that isn't there");
+	CHECK(Vfs::size("icons/only.txt") == 12, "size %u", Vfs::size("icons/only.txt"));
+	CHECK(Vfs::list("textures/", ".dds", 10).size() == 4, "%zu DDS listed", Vfs::list("textures/", ".dds", 10).size());
+
+	checkPicture(root, "textures/t_dxt1.dds", 8, IMAGE_DXT1);
+	checkPicture(root, "textures/t_dxt3.dds", 8, IMAGE_DXT3);
+	checkPicture(root, "textures/t_dxt5.dds", 8, IMAGE_DXT5);
+	checkPicture(root, "textures/t_bgra.dds", 0, IMAGE_RGBA8);
+	checkPicture(root, "textures/t_rle.tga", 0, IMAGE_RGBA8);
+	checkPicture(root, "textures/t_raw.tga", 0, IMAGE_RGBA8);
+	checkPicture(root, "textures/t_rgb.bmp", 0, IMAGE_RGBA8);
+	checkPicture(root, "textures/t_pal.bmp", 0, IMAGE_RGBA8);
+
+	// A truncated file fails cleanly
+	std::vector<u8> full;
+	Vfs::read("textures/t_dxt5.dds", full);
+	Image img;
+	std::string err;
+	CHECK(!imageDecode(full.data(), 100, "x.dds", img, &err), "a DDS cut to 100 bytes decoded");
+	CHECK(!imageDecode(full.data(), 130, "x.dds", img, &err), "a DDS with no level whole decoded");
+
+	printf(s_failures ? "%d FAILED\n" : "all passed\n", s_failures);
+	return s_failures ? 1 : 0;
+}

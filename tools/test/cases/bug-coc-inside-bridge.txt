@@ -1,0 +1,34 @@
+# start: Seyda Neen
+# screen: one
+# bug-coc-inside-bridge: a jump to a place (the console's coc) outdoors without a street of its own put the player at a bare spot,
+# which in Vivec is inside the bridges: they fell into the sea, or stood within the masonry (the user, 2026-12-16). Now where
+# a door of the place lets out. Nothing lies close over the head there
+1 0 0 0 0 MSG
+0.3 0 0 0 0 SEED:1+GOD+HOUR:12+SETWEATHER:0
+0.3 0 0 0 0 CON:coc%"Vivec,%Foreign%Quarter"
+5 0 0 0
+0.1 0 0 0 0 EXPECT:onground:eq:1
+0.1 0 0 0 0 EXPECT:playerz:gt:1400
+0.1 0 0 0 0 EXPECT:cell:Vivec,_Foreign
+0.5 0 0 0 0 SHOT
+0.3 0 0 0 0 CON:coc%"Vivec,%Arena"
+5 0 0 0
+0.1 0 0 0 0 EXPECT:onground:eq:1
+0.1 0 0 0 0 EXPECT:playerz:gt:1400
+0.5 0 0 0 0 SHOT
+0.3 0 0 0 0 CON:coc%"Vivec,%Temple"
+5 0 0 0
+0.1 0 0 0 0 EXPECT:onground:eq:1
+0.5 0 0 0 0 SHOT
+0.3 0 0 0 0 CON:coc%"Vivec,%Telvanni"
+5 0 0 0
+0.1 0 0 0 0 EXPECT:onground:eq:1
+0.5 0 0 0 0 SHOT
+0.3 0 0 0 0 CON:coc%"Molag%Mar"
+5 0 0 0
+0.5 0 0 0 0 SHOT
+0.3 0 0 0 0 CON:coc%"Balmora"
+5 0 0 0
+0.1 0 0 0 0 EXPECT:playerz:gt:400
+0.1 0 0 0 0 EXPECT:playerz:lt:600
+0.5 0 0 0 0 SHOT

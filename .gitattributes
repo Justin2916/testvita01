@@ -1,0 +1,8 @@
+# (a batch file with bare line feeds loses its labels on Windows)
+*.bat text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf
+*.gxp binary
+# (one of MW3DS's source files holds a raw null byte, which makes Git merge it as a picture)
+*.cpp text diff=cpp merge=text
+*.hpp text diff=cpp merge=text

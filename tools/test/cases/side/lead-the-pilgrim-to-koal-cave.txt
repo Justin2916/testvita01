@@ -1,0 +1,137 @@
+# Lead the Pilgrim to Koal Cave (MV_PoorPilgrim), played LEGIT on the v2 test kit (ENHANCEV2).
+# Side quest, Ashlands to the west coast. The lost pilgrim Fonus Rathryon pays 150 septims for being led to Koal Cave on the western shore: walked to the Maar Gan silt strider, ridden to Gnisis (a follower near the player travels too), and walked south to the cave (routes planned with uberroute.py).
+# (played on any dice: RANDSEED seeds the rolls from the clock, another seed each run ("test: random seed <n>" in the log; SEED:<n> plays a failing run again); kills are FIGHTs, flights SKYTOs, door presses OPENs, walks to a spot WAYTOs, an escort ends with a BRING)
+3 0 0 0 0 MSG
+0.3 0 0 0 0 RANDSEED
+0.3 0 0 0 0 GOD:2
+0.3 0 0 0 0 BOOST:100
+0.3 0 0 0 0 ACTIVE:117:100
+0.3 0 0 0 0 ENHANCEV2
+0.3 0 0 0 0 GIVE:daedric_longsword
+0.3 0 0 0 0 EQUIP:daedric_longsword
+0.3 0 0 0 0 GIVE:Gold_001:1000
+4 0 0 0
+0.3 0 0 0 0 LEGIT
+120 0 0 0 0 SKYTO:@-34765,100066,1671:beside
+5 0 0 0 0 UNTIL:effect:10:eq:0
+60 0 0 0 0 ACTIVATE:fonus%rathryon
+1.5 0 0 0
+0.1 0 0 0 0 EXPECT:journal:MV_PoorPilgrim:ge:0
+0.3 0 0 0 0 TOPIC:help_a_poor_pilgrim
+2 0 0 0 0 UNTIL:talkready
+# ("I can escort you to Koal Cave.")
+0.3 0 0 0 0 CHOICE:1
+2 0 0 0 0 UNTIL:journal:MV_PoorPilgrim:ge:20
+0.1 0 0 0 0 EXPECT:journal:MV_PoorPilgrim:ge:20
+0.3 0 0 0 0 B
+0.5 0 0 0 0 B
+2 0 0 0 0 UNTIL:screen:none
+5 0 0 0 0 UNTIL:following:fonus_rathryon
+0.3 0 0 0 0 ESCORT:fonus_rathryon
+120 0 0 0 0 WAYTO:@-22775,101480,1810
+6 0 0 0
+120 0 0 0 0 WAYTO:@-22398,101178,1754
+6 0 0 0
+120 0 0 0 0 WAYTO:@-22382,100660,2026
+6 0 0 0
+120 0 0 0 0 WAYTO:@-22364,100080,2410
+6 0 0 0
+120 0 0 0 0 BRING:fonus_rathryon
+0.3 0 0 0 0 ESCORT:-
+30 0 0 0 0 UNTIL:refdist:fonus_rathryon:lt:300
+60 0 0 0 0 ACTIVATE:daras%aryon
+1.5 0 0 0
+0.3 0 0 0 0 TRAVEL:daras_aryon:Gnisis
+10 0 0 0 0 UNTIL:cell:Gnisis
+5 0 0 0 0 UNTIL:refdist:fonus_rathryon:lt:600
+0.3 0 0 0 0 ESCORT:fonus_rathryon
+120 0 0 0 0 WAYTO:@-86716,89976,1012
+6 0 0 0
+120 0 0 0 0 WAYTO:@-86279,90066,1029
+6 0 0 0
+120 0 0 0 0 WAYTO:@-86050,90169,1074
+6 0 0 0
+120 0 0 0 0 WAYTO:@-85927,90626,980
+6 0 0 0
+120 0 0 0 0 WAYTO:@-85507,90726,1075
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84700,90506,993
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84570,90389,976
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83860,90112,888
+6 0 0 0
+120 0 0 0 0 WAYTO:@-82927,90179,936
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83326,89991,818
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83781,89325,500
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84137,88887,256
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84897,88404,26
+6 0 0 0
+120 0 0 0 0 BRING:fonus_rathryon
+0.3 0 0 0 0 ESCORT:-
+# (on south over the channel and the hills by the land's heights: the planner snaps to Gnisis' path grid here)
+0.3 0 0 0 0 ESCORT:fonus_rathryon
+# (the way round the ridge's east side, planned for a walker who must not climb: tools/test/uberroute.py --terrain --climb 4, Gnisis' bridge to Koal Cave; the line over the 1500-high ridge needed the float over its rocks, where Fonus Rathryon could not follow)
+120 0 0 0 0 WAYTO:@-84400,88400,48
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83968,87808,0
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83712,87296,168
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83712,86784,384
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83712,86272,552
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83712,85760,800
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83968,85504,872
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84224,84992,856
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83712,84480,808
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83200,83968,784
+6 0 0 0
+120 0 0 0 0 WAYTO:@-82944,83456,800
+6 0 0 0
+120 0 0 0 0 WAYTO:@-82944,82944,816
+6 0 0 0
+120 0 0 0 0 WAYTO:@-82944,82688,840
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83200,82432,928
+6 0 0 0
+120 0 0 0 0 WAYTO:@-83712,81920,1016
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84224,81408,1048
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84480,80896,1048
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84480,80384,1096
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84736,79872,1128
+6 0 0 0
+120 0 0 0 0 WAYTO:@-84992,79360,1048
+6 0 0 0
+120 0 0 0 0 WAYTO:@-85504,78848,840
+6 0 0 0
+120 0 0 0 0 WAYTO:@-86016,78336,560
+6 0 0 0
+120 0 0 0 0 WAYTO:@-86528,78592,296
+6 0 0 0
+120 0 0 0 0 WAYTO:@-87040,79104,192
+6 0 0 0
+120 0 0 0 0 WAYTO:@-87600,79420,40
+6 0 0 0
+120 0 0 0 0 BRING:fonus_rathryon
+0.3 0 0 0 0 ESCORT:-
+60 0 0 0 0 UNTIL:journal:MV_PoorPilgrim:ge:90
+0.1 0 0 0 0 EXPECT:journal:MV_PoorPilgrim:ge:90
+10 0 0 0 0 UNTIL:journal:MV_PoorPilgrim:ge:100
+0.1 0 0 0 0 EXPECT:journal:MV_PoorPilgrim:eq:100
+0.3 0 0 0 0 B
+0.5 0 0 0 0 B
+2 0 0 0 0 UNTIL:screen:none

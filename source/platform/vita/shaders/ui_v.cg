@@ -1,0 +1,17 @@
+// The UI's pieces (platform/vita/legacygpu.cpp): screen pixels, top left 0, 0. uScreen: 2 / width, 2 / height, the depth
+void main(
+	float2 aPosition,
+	float2 aTexcoord,
+	float aBlend,
+	float4 aColor,
+	uniform float4 uScreen,
+	float4 out vPosition : POSITION,
+	float2 out vTexcoord : TEXCOORD0,
+	float out vBlend : TEXCOORD1,
+	float4 out vColor : COLOR)
+{
+	vPosition = float4(aPosition.x * uScreen.x - 1.0, 1.0 - aPosition.y * uScreen.y, uScreen.z, 1.0);
+	vTexcoord = aTexcoord;
+	vBlend = aBlend;
+	vColor = aColor;
+}
