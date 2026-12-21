@@ -46,6 +46,15 @@ struct WindowManagerState
 	bool mapLocalOutdoors = false;    // and which one it opens on outdoors (indoors: the local map)
 	int mapDoorTip = -1;              // the door marker tapped on the local map: its destination shows
 	int mapPlaceTip = -1;             // the place marker tapped on the world map (game.map.labels): its name shows
+	// The map screen's cross (Vita): it names the marker under it, as a mouse over one does in OpenMW, and a note goes
+	// under it. The view's middle, or where a finger tapped (mapCrossFree); hidden while a finger pans, or after a
+	// second tap on the same marker. Where it points in the world, as the last drawn view worked it out
+	bool mapCrossUi = false;          // the view being drawn is the one with the cross
+	bool mapCrossFree = false, mapCrossHidden = false;
+	float mapCrossSX = 0.0f, mapCrossSY = 0.0f;
+	int mapCrossOver = -2;            // the marker it was over last frame (-1 none): the name changes as that does
+	bool mapCrossWorldOk = false;
+	float mapCrossWorld[2] = { 0.0f, 0.0f };
 	std::vector<int> mapLabelCells;   // game.map.labels: how many exterior cells carry each name (its marker's size)
 	// Map notes (Tribunal): the one being written (-1: a new one at mapNoteAt), and a delete waiting for its Yes / No
 	static constexpr int kMapNoteId = 1 << 24;   // a note's marker id: kMapNoteId + its index in World::mapNotes
@@ -196,6 +205,7 @@ struct WindowManagerState
 	int barterCount = 0;                          // barter: how many of the picked stack go in the deal (while counting)
 	int barterCountMax = 0;                       // barter: how many of them there are (what the number pad asks up to)
 	bool barterCounting = false;                  // barter: the count picker is open for the picked stack
+	float statsFactionTop = 0.0f;                 // stats, the factions page: the first faction shown (scrolled to)
 	bool statsBonusShown = false;                 // stats: the next level's attribute bonuses, shown by tapping the level
 	int dropCount = 0;                            // inventory: how many of the picked stack the Drop puts down
 	bool dropCounting = false;                    // inventory: the count picker is open for the picked stack

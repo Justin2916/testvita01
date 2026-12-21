@@ -716,9 +716,9 @@ bool World::deferEnable(const std::string& id, bool on)
 	return false;
 }
 
-int World::findRefAnywhere(const std::string& id)
+int World::findRefAnywhere(const std::string& id, int near)
 {
-	int r = findRef(id);
+	int r = findRef(id, near);
 	if (r >= 0)
 		return r;
 	auto it = game.refCells.find(lower(id));
@@ -728,12 +728,14 @@ int World::findRefAnywhere(const std::string& id)
 	for (int c : it->second)
 		if (c >= 0 && c < (int)cells.size() && !cells[c].refsLoaded)
 			read |= ensureRefs(c);
-	return read ? findRef(id) : -1;
+	return read ? findRef(id, near) : -1;
 }
 
-int World::findRef(const std::string& id) const
+int World::findRef(const std::string& id, int near) const
 {
-	// The first active reference with that id, else the first at all. By an index of the interned ids (Atoms are one copy
+	// The first active reference with that id (with `near`, one in its space before any other), else the first at all.
+	// (The prison ship's exterior and its hold kept in memory: a script on the ship outside switched off a crate of the
+	// same id in the hold, and the one outside floated over the water when the ship had gone) By an index of the interned ids (Atoms are one copy
 	// per text): a scan of every reference was milliseconds a call on an Old 3DS, and AI packages and scripts call it a frame
 	// (ids are lowercase nearly always: a lowered copy only for one that isn't)
 	bool upper = false;
@@ -757,7 +759,8 @@ int World::findRef(const std::string& id) const
 			refIndexStale = false;
 		}
 		auto it = std::lower_bound(refIndex.begin(), refIndex.end(), std::make_pair(key, -1));
-		int other = -1;
+		int other = -1, activeOther = -1;
+		const bool placed = near >= 0 && near < (int)refs.size() && refs[near].cell >= 0;
 		bool stale = false;
 		for (; it != refIndex.end() && it->first == key; ++it)
 		{
@@ -768,10 +771,17 @@ int World::findRef(const std::string& id) const
 				break;
 			}
 			if (active(i))
-				return i;
+			{
+				if (!placed || sameSpace(i, near))
+					return i;
+				if (activeOther < 0)
+					activeOther = i;
+			}
 			if (other < 0)
 				other = i;
 		}
+		if (activeOther >= 0 && !stale)
+			return activeOther;
 		if (!stale)
 			return other;
 		refIndexStale = true;

@@ -385,11 +385,19 @@ void World::refreshHidden()
 
 int World::cellIndex(const std::string& name) const
 {
-	std::string l = lower(name);
-	for (size_t i = 0; i < cells.size(); i++)
-		if (lower(cells[i].name) == l || cells[i].file == l)
-			return i;
-	return -1;
+	if (nameIndexOf != cells.size() || nameIndex.empty())
+	{
+		nameIndex.clear();
+		nameIndex.reserve(cells.size() * 2);
+		for (size_t i = 0; i < cells.size(); i++)
+		{
+			nameIndex.emplace(lower(cells[i].name), (int)i);
+			nameIndex.emplace(cells[i].file, (int)i);
+		}
+		nameIndexOf = cells.size();
+	}
+	auto it = nameIndex.find(lower(name));
+	return it == nameIndex.end() ? -1 : it->second;
 }
 
 int World::gridCell(int gx, int gy) const

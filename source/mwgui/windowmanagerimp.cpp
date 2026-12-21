@@ -270,6 +270,8 @@ void Session::updateWindows()
 		if (!kOneScreen)                  // (the Vita keeps them: 100 MB free, and 0.3 s to read each)
 			freeMapTiles();
 		mapDoorTip = -1;
+		mapCrossOver = -2;
+		mapCrossFree = mapCrossHidden = false;
 		mapLocal = (w.current >= 0 && w.cells[w.current].interior) || mapLocalOutdoors;
 	}
 }

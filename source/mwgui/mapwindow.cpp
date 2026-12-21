@@ -396,6 +396,11 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 	// The markers in view: where, which (a ref / a label), the name it shows, its size, the square it's under
 	struct Marker { float sx, sy, size; int id; std::string name; };
 	std::vector<Marker> markers;
+	// (the cross: on the screen, and in the world once a view works it out)
+	const bool cross = full && mapCrossUi;
+	const float crossX = mapCrossFree ? mapCrossSX : x + vw / 2, crossY = mapCrossFree ? mapCrossSY : y + vh / 2;
+	if (cross)
+		mapCrossWorldOk = false;
 	if (!local && ensureMapTexture())
 	{
 		const MapDef& m = w.game.map;
@@ -475,6 +480,12 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 			int sx0 = (int)floorf(fmaxf(left, 0.0f)), sx1 = (int)ceilf(fminf(right, (float)m.width));
 			int sy0 = (int)floorf(fmaxf(top, 0.0f)), sy1 = (int)ceilf(fminf(bottom, (float)m.height));
 			drawMapPart(&mapTex, m.texWidth, m.texHeight, sx0, sy0, sx1 - sx0, sy1 - sy0, x + (sx0 - left) * zoom, y + (sy0 - top) * zoom, zoom);
+		}
+		if (cross)
+		{
+			mapCrossWorld[0] = m.originX + (left + (crossX - x) / zoom) * m.unitsPerPixel;
+			mapCrossWorld[1] = m.originY + (m.height - (top + (crossY - y) / zoom)) * m.unitsPerPixel;
+			mapCrossWorldOk = true;
 		}
 		auto toScreen = [&](float mx, float my, float* sx, float* sy) {
 			*sx = x + (mapX(mx) - left) * zoom;
@@ -584,6 +595,12 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 			: fminf(y, fmaxf(y + vh - picture, y + vh / 2 - cy * s));
 		ox = roundf(ox);
 		oy = roundf(oy);
+		if (cross)
+		{
+			mapCrossWorld[0] = localMin[0] + (crossX - ox) / s / texSize * localSize;
+			mapCrossWorld[1] = localMin[1] + localSize - (crossY - oy) / s / texSize * localSize;
+			mapCrossWorldOk = true;
+		}
 		if (full)
 		{
 			// (the view's centre as it ended up, kept on the picture)
@@ -651,7 +668,48 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 		uiTextCentered(x + vw / 2, y + vh / 2 - 8, 0.45f, col::textDim, outside && !local ? "No map" : "...");
 	// A marker's name on the map screen: tap it, and it stays until the next tap (a finger dragged on the map pans it)
 	int& pinned = local ? mapDoorTip : mapPlaceTip;
-	if (full && in.tapped && in.tapY >= y && in.tapY < y + vh && in.tapX >= x && in.tapX < x + vw)
+	auto markerAt = [&](float px, float py, float slack) {
+		int found = -1;
+		float best = 1e9f;
+		for (auto& mk : markers)
+		{
+			float reach = fmaxf(11.0f, mk.size / 2 + 4) + slack;
+			float ddx = px - mk.sx, ddy = py - mk.sy;
+			if (fabsf(ddx) <= reach && fabsf(ddy) <= reach && ddx * ddx + ddy * ddy < best)
+			{
+				best = ddx * ddx + ddy * ddy;
+				found = (int)(&mk - markers.data());
+			}
+		}
+		return found;
+	};
+	if (cross)
+	{
+		// The cross: a tap puts it there (on a marker, onto it), a second tap on the same marker takes it away; whatever
+		// marker it is over is the one whose name shows
+		if (in.tapped && in.tapY >= y && in.tapY < y + vh && in.tapX >= x && in.tapX < x + vw)
+		{
+			const int k = markerAt(in.tapX, in.tapY, 0.0f);
+			if (k >= 0 && markers[k].id == pinned && !mapCrossHidden)
+				mapCrossHidden = true, mapCrossFree = false;
+			else
+			{
+				mapCrossHidden = false;
+				mapCrossFree = true;
+				mapCrossSX = k >= 0 ? markers[k].sx : (float)in.tapX;
+				mapCrossSY = k >= 0 ? markers[k].sy : (float)in.tapY;
+			}
+			if (k >= 0)
+				playSound(-1, "Menu Click");
+		}
+		const float hx = mapCrossFree ? mapCrossSX : x + vw / 2, hy = mapCrossFree ? mapCrossSY : y + vh / 2;
+		const int k = mapCrossHidden || in.touching ? -1 : markerAt(hx, hy, 2.0f);
+		const int over = k >= 0 ? markers[k].id : -1;
+		if (over != mapCrossOver)
+			pinned = over;
+		mapCrossOver = over;
+	}
+	else if (full && in.tapped && in.tapY >= y && in.tapY < y + vh && in.tapX >= x && in.tapX < x + vw)
 	{
 		int tapped = -1;
 		float best = 1e9f;

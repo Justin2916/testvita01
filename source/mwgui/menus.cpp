@@ -400,10 +400,13 @@ void Session::wideMap(const UiInput& kept)
 	static const int kSteps = 5;
 	static const float kZooms[kSteps] = { 1.0f, 1.5f, 2.0f, 3.0f, 4.0f };
 	const bool outside = w.current >= 0 && !w.cells[w.current].interior;
+	const int zoomWas = mapZoomIdx;
 	if ((in.down & KEY_Y) && mapZoomIdx > 0)
 		mapZoomIdx--;
 	if ((in.down & KEY_X) && mapZoomIdx < kSteps - 1)
 		mapZoomIdx++;
+	// (the cross goes back to the view's middle as the view moves: the stick, the D-pad, a zoom or a finger panning)
+	bool recentre = mapZoomIdx != zoomWas || !mapViewSet;
 	const float x = 24, y = B::kTop - 4, vw = B::kW - 48, vh = B::kFoot - y, zoom = kZooms[mapZoomIdx] * (mapLocal ? 1.0f : 1.5f);
 	if (mapViewSet)
 	{
@@ -418,22 +421,43 @@ void Session::wideMap(const UiInput& kept)
 		if (in.held & KEY_DDOWN) sy = -1.0f;
 		mapCX += sx * 520.0f * frameDt / unit;
 		mapCY -= sy * 520.0f * frameDt / unit;
+		recentre |= sx != 0.0f || sy != 0.0f;
 		if (in.touching && in.touchY > y && in.touchY < y + vh)
 		{
 			mapCX -= in.dragDX / unit;
 			mapCY -= in.dragDY / unit;
+			recentre |= in.dragDX != 0 || in.dragDY != 0;
 		}
 	}
+	if (recentre)
+		mapCrossFree = mapCrossHidden = false;
+	mapCrossUi = true;
 	drawMapView(x, y, vw, vh, zoom, true, mapLocal);
+	mapCrossUi = false;
 	const std::string here = w.game.cellLabel(w.cellName());
 	B::plate(x + 1, y + 1, uiTextWidth(here, 0.8f) + 32, 38, 0.75f);
 	B::text(x + 16, y + 8, 0.8f, B::kBone, here);
 	int& pinned = mapLocal ? mapDoorTip : mapPlaceTip;
 	const int note = pinned >= kMapNoteId && pinned - kMapNoteId < (int)w.mapNotes.size() ? pinned - kMapNoteId : -1;
 	const bool notesOn = w.game.tribunal();
+	if (!mapCrossHidden && !in.touching)
+	{
+		// the cross: the marker under it shows its name, and Select writes a note there. The view's middle, or where a
+		// finger tapped; gone while a finger pans the map (bright over a marker)
+		const float cx = mapCrossFree ? mapCrossSX : x + vw / 2, cy = mapCrossFree ? mapCrossSY : y + vh / 2;
+		for (int k = 0; k < 2; k++)
+		{
+			const u32 c = k ? (pinned >= 0 ? B::kBone : B::kGold) : B::fade(B::kNight, 0.8f);
+			const float o = k ? 0.0f : 1.0f;
+			uiRect(cx - 12 - o, cy - 1 - o, 9 + 2 * o, 2 + 2 * o, c);
+			uiRect(cx + 3 - o, cy - 1 - o, 9 + 2 * o, 2 + 2 * o, c);
+			uiRect(cx - 1 - o, cy - 12 - o, 2 + 2 * o, 9 + 2 * o, c);
+			uiRect(cx - 1 - o, cy + 3 - o, 2 + 2 * o, 9 + 2 * o, c);
+		}
+	}
 	B::hints({ { B::CROSS, (mapLocal ? w.game.gmstLabel("sworld", "World") : w.game.gmstLabel("slocal", "Local")) + " " + w.game.gmstLabel("smap", "Map") },
 		{ B::SQUARE, mapZoomIdx > 0 ? "Zoom out" : "" }, { B::TRIANGLE, mapZoomIdx < kSteps - 1 ? "Zoom in" : "" },
-		{ B::CIRCLE, w.game.gmst("sclose", "Close") } }, notesOn ? (note >= 0 ? "Select: delete the note" : "Select: write a note here") : dateText());
+		{ B::CIRCLE, w.game.gmst("sclose", "Close") } }, notesOn ? (note >= 0 ? "Select: delete the note" : "Select: write a note at the cross") : dateText());
 	if (mapNoteAsk)
 	{
 		uiRestore(kept);
@@ -464,8 +488,14 @@ void Session::wideMap(const UiInput& kept)
 			mapNoteAsk = true;
 		else if (mapViewSet)
 		{
-			// (the view's middle as a place in the world)
-			if (mapLocal)
+			// (the cross as a place in the world)
+			if (mapCrossWorldOk)
+			{
+				mapNoteAt[0] = mapCrossWorld[0];
+				mapNoteAt[1] = mapCrossWorld[1];
+				mapNoteCell = mapLocal && !outside ? lower(w.cells[w.current].name.str()) : std::string();
+			}
+			else if (mapLocal)
 			{
 				const bool ready = localMapCell == (outside ? -2 : w.current);
 				mapNoteAt[0] = ready ? localMin[0] + mapCX / 256.0f * localSize : w.player.feet[0];
@@ -572,9 +602,26 @@ void Session::wideStats(bool review)
 	{
 		// ---- whom one belongs to
 		head(x3 + 16, y0 + 10, w3 - 32, "Factions");
-		float fy = y0 + 42;
+		// (as many as fit above Reputation and Bounty, scrolled by Up / Down, the right stick or a drag: fourteen of them ran
+		// down over the two and off the panel)
+		const float rowH = 44.0f, listTop = y0 + 42, listBottom = y0 + h - 64;
+		const int fit = std::max(1, (int)((listBottom - listTop) / rowH)), count = (int)w.pcRank.size();
+		const int most = std::max(0, count - fit);
+		if (in.down & KEY_DOWN)
+			statsFactionTop += 1.0f;
+		if (in.down & KEY_UP)
+			statsFactionTop -= 1.0f;
+		statsFactionTop += uiStickScroll() / rowH;
+		if (in.touching && uiHit(x3, y0, w3, h))
+			statsFactionTop -= in.dragDY / rowH;
+		statsFactionTop = std::clamp(statsFactionTop, 0.0f, (float)most);
+		const int first = (int)(statsFactionTop + 0.5f);
+		float fy = listTop;
+		int k = -1;
 		for (auto& f : w.pcRank)
 		{
+			if (++k < first || k >= first + fit)
+				continue;
 			B::text(x3 + 16, fy, small, B::kBone, g.factionName(f.first));
 			std::string r = w.pcExpelled.count(f.first) ? "Expelled" : g.rankName(f.first, f.second);
 			auto rep = w.pcFacRep.find(f.first);
@@ -585,6 +632,10 @@ void Session::wideStats(bool review)
 		}
 		if (w.pcRank.empty())
 			B::text(x3 + 16, fy, small, B::kAsh, "None yet");
+		if (first > 0)
+			B::text(x3 + w3 - 16, y0 + 10, 0.54f, B::kGold, "more above", 1);
+		if (first + fit < count)
+			B::text(x3 + w3 - 16, listBottom - 6, 0.54f, B::kGold, "more below", 1);
 		B::text(x3 + 16, y0 + h - 56, small, B::kBone, g.gmstLabel("sreputation", "Reputation"));
 		B::text(x3 + w3 - 16, y0 + h - 56, small, B::kBone, std::to_string(w.pcReputation), 1);
 		B::text(x3 + 16, y0 + h - 32, small, B::kBone, g.gmstLabel("sbounty", "Bounty"));

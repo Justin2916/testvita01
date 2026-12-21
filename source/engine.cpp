@@ -406,14 +406,16 @@ bool Engine::frame()
 			bool classDesc = session->wantText == Session::TEXT_CLASSDESC;  // the made class's description (may be empty)
 			bool offer = session->wantText == Session::TEXT_OFFER;          // the gold offered in a barter: the number pad
 			bool count = session->wantText == Session::TEXT_BARTERCOUNT;  // how many of a stack: the number pad, no more digits than the stack has
+			bool note = session->wantText == Session::TEXT_MAPNOTE;       // a map note (left empty: an edited one goes)
 			std::string countHint = "How many? At most " + std::to_string(session->barterCountMax);
 			int maxChars = offer ? 6 : count ? (int)std::to_string(session->barterCountMax).size()
-				: console || classDesc ? 200 : 31;
+				: console || classDesc || note ? 200 : 31;
 			const char* hint = offer ? "Your offer (gold)" : count ? countHint.c_str() : console ? "Script line, e.g. Player->AddItem gold_001 100" : search ? "Search"
+				: note ? "Map note (it goes under the cross in the middle of the map)"
 				: classDesc ? "Describe your class" : session->wantText == Session::TEXT_CLASSNAME ? "Name your class"
 				: session->screen == SCR_ENCHANT ? "Name the item" : "Name the spell";
 			bool confirmed = textInput(text, sizeof(text), hint, session->textNow().c_str(),
-				offer || count ? TEXT_INPUT_NUMBER : TEXT_INPUT_NORMAL, maxChars, !search && !console && !classDesc && !offer);
+				offer || count ? TEXT_INPUT_NUMBER : TEXT_INPUT_NORMAL, maxChars, !search && !console && !classDesc && !offer && !note);
 			session->setText(confirmed, text);
 			lastTick = sysTick();
 		}

@@ -237,7 +237,7 @@ static int targetRef(Ctx& c, const Node& n, bool* isPlayer)
 		*isPlayer = true;
 		return -1;
 	}
-	return c.w.findRefAnywhere(n.a);
+	return c.w.findRefAnywhere(n.a, c.self);
 }
 
 // Stat functions, by name: Get / Set / Mod + an attribute or skill (Strength, LongBlade...), and Get /

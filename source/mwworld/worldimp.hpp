@@ -76,6 +76,10 @@ struct World
 	float sceneryRetryAt = -1e9f;   // World::time from when scenery may come in again (memory ran short)
 	bool streamAhead = false;
 	std::unordered_map<long long, int> gridIndex;   // exterior grid -> index into cells
+	// cellIndex's: a cell's lower-case name and its file -> its index (the first with it), made on the first call. A scan
+	// lowering every cell's name was most of loading an OpenMW save that named 2400 cells
+	mutable std::unordered_map<std::string, int> nameIndex;
+	mutable size_t nameIndexOf = 0;
 	// every cell's references. A deque: it grows without moving them (a vector's doubling needed one
 	// block twice the size, tens of MB, and ran the heap out after many cells were visited)
 	std::deque<Ref> refs;
@@ -443,8 +447,10 @@ struct World
 	static std::string savedCell(const char* path);     // "" when there is no usable save
 	bool applySave(const char* path);                   // after load(dataDir, savedCell(path))
 	std::string saveMissingAddon(const char* path) const;   // the add-on the save needs that the data lacks, or ""
-	int findRef(const std::string& id) const;            // by object id, case-insensitive; loaded cells first
-	int findRefAnywhere(const std::string& id);          // also reads cells that hold it (scripts)
+	// By object id, case-insensitive; loaded cells first. near: a script's own reference, whose space (its interior, or
+	// outdoors) is looked in first when there are more of that id loaded
+	int findRef(const std::string& id, int near = -1) const;
+	int findRefAnywhere(const std::string& id, int near = -1);   // also reads cells that hold it (scripts)
 	bool ensureRefs(int cell);                           // reads a cell's objects if not yet
 	// A cell's doors that lead somewhere: (outdoors, the spot there, the interior cell index or -1), read from its objects
 	// when they are in memory, else from its file without keeping them (a search through many cells: the Interventions)

@@ -298,7 +298,15 @@ void Session::viewModelUpdate(const PlayerInput& in, float dt)
 		return;
 	const Object* wpn = playerWeapon();
 	InventoryItem* toolItem = playerToolItem();
-	vm.group = spellReadied ? "Spell" : vmGroup(wpn, toolItem != nullptr);
+	// Magic being put away (SpellUneq: spellReadied is already off): the empty hands go down, not the weapon
+	bool spellAway = false;
+	if (vm.action == VM_UNEQUIP)
+	{
+		const Skeleton& sk = vm.set.skeletons[vm.set.actors[0].skeleton];
+		const Actor& arms = vm.set.actors[0];
+		spellAway = arms.group >= 0 && arms.group < (int)sk.groups.size() && strncmp(sk.groups[arms.group].name, "SpellUneq", 9) == 0;
+	}
+	vm.group = spellReadied || spellAway ? "Spell" : vmGroup(wpn, toolItem != nullptr);
 	std::string shield;
 	for (auto& it : w.inventory)
 		if (it.equipped && w.game.object(it) && w.game.object(it)->recType == REC_ARMO
@@ -306,12 +314,12 @@ void Session::viewModelUpdate(const PlayerInput& in, float dt)
 			shield = it.id;
 	bool oneHanded = vm.group == "1h" || vm.group == "HH";
 	bool casting = vm.action == VM_CAST;
-	bool show = weaponDrawn || vm.action == VM_UNEQUIP;
+	bool show = weaponDrawn || (vm.action == VM_UNEQUIP && !spellAway);
 	// A torch (a carried light) in the left hand while that hand is free: not with a two-handed weapon, a bow or a spell
 	// out (OpenMW's updateCarriedLeftVisible). The left arm holds it up with the Torch group in first person too (OpenMW
 	// plays "torch" on the left arm whatever the view); with the weapon away only the torch is drawn
 	std::string light = playerTorchItem();
-	bool torchOut = !light.empty() && shield.empty() && !casting && !spellReadied && (!weaponDrawn || oneHanded);
+	bool torchOut = !light.empty() && shield.empty() && !casting && !spellReadied && !spellAway && (!weaponDrawn || oneHanded);
 	vm.torch = torchOut;
 	vm.set.actors[0].torchOut = torchOut;
 	// The arrow or bolt in the bow or crossbow (OpenMW's attachArrow / releaseArrow): an arrow goes on the string at
