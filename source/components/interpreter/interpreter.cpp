@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <unordered_set>
 
 #include "components/debug/debuglog.hpp"
@@ -340,7 +341,13 @@ float call(Ctx& c, const Node& n)
 	int ref = targetRef(c, n, &onPlayer);
 	// A call on a named object that isn't in this cell does nothing
 	if (!n.a.empty() && !onPlayer && ref < 0)
+	{
+		// (the prison ship's things a script names and can't find: the crate left floating off Seyda Neen's dock)
+		static std::unordered_set<std::string> told;
+		if (strncasecmp(n.a.c_str(), "chargen", 7) == 0 && told.insert(n.a + "->" + n.b).second)
+			logf("chargen: a script's %s->%s found nothing", n.a.c_str(), n.b.c_str());
 		return 0.0f;
+	}
 	Ref* r = ref >= 0 ? &w.refs[ref] : nullptr;
 
 	for (auto part : { aiExtensions, animationExtensions, cellExtensions, containerExtensions, controlExtensions, dialogueExtensions, guiExtensions, skyExtensions, soundExtensions, statsExtensions, transformationExtensions, miscExtensions })

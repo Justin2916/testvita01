@@ -716,17 +716,25 @@ static bool loadLevelCell(World& w, int index)
 	LevelCell& lc = w.cells[index];
 	if (lc.live)
 		return true;
+	const u64 t0 = sysTimeMs();
 	if (!w.ensureRefs(index))
 		return false;
 	LoadedCell* l = new LoadedCell();
 	l->index = index;
 	logf("world: loading %s", lc.file.c_str());
+	const u64 t1 = sysTimeMs();
 	if (!readLevelCell(w.dataDir, lc.file, w.textures, l))
 	{
 		delete l;
 		return false;
 	}
+	const u64 t2 = sysTimeMs();
 	integrateLevelCell(w, index, l);
+	const u64 t3 = sysTimeMs();
+	// (a load that held the game up a second or more: which part. Raven Rock's Factor's Estate took 7.5 s as a save came in)
+	if (t3 - t0 >= 1000)
+		logf("world: %s loaded in %llu ms (its objects %llu, its files %llu, joined %llu)", lc.file.c_str(),
+			(unsigned long long)(t3 - t0), (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1), (unsigned long long)(t3 - t2));
 	return true;
 }
 
@@ -1096,8 +1104,10 @@ bool World::enterCell(int index)
 		// The neighbours whose ground is in clear sight of the arrival (nearer than the fog's start) load now too, behind
 		// the loading screen; the rest stream in, inside the fog. With the player's own cell alone, a silt strider stop or
 		// a door near a cell's edge showed the bare distant land beside the player until the next one came
+		// (the Vita: only those whose ground is within 800, a step or two away; the rest stream in in a second or two.
+		// User, 2026-12-21: two Vivec cells 1300 units off held the way out of the High Fane up 2.2 s of its 6)
 		if (in)
-			loadCellsNear(player.feet, kExteriorFogStart);
+			loadCellsNear(player.feet, sysHeapBytes() >= (160u << 20) ? 800.0f : kExteriorFogStart);
 		logf("world: outside in %s (%d cells loaded), linear free %lu KB", cells[current].name.c_str(),
 			(int)loaded.size(), gpuMemAvail() / 1024);
 		return in;

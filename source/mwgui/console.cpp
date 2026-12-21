@@ -196,6 +196,19 @@ void Session::drawConsole()
 		uiText(kLeft + 4, kTop + 3, kScale, col::textDim, wide ? "Cross opens the keyboard: what you enter is run." : "Tap Type, write a line: OK on the keyboard runs it.");
 		uiText(kLeft + 4, kTop + 3 + lh, kScale, col::textDim, "Player->AddItem gold_001 100, coc Balmora, tgm, sv");
 	}
+	// Select: the objects near, nearest first, to choose the one the lines act on (Morrowind's click on an object)
+	if (wide && consolePicking)
+	{
+		consolePickNear();
+		return;
+	}
+	if (wide && (Brand::selectHint(sel.empty() ? "Choose an object" : "Choose another") || (in.down & KEY_SELECT)))
+	{
+		consolePicking = true;
+		list = UiList();
+		playSound(-1, "Menu Click");
+		return;
+	}
 	// Type, Edit last, Clear, Close (focus 0..3: D-pad left / right)
 	if (in.down & KEY_RIGHT) focus = focus >= 3 ? 0 : focus + 1;
 	else if (in.down & KEY_LEFT) focus = focus <= 0 ? 3 : focus - 1;
@@ -226,5 +239,60 @@ void Session::drawConsole()
 	{
 		openScreen(SCR_OPTIONS);
 		focus = kPrefsConsoleFocus;
+	}
+}
+
+// The console's chooser: no object, then up to 80 things in this place within 3,000 units, nearest first
+void Session::consolePickNear()
+{
+	const UiInput& in = uiIn();
+	struct Near { int ref; float dist; };
+	std::vector<Near> near;
+	const bool inside = w.current >= 0 && w.cells[w.current].interior;
+	for (size_t i = 0; i < w.refs.size(); i++)
+	{
+		const Ref& r = w.refs[i];
+		if (r.cell < 0 || r.cell >= (int)w.cells.size() || !r.enabled || r.pickedUp || (r.actor < 0 && !r.obj))
+			continue;
+		if (inside ? r.cell != w.current : w.cells[r.cell].interior)
+			continue;
+		const float dx = r.pos[0] - w.player.feet[0], dy = r.pos[1] - w.player.feet[1], dz = r.pos[2] - w.player.feet[2];
+		const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+		if (d <= 3000.0f)
+			near.push_back({ (int)i, d });
+	}
+	std::sort(near.begin(), near.end(), [](const Near& a, const Near& b) { return a.dist < b.dist; });
+	if (near.size() > 80)
+		near.resize(80);
+	std::vector<Brand::Row> rows;
+	rows.push_back({ "No object", "Player->... for yourself" });
+	for (const Near& n : near)
+	{
+		const Ref& r = w.refs[n.ref];
+		std::string name = r.actor >= 0 ? w.game.actors[r.actor].name.str() : r.obj->name.str();
+		char note[96];
+		snprintf(note, sizeof(note), "%s, %d away%s", r.id.c_str(), (int)n.dist, r.dead ? ", dead" : "");
+		Brand::Row row;
+		row.text = name.empty() ? r.id.str() : name;
+		row.note = note;
+		row.mark = n.ref == console.selected;
+		rows.push_back(row);
+	}
+	uiRect(0, 0, Brand::kW, Brand::kH, Brand::fade(Brand::kNight, 0.7f));
+	Brand::text(24, 30, 0.9f, Brand::kBone, "Choose the object the console acts on");
+	const int pick = Brand::rows(list, 24, 72, Brand::kW - 48, 412, 34, rows, true);
+	Brand::hints({ { Brand::CROSS, "Choose" }, { Brand::CIRCLE, "Back" } });
+	if (pick >= 0)
+	{
+		console.selected = pick == 0 ? -1 : near[pick - 1].ref;
+		consolePicking = false;
+		if (console.selected >= 0)
+			console.print("Object chosen: " + w.refs[console.selected].id.str());
+		playSound(-1, "Menu Click");
+	}
+	else if (in.down & (KEY_B | KEY_SELECT))
+	{
+		consolePicking = false;
+		playSound(-1, "Menu Click");
 	}
 }

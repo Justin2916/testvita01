@@ -47,6 +47,8 @@ struct PlayerStats
 	static const int kQuickSlots = 8;         // the quick wheel's; the first four were the 3DS's D-pad
 	std::string quickKeys[kQuickSlots];
 	std::unordered_map<std::string, int> powerUsedDay;
+	// How often each spell, or enchanted thing ("item:" + id), was cast: the Magic screen's Most used
+	std::unordered_map<std::string, int> castCounts;
 	// Bloodmoon's werewolf (OpenMW's NpcStats): in wolf form, kills since the last change to it, and whether
 	// SetWerewolfAcrobatics was asked for; saved. The state alone: the form's own rules read it (World::setWerewolf)
 	bool werewolf = false, werewolfAcrobatics = false;

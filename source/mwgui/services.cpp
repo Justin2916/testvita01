@@ -122,7 +122,7 @@ void Session::drawWideBarter()
 		{
 			const ContentItem good = merchantGood(goods[k]);
 			const Object* o = w.game.object(good.second);
-			if (!merchantTrades(barterRef, o))
+			if (!merchantTrades(barterRef, o) || !itemSearched(o, barterSearch))
 				continue;
 			const int dealt = inDeal(false, goods[k].first, goods[k].second), left = stockCount(good.first) - dealt;
 			UiGridItem c = gridItem(o, good.second, left, dealt > 0);
@@ -141,7 +141,7 @@ void Session::drawWideBarter()
 		for (int i : order)
 		{
 			const Object* o = w.game.object(w.inventory[i].id);
-			if (!merchantTrades(barterRef, o))
+			if (!merchantTrades(barterRef, o) || !itemSearched(o, barterSearch))
 				continue;
 			const int dealt = inDeal(true, -1, i), left = w.inventory[i].count - dealt;
 			UiGridItem c = gridItem(o, w.inventory[i].id, left, dealt > 0);       // (the gold line: in the deal, as on their side)
@@ -182,7 +182,7 @@ void Session::drawWideBarter()
 		const int was = g.selected;
 		const int pick = B::grid(g, xs[s], gy, gw, gh, cell, sides[s].cells, on);
 		if (sides[s].cells.empty())
-			B::text(xs[s] + gw / 2, gy + 110, 0.7f, B::kAsh, s ? "Nothing they would buy" : "Nothing for sale", 0);
+			B::text(xs[s] + gw / 2, gy + 110, 0.7f, B::kAsh, !barterSearch.empty() ? "No match" : s ? "Nothing they would buy" : "Nothing for sale", 0);
 		if (on)
 			picked = pick;
 		else if (pick >= 0 || g.selected != was)
@@ -294,6 +294,8 @@ void Session::drawWideBarter()
 			haggleOffer = -1;
 		return;
 	}
+	if (searchAsked(barterSearch, in))
+		return;
 	if (picked >= 0 && picked == sel)
 	{
 		if (have > 1)

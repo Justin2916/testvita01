@@ -63,7 +63,7 @@ int uiMisses();                           // pictures and icons not drawn so far
 // The player's text size for words that are read (Options > Game > Text size; settings.txt textsize=), percent: the
 // talk, the subtitles, the message boxes. Defined in components/settings/settings.cpp
 extern int g_textSizePct;
-static const int kTextSizeMinPct = 80, kTextSizeMaxPct = 150, kTextSizeStepPct = 10, kTextSizeDefaultPct = 100;
+static const int kTextSizeMinPct = 50, kTextSizeMaxPct = 150, kTextSizeStepPct = 10, kTextSizeDefaultPct = 100;
 // While one of these lives, every text measured or drawn is that many times its size, after the game font's own
 // rounding to its crisp pixel size (which would otherwise swallow a step of 10 or 20%): UiTextSize big(uiReadingSize());
 float uiSetTextMult(float m);          // returns the one before

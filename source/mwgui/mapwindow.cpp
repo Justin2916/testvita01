@@ -696,6 +696,7 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 			{
 				mapCrossHidden = false;
 				mapCrossFree = true;
+				mapCrossEdge = false;
 				mapCrossSX = k >= 0 ? markers[k].sx : (float)in.tapX;
 				mapCrossSY = k >= 0 ? markers[k].sy : (float)in.tapY;
 			}

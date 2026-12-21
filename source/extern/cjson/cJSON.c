@@ -574,6 +574,12 @@ static cJSON_bool print_number(const cJSON * const item, printbuffer * const out
 	{
 		length = sprintf((char*)number_buffer, "%d", item->valueint);
 	}
+    else if (d == (double)(float)d)
+    {
+        /* Vita Wind: a float's value (the game's positions, angles, stats). Nine digits give that float back exactly,
+         * without the 15-digit print and the read back to test it: most of a big save's printing on the Vita */
+        length = sprintf((char*)number_buffer, "%.9g", d);
+    }
     else
     {
         /* Try 15 decimal places of precision to avoid nonsignificant nonzero digits */

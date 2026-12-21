@@ -697,13 +697,33 @@ bool omwHead(const std::string& path, OmwHead& out)
 
 std::string omwCell(const std::string& path)
 {
-	File f;
-	if (!f.read(path))
+	// (from record to record by their heads, to the player's alone: the whole file was read for it, 16 MB of a long
+	// game's, and then again to bring the save over)
+	FILE* fp = fopen(path.c_str(), "rb");
+	if (!fp)
 		return "";
-	for (const Rec& r : recsOf(f))
-		if (r.is("PLAY"))
+	std::vector<u8> body;
+	u8 head[16];
+	while (fread(head, 1, sizeof(head), fp) == sizeof(head))
+	{
+		u32 n;
+		memcpy(&n, head + 4, 4);
+		if (memcmp(head, "PLAY", 4) != 0)
 		{
-			const Subs subs = subsOf(r.p, r.n);
+			if (fseek(fp, (long)n, SEEK_CUR) != 0)
+				break;
+			continue;
+		}
+		body.resize(n);
+		if (fread(body.data(), 1, n, fp) != n)
+			body.clear();
+		break;
+	}
+	fclose(fp);
+	if (body.empty())
+		return "";
+		{
+			const Subs subs = subsOf(body.data(), (u32)body.size());
 			State s;
 			readState(subs, 0, s);
 			for (size_t k = s.after; k < subs.size(); k++)
@@ -727,6 +747,17 @@ cJSON* omwConvert(World& w, const std::string& path)
 		logf("openmw save: %s won't read", path.c_str());
 		return nullptr;
 	}
+	// (how long its parts take, told with the rest: 7 s of a long game's on the Vita)
+	u64 phaseAt = sysTimeMs();
+	std::string phases;
+	auto phase = [&](const char* name) {
+		const u64 now = sysTimeMs();
+		char t[48];
+		snprintf(t, sizeof(t), " %s %llu", name, (unsigned long long)(now - phaseAt));
+		phases += t;
+		phaseAt = now;
+	};
+	phase("read");
 	const std::vector<Rec> recs = recsOf(f);
 	Reader in(w);
 	GameData& g = w.game;
@@ -825,6 +856,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 	State me;
 	readState(psubs, 0, me);
 
+	phase("records and the table");
 	// ---- records made in play: potions, spells, the class, enchanted things; and the player's own
 	std::string name, race, cls, head, hair;
 	bool female = false;
@@ -1157,6 +1189,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 			}
 	}
 
+	phase("the player");
 	// ---- the world's records
 	float hour = 9.0f;
 	int days = 1;
@@ -1345,6 +1378,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 			cJSON_AddItemToArray(mapKnown, cJSON_CreateString(lowered(w.cells[at].name.str()).c_str()));
 	}
 
+	phase("the world's records");
 	// ---- the objects
 	cJSON *refs = cJSON_AddArrayToObject(root, "refs"), *dropped = cJSON_AddArrayToObject(root, "dropped"),
 		*placed = cJSON_AddArrayToObject(root, "placed");
@@ -1492,6 +1526,8 @@ cJSON* omwConvert(World& w, const std::string& path)
 				}
 		}
 	}
+	phase("the objects and the rest");
+	logf("openmw save: its parts (ms):%s", phases.c_str());
 	logf("openmw save: %s (format %d): %s, level %d %s %s in %s: %d items, %d spells, %d journal entries, %d lines of talk, %d objects changed, "
 		"%d scripts, %d dropped, %d placed, in %llu ms", path.c_str(), format, name.c_str(), std::max(1, me.level), rd->name.c_str(), cd->name.c_str(),
 		cell.c_str(), cJSON_GetArraySize(inventory), cJSON_GetArraySize(known), entries, lines, changed, cJSON_GetArraySize(scripts),

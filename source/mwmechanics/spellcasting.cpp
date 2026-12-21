@@ -64,6 +64,9 @@ void Session::castSpell()
 {
 	if (castPending)
 		finishCast();                      // (one cast at a time: the last one lands first)
+	// (counted as it is tried, for the Magic screen's Most used: a cast that fails was still chosen)
+	if (!w.stats.selectedSpell.empty())
+		w.stats.castCounts[w.stats.selectedSpell]++;
 	if (w.stats.selectedSpell.compare(0, 5, "item:") == 0)
 	{
 		castItem(w.stats.selectedSpell.substr(5));

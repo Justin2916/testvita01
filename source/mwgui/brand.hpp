@@ -30,6 +30,8 @@ void backdrop(float dim = 0.0f);
 void text(float x, float y, float scale, u32 color, const std::string& s, int align = -1);
 // A dark plate text or bars sit on
 void plate(float x, float y, float w, float h, float a = 0.62f);
+// One more hint after hints()'s, for the Select button ("SELECT  Search"); true when it is tapped
+bool selectHint(const std::string& what);
 // A choice in a list or a menu: its words, and while it has the focus a bronze stroke under them. True: tapped
 bool choice(float x, float y, float w, float h, const std::string& label, const std::string& note, bool focused, bool enabled = true);
 

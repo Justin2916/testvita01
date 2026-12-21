@@ -881,6 +881,23 @@ void World::setEnabled(int ri, bool on)
 		return;
 	Ref& ref = refs[ri];
 	ref.enabled = on;
+	// (the prison ship's things: which are switched, where, and the first time one goes, those still there; for the
+	// crate left floating off Seyda Neen's dock after character creation)
+	if (ref.idLower.compare(0, 7, "chargen") == 0)
+	{
+		logf("chargen: %s %s (ref %d, %s, at %.0f %.0f %.0f)", on ? "enabled" : "disabled", ref.id.c_str(), ri,
+			ref.cell >= 0 ? cells[ref.cell].file.c_str() : "nowhere", ref.pos[0], ref.pos[1], ref.pos[2]);
+		static bool listed = false;
+		if (!on && !listed)
+		{
+			listed = true;
+			for (int i = 0; i < (int)refs.size(); i++)
+				if (i != ri && refs[i].enabled && refs[i].idLower.compare(0, 7, "chargen") == 0)
+					logf("chargen: still there: %s (ref %d, %s, at %.0f %.0f %.0f, script %s)", refs[i].id.c_str(), i,
+						refs[i].cell >= 0 ? cells[refs[i].cell].file.c_str() : "nowhere", refs[i].pos[0], refs[i].pos[1],
+						refs[i].pos[2], refs[i].obj && !refs[i].obj->script.empty() ? refs[i].obj->script.c_str() : "none");
+		}
+	}
 	if (ref.actor >= 0)
 		if (Cell* c = cellOf(ri))
 			if (ref.cellActor >= 0 && ref.cellActor < (int)c->actors.size())

@@ -10,6 +10,7 @@
 #include "mwgui/brand.hpp"
 #include "mwgui/savegamedialog.hpp"
 #include "mwgui/windowmanagerimp.hpp"
+#include "mwgui/inventoryhelpers.hpp"
 #include "mwinput/bindings.hpp"
 #include "mwsound/soundmanagerimp.hpp"
 #include "platform/console.hpp"
@@ -70,11 +71,7 @@ void Session::drawWideGameMenu()
 	}
 	closeScreen();
 	if (hit == QUICKSAVE)
-	{
-		// (save says so itself)
-		if (!save())
-			notify("The game couldn't be saved.");
-	}
+		autosave();                    // (the writer thread's, as the door's: it says so itself when done)
 	else if (hit == SAVES)
 	{
 		saveList = savesList(dataDir);
@@ -540,12 +537,14 @@ void Session::drawWideContainer()
 	std::vector<int> theirs, mine;
 	std::vector<UiGridItem> cells[2];
 	for (size_t i = 0; i < c.contents.size(); i++)
-		theirs.push_back((int)i);
+		if (itemSearched(w.game.object(c.contents[i].second), containerSearch))
+			theirs.push_back((int)i);
 	sortListed(w.game, theirs, [&](int i) { return ItemListed{ w.game.object(c.contents[i].second), false, c.contents[i].condition, c.contents[i].charge }; });
 	for (int i : theirs)
 		cells[0].push_back(gridItem(w.game.object(c.contents[i].second), c.contents[i].second, stockCount(c.contents[i].first), false));
 	for (size_t i = 0; i < w.inventory.size(); i++)
-		mine.push_back((int)i);
+		if (itemSearched(w.game.object(w.inventory[i].id), containerSearch))
+			mine.push_back((int)i);
 	sortListed(w.game, mine, [&](int i) { return ItemListed{ w.game.object(w.inventory[i].id), w.inventory[i].equipped, w.inventory[i].condition, w.inventory[i].charge }; });
 	for (int i : mine)
 		cells[1].push_back(gridItem(w.game.object(w.inventory[i].id), w.inventory[i].id, w.inventory[i].count, w.inventory[i].equipped));
@@ -574,7 +573,7 @@ void Session::drawWideContainer()
 		const int was = g.selected;
 		const int pick = B::grid(g, xs[s], gy, gw, gh, cell, cells[s], on);
 		if (cells[s].empty())
-			B::text(xs[s] + gw / 2, gy + 90, 0.76f, B::kAsh, s ? "Nothing" : "Empty", 0);
+			B::text(xs[s] + gw / 2, gy + 90, 0.76f, B::kAsh, !containerSearch.empty() ? "No match" : s ? "Nothing" : "Empty", 0);
 		if (on)
 			picked = pick;
 		else if (pick >= 0 || g.selected != was)
@@ -625,6 +624,8 @@ void Session::drawWideContainer()
 			companionWarning = false;
 		return;
 	}
+	if (searchAsked(containerSearch, in))
+		return;
 	if ((in.down & KEY_Y) && corpse)
 	{
 		if (c.obj && !c.obj->script.empty())

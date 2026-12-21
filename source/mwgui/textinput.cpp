@@ -33,6 +33,16 @@ void Session::setText(bool confirmed, const std::string& text)
 		consoleBack = 0.0f;
 		console.run(w, *this, text);
 	}
+	else if (kind == TEXT_LISTSEARCH)
+	{
+		if (std::string* q = listSearch())
+		{
+			*q = blank ? "" : text;
+			logf("ui: search \"%s\"", q->c_str());
+		}
+		list = UiList();
+		grid = UiGrid();
+	}
 	else if (kind == TEXT_SEARCH)
 	{
 		journalSearch = blank ? "" : text;
@@ -85,6 +95,11 @@ std::string Session::textNow()
 {
 	if (wantText == TEXT_CLASSNAME || wantText == TEXT_CLASSDESC)
 		return wantText == TEXT_CLASSNAME ? classDraft.name : classDraft.desc;
+	if (wantText == TEXT_LISTSEARCH)
+	{
+		const std::string* q = listSearch();
+		return q ? *q : "";
+	}
 	if (wantText == TEXT_MAPNOTE)
 		return mapNoteEdit >= 0 && mapNoteEdit < (int)w.mapNotes.size() ? w.mapNotes[mapNoteEdit].text : "";
 	if (wantText == TEXT_OFFER)

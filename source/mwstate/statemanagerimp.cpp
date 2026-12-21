@@ -175,18 +175,45 @@ struct SaveSink
 		if (mode == Z_FINISH && rc != Z_STREAM_END)
 			ok = false;
 	}
+	// The text gathers here and goes to zlib 64 KB at a time: a call into deflate for each comma and each key's letter
+	// was most of a big save's packing on the Vita
+	static char stage[64 * 1024];
+	size_t staged = 0;
+	void flush()
+	{
+		if (!staged)
+			return;
+		z.next_in = (Bytef*)stage;
+		z.avail_in = (uInt)staged;
+		staged = 0;
+		drain(Z_NO_FLUSH);
+	}
+	void finish()
+	{
+		flush();
+		if (ok)
+			drain(Z_FINISH);
+	}
 	void put(const char* s, size_t n)
 	{
 		if (!ok || !n)
 			return;
 		raw += n;
-		z.next_in = (Bytef*)s;
-		z.avail_in = n;
-		drain(Z_NO_FLUSH);
+		while (n)
+		{
+			if (staged == sizeof(stage))
+				flush();
+			size_t take = std::min(n, sizeof(stage) - staged);
+			memcpy(stage + staged, s, take);
+			staged += take;
+			s += take;
+			n -= take;
+		}
 	}
 	void put(const char* s) { put(s, strlen(s)); }
 };
 u8 SaveSink::out[16 * 1024];
+char SaveSink::stage[64 * 1024];
 
 // A key, escaped as cJSON escapes strings
 void putKey(SaveSink& s, const char* k)
@@ -221,6 +248,13 @@ void putNode(SaveSink& s, const cJSON* n, int depth)
 	bool obj = cJSON_IsObject(n);
 	if (depth >= 3 || !(obj || cJSON_IsArray(n)))
 	{
+		// (most values are small: printed into one buffer, not a malloc and a free each; a big one is printed as before)
+		static char small[16 * 1024];
+		if (cJSON_PrintPreallocated(const_cast<cJSON*>(n), small, sizeof(small), false))
+		{
+			s.put(small);
+			return;
+		}
 		char* t = cJSON_PrintUnformatted(n);
 		if (!t)
 		{
@@ -278,7 +312,7 @@ static bool putSaveBody(SaveSink& s, const cJSON* root,
 	{
 		putNode(s, root, 0);
 		if (s.ok)
-			s.drain(Z_FINISH);
+			s.finish();
 		deflateEnd(&s.z);
 	}
 	u64 keptStart = sysTimeMs();
@@ -338,6 +372,44 @@ static SaveImage* buildSaveImage(const cJSON* root, const std::unordered_map<std
 }
 
 // The same for the writer thread to pack (packSaveImage): it owns root from here on
+// A big section that seldom changes (the journal, the talk heard), kept as its text between saves: rebuilt only when what
+// it is made from hashes differently, else handed over as it was (the writer thread prints it as it stands). Built
+// afresh at each door, the two took tens of milliseconds of a long game's autosave on the main thread
+struct CachedSection
+{
+	u32 hash = 0;
+	bool have = false;
+	std::string text;
+};
+
+static void addCachedSection(cJSON* root, const char* name, CachedSection& c, u32 hash, const std::function<cJSON*()>& build)
+{
+	if (!c.have || c.hash != hash)
+	{
+		cJSON* built = build();
+		char* t = built ? cJSON_PrintUnformatted(built) : nullptr;
+		cJSON_Delete(built);
+		if (!t)
+		{
+			c.have = false;
+			cJSON_AddItemToObject(root, name, build());
+			return;
+		}
+		c.text = t;
+		free(t);
+		c.hash = hash;
+		c.have = true;
+	}
+	cJSON_AddRawToObject(root, name, c.text.c_str());
+}
+
+static u32 hashText(u32 h, const char* p, size_t n)
+{
+	for (size_t k = 0; k < n; k++)
+		h = (h ^ (u8)p[k]) * 16777619u;
+	return h;
+}
+
 static SaveImage* buildSaveLater(cJSON* root, const std::unordered_map<std::string, World::StoredCell>* kept)
 {
 	SaveImage* img = new (std::nothrow) SaveImage();
@@ -515,6 +587,16 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 		return SAVE_FAILED;
 	}
 	u64 t0 = sysTimeMs();
+	// (how long each part takes to put together, told when the whole is slow: it holds the game up at every door)
+	u64 phaseAt = t0;
+	std::string savePhases;
+	auto savePhase = [&](const char* name) {
+		const u64 now = sysTimeMs();
+		char t[48];
+		snprintf(t, sizeof(t), " %s %llu", name, (unsigned long long)(now - phaseAt));
+		savePhases += t;
+		phaseAt = now;
+	};
 	cJSON* root = cJSON_CreateObject();
 	cJSON_AddNumberToObject(root, "version", legacy ? 1 : kSaveVersion);
 	cJSON_AddStringToObject(root, "cell", cells[current].file.c_str());     // unique, unlike outdoor names
@@ -591,6 +673,9 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 	cJSON* pu = cJSON_AddObjectToObject(st, "powers_used");
 	for (auto& p : stats.powerUsedDay)
 		cJSON_AddNumberToObject(pu, p.first.c_str(), p.second);
+	cJSON* cc = cJSON_AddObjectToObject(st, "cast_counts");
+	for (auto& p : stats.castCounts)
+		cJSON_AddNumberToObject(cc, p.first.c_str(), p.second);
 	if (stats.werewolf || stats.werewolfKills)
 	{
 		cJSON_AddNumberToObject(st, "werewolf", stats.werewolf ? (stats.werewolfAcrobatics ? 2 : 1) : 0);
@@ -621,13 +706,29 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 	cJSON* le = cJSON_AddObjectToObject(root, "lazy_enabled");
 	for (auto& e : lazyEnabled)
 		cJSON_AddBoolToObject(le, e.first.c_str(), e.second);
-	cJSON* tl = cJSON_AddObjectToObject(root, "topic_log");
-	for (auto& t : topicLog)
+	savePhase("stats and the start");
 	{
-		cJSON* a = cJSON_AddArrayToObject(tl, t.first.c_str());
-		for (auto& l : t.second)
-			cJSON_AddItemToArray(a, cJSON_CreateString(l.c_str()));
+		static CachedSection cache;
+		u32 h = 2166136261u;
+		for (auto& t : topicLog)
+		{
+			h = hashText(h, t.first.data(), t.first.size() + 1);
+			for (auto& l : t.second)
+				h = hashText(h, l.data(), l.size() + 1);
+			h = hashText(h, "\x01", 1);
+		}
+		addCachedSection(root, "topic_log", cache, h, [&]() {
+			cJSON* tl = cJSON_CreateObject();
+			for (auto& t : topicLog)
+			{
+				cJSON* a = cJSON_AddArrayToObject(tl, t.first.c_str());
+				for (auto& l : t.second)
+					cJSON_AddItemToArray(a, cJSON_CreateString(l.c_str()));
+			}
+			return tl;
+		});
 	}
+	savePhase("talk");
 	cJSON* ci = cJSON_AddArrayToObject(root, "cleared_infos");
 	for (auto& c : clearedInfos)
 		cJSON_AddItemToArray(ci, cJSON_CreateString(c.c_str()));
@@ -795,15 +896,30 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 		}
 		cJSON_AddItemToArray(inv, o);
 	}
-	cJSON* jl = cJSON_AddArrayToObject(root, "journal");
-	for (auto& j : journal)
+	savePhase("inventory and before");
 	{
-		cJSON* o = cJSON_CreateObject();
-		cJSON_AddStringToObject(o, "quest", j.quest.c_str());
-		cJSON_AddNumberToObject(o, "index", j.index);
-		cJSON_AddStringToObject(o, "text", j.text.c_str());
-		cJSON_AddItemToArray(jl, o);
+		static CachedSection cache;
+		u32 h = 2166136261u;
+		for (auto& j : journal)
+		{
+			h = hashText(h, j.quest.data(), j.quest.size() + 1);
+			h = hashText(h, (const char*)&j.index, sizeof(j.index));
+			h = hashText(h, j.text.data(), j.text.size() + 1);
+		}
+		addCachedSection(root, "journal", cache, h, [&]() {
+			cJSON* jl = cJSON_CreateArray();
+			for (auto& j : journal)
+			{
+				cJSON* o = cJSON_CreateObject();
+				cJSON_AddStringToObject(o, "quest", j.quest.c_str());
+				cJSON_AddNumberToObject(o, "index", j.index);
+				cJSON_AddStringToObject(o, "text", j.text.c_str());
+				cJSON_AddItemToArray(jl, o);
+			}
+			return jl;
+		});
 	}
+	savePhase("journal");
 	cJSON* ji = cJSON_AddObjectToObject(root, "journal_index");
 	for (auto& q : journalIndex)
 		cJSON_AddNumberToObject(ji, q.first.c_str(), q.second);
@@ -819,6 +935,7 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 
 	// Objects are named by cell file + index within the cell: cells are read on demand, so the
 	// global index differs from session to session. Only changed ones; cells out of memory: as stored
+	savePhase("quests, topics, globals");
 	cJSON* rs = cJSON_AddArrayToObject(root, "refs");
 	cJSON* sc = cJSON_AddArrayToObject(root, "scripts");
 	for (auto& lc : cells)
@@ -826,8 +943,10 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 			for (int i = lc.refBase; i < lc.refBase + lc.refCount; i++)
 				if (refHash(i) != refs[i].baseHash)
 					cJSON_AddItemToArray(rs, refState(i));
+	savePhase("objects");
 	for (auto& sc0 : scripts)
 		cJSON_AddItemToArray(sc, scriptState(sc0));
+	savePhase("scripts");
 	// the cells out of memory: as their packed blocks after the JSON (version 2), or inside it (version 1)
 	for (auto& stored : cellStates)
 	{
@@ -908,8 +1027,11 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 	for (auto& d : deadCounts)
 		cJSON_AddNumberToObject(dc, d.first.c_str(), d.second);
 
+	savePhase("the rest");
 	u64 t1 = sysTimeMs();
 	int changedRefs = cJSON_GetArraySize(rs);
+	if (t1 - t0 >= 50)
+		logf("save: put together in parts (ms):%s", savePhases.c_str());
 	// The whole file as an image in memory first: a background save (the door's autosave) hands it to the writer
 	// thread, which packs it too, and play goes on; a synchronous one writes it in one pass. No heap for the image (an
 	// Old 3DS late in a session): the old streaming write, a block at a time straight to the card
@@ -1251,6 +1373,9 @@ bool World::applySave(const char* path)
 	stats.powerUsedDay.clear();
 	cJSON_ArrayForEach(it, cJSON_GetObjectItem(st, "powers_used"))
 		stats.powerUsedDay[it->string] = it->valueint;
+	stats.castCounts.clear();
+	cJSON_ArrayForEach(it, cJSON_GetObjectItem(st, "cast_counts"))
+		stats.castCounts[it->string] = it->valueint;
 	int were = (int)num(st, "werewolf");
 	stats.werewolf = were != 0;
 	stats.werewolfAcrobatics = were == 2;
@@ -1670,7 +1795,7 @@ bool World::applySave(const char* path)
 
 	streamExterior(true);          // outdoors: the cells around the saved position
 	if (current >= 0 && !cells[current].interior && cells[current].live)
-		loadCellsNear(player.feet, kExteriorFogStart);    // (those in clear sight now, as World::enterCell)
+		loadCellsNear(player.feet, sysHeapBytes() >= (160u << 20) ? 800.0f : kExteriorFogStart);    // (as World::enterCell)
 	refreshHidden();
 	// Summoned creatures of running spells appear beside the player again
 	for (size_t k = 0; k < summons.size(); k++)

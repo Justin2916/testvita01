@@ -176,6 +176,8 @@ int filters(const std::vector<std::string>& names, int at, float x, float y, flo
 	return at;
 }
 
+static float s_hintsEnd = kMargin;      // (where the last hints ended: selectHint goes on from there)
+
 void hints(const std::vector<Hint>& list, const std::string& right)
 {
 	uiRect(0, kH - 46, kW, 46, fade(kNight, 0.97f));       // (a window's over another's: the one under it doesn't show)
@@ -184,8 +186,24 @@ void hints(const std::vector<Hint>& list, const std::string& right)
 	for (auto& h : list)
 		if (!h.what.empty())
 			x = hint(h.b, x, kH - 23 - uiLineHeight(0.66f) / 2, h.what);
+	s_hintsEnd = x;
 	if (!right.empty())
 		text(kW - kMargin, kH - 23 - uiLineHeight(0.62f) / 2, 0.62f, kAsh, right, 1);
+}
+
+bool selectHint(const std::string& what)
+{
+	if (what.empty())
+		return false;
+	const float x = s_hintsEnd, tagScale = 0.46f, scale = 0.66f;
+	const std::string tag = "SELECT";
+	const float tw = uiTextWidth(tag, tagScale) + 12;
+	uiRect(x, kH - 23 - 10, tw, 20, fade(kAsh, 0.30f));
+	text(x + 6, kH - 23 - uiLineHeight(tagScale) / 2, tagScale, kBone, tag);
+	text(x + tw + 8, kH - 23 - uiLineHeight(scale) / 2, scale, kBone, what);
+	const float whole = tw + 8 + uiTextWidth(what, scale);
+	s_hintsEnd = x + whole + 24;
+	return uiHit(x - 4, kH - 46, whole + 8, 46);
 }
 
 void scrollbar(float x, float y, float h, float scroll, float content)

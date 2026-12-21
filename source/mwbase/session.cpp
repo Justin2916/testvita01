@@ -189,9 +189,8 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	}
 	else if (in.quickSave && !menu && !playerDead && pendingMenus.empty())
 	{
-		// (save says so itself)
-		if (!save())
-			notify("The game couldn't be saved.");
+		// (written by the writer thread while play goes on, as the door's autosave: it says so itself when done)
+		autosave();
 	}
 	profAddOther(PROF_O_CONTROLS, t);
 	playerMove(in, dt, t);
@@ -298,18 +297,35 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	updateWeatherEffects(dt);
 	updateMusic(dt);
 	profAdd(PROF_SOUND, t);
+	// (the tail's parts, told when they add up to a long frame: 588 ms of one as the player came out into Vivec)
+	u64 tailAt = sysTick();
+	float tailMs[6] = {};
+	auto tailPart = [&](int k) {
+		const u64 now = sysTick();
+		tailMs[k] = (float)(now - tailAt) * 1000.0f / kSysTickHz;
+		tailAt = now;
+	};
 	updateSky();
+	tailPart(0);
 	updateDress(dt);
+	tailPart(1);
 	profAdd(PROF_TAIL, t);
 	updateRegionSounds(dt);
 	profAdd(PROF_SOUND, t);
+	tailAt = sysTick();
 	burnHeldLight(dt);
 	updateLights();
+	tailPart(2);
 	ageVfx(dt);
+	tailPart(3);
 	if (!playerDead && w.stats.health <= 0.0f)
 		playerDies();
 	updateFadeAndNotes(dt);
+	tailPart(4);
 	profAdd(PROF_TAIL, t);
+	if (tailMs[0] + tailMs[1] + tailMs[2] + tailMs[3] + tailMs[4] > 50.0f)
+		logf("slow tail: sky %.1f dress %.1f lights %.1f vfx %.1f fade and notes %.1f ms", tailMs[0], tailMs[1], tailMs[2],
+			tailMs[3], tailMs[4]);
 	audioUpdate();
 	profAdd(PROF_SOUND, t);
 }

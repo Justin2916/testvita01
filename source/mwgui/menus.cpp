@@ -151,7 +151,7 @@ void Session::drawWideTabs()
 	}
 	// (a question or the wheel over the menu: the menu under it neither moves nor hears)
 	const UiInput kept = uiIn();
-	const bool over = !wheelAssign.empty() || dropCounting || deletingSpell || mapNoteAsk || mapNoteMenu;
+	const bool over = !wheelAssign.empty() || dropCounting || deletingSpell || mapNoteAsk || mapNoteMenu || magicTools;
 	if (over)
 		uiBlock();
 	const int to = B::tabs(names, at);
@@ -177,6 +177,16 @@ void Session::drawWideTabs()
 	}
 }
 
+bool Session::searchAsked(std::string& q, const UiInput& in)
+{
+	const bool tapped = B::selectHint(q.empty() ? std::string("Search") : searchLabel(q));
+	if (!tapped && !(in.down & KEY_SELECT))
+		return false;
+	wantText = TEXT_LISTSEARCH;
+	playSound(-1, "Menu Click");
+	return true;
+}
+
 void Session::wideInventory(const UiInput& kept)
 {
 	const UiInput& in = uiIn();
@@ -192,7 +202,7 @@ void Session::wideInventory(const UiInput& kept)
 	}
 	std::vector<int> index;
 	for (size_t i = 0; i < w.inventory.size(); i++)
-		if (w.inventory[i].id != "gold_001" && inTab(w.game.object(w.inventory[i].id), invTab))
+		if (w.inventory[i].id != "gold_001" && inTab(w.game.object(w.inventory[i].id), invTab) && itemSearched(w.game.object(w.inventory[i].id), invSearch))
 			index.push_back((int)i);
 	sortListed(w.game, index, [&](int i) {
 		const InventoryItem& it = w.inventory[i];
@@ -217,7 +227,7 @@ void Session::wideInventory(const UiInput& kept)
 	if (above || cells.empty())
 		menuAbove = true;
 	if (cells.empty())
-		B::text(24 + 287, gy + 120, 0.8f, B::kAsh, "Nothing", 0);
+		B::text(24 + 287, gy + 120, 0.8f, B::kAsh, invSearch.empty() ? "Nothing" : "Nothing matches the search", 0);
 	const int sel = grid.selected >= 0 && grid.selected < (int)index.size() ? index[grid.selected] : -1;
 	const Object* o = sel >= 0 ? w.game.object(w.inventory[sel].id) : nullptr;
 	itemTip(o, sel >= 0 ? &w.inventory[sel] : nullptr);
@@ -237,6 +247,8 @@ void Session::wideInventory(const UiInput& kept)
 	const std::string first = sel >= 0 ? inventoryFirst(sel) : "";
 	B::hints({ { B::CROSS, menuAbove ? "" : first }, { B::SQUARE, o ? w.game.gmst("sdrop", "Drop") : "" },
 		{ B::TRIANGLE, sel < 0 ? "" : w.inventory[sel].soul.empty() ? "Quick wheel" : "Recharge" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } }, gold);
+	if (searchAsked(invSearch, in))
+		return;
 
 	if (dropCounting)
 	{
@@ -287,6 +299,7 @@ void Session::wideMagic(const UiInput& kept)
 	std::vector<std::string> names = { "All" };
 	for (int i = 0; i < 6; i++)
 		names.push_back(w.game.gmstLabel(kSchoolKey[i], kSchool[i]));
+	names.push_back("Most used");                 // (7: what was cast, the most first)
 	const int tab = B::filters(names, magicTab, 24, B::kTop, B::kW - 48, menuAbove);
 	if (tab != magicTab)
 	{
@@ -294,7 +307,26 @@ void Session::wideMagic(const UiInput& kept)
 		list = UiList();
 		playSound(-1, "Menu Click");
 	}
-	auto shown = [&](const SpellDef& sp) { return magicTab == 0 || spellSchool(sp) == magicTab - 1; };
+	// (the tab, then the search: in the name or in any of its effects' names)
+	auto castsOf = [&](const std::string& id) {
+		auto c = w.stats.castCounts.find(id);
+		return c != w.stats.castCounts.end() ? c->second : 0;
+	};
+	auto shown = [&](const SpellDef& sp, const std::string& id, const std::string& name) {
+		if (magicTab == 7 ? castsOf(id) <= 0 : magicTab != 0 && spellSchool(sp) != magicTab - 1)
+			return false;
+		if (magicSearch.empty() || searchHit(magicSearch, name))
+			return true;
+		for (auto& e : sp.effects)
+		{
+			auto me = w.game.magicEffects.find(e.effect);
+			if (me != w.game.magicEffects.end() && searchHit(magicSearch, me->second.name))
+				return true;
+		}
+		return false;
+	};
+	struct Order { std::string name; int cost, chance, casts; bool item; };
+	std::vector<Order> order;
 	auto icon = [&](const SpellDef& sp) {
 		auto me = sp.effects.empty() ? w.game.magicEffects.end() : w.game.magicEffects.find(sp.effects[0].effect);
 		return me != w.game.magicEffects.end() ? me->second.iconIx : -1;
@@ -304,11 +336,13 @@ void Session::wideMagic(const UiInput& kept)
 	for (auto& id : knownSpells())
 	{
 		const SpellDef& sp = w.game.spells[id];
-		if (!shown(sp))
+		if (!shown(sp, id, sp.name))
 			continue;
+		const int chance = castChance(sp);
 		ids.push_back(id);
-		rows.push_back({ sp.name, sp.type == 5 ? "Power" : std::to_string(sp.cost) + " magicka,  " + std::to_string(castChance(sp)) + "%",
+		rows.push_back({ sp.name, sp.type == 5 ? "Power" : std::to_string(sp.cost) + " magicka,  " + std::to_string(chance) + "%",
 			icon(sp), id == w.stats.selectedSpell });
+		order.push_back({ lower(sp.name), sp.type == 5 ? 0 : sp.cost, chance, castsOf(id), false });
 	}
 	for (auto& it : w.inventory)
 		if (const SpellDef* en = w.enchantmentOf(it))
@@ -316,12 +350,34 @@ void Session::wideMagic(const UiInput& kept)
 			{
 				const std::string id = "item:" + it.id;
 				const Object* o = w.game.object(it.id);
-				if (!o || !shown(*en) || std::find(ids.begin(), ids.end(), id) != ids.end())
+				if (!o || !shown(*en, id, o->name.str()) || std::find(ids.begin(), ids.end(), id) != ids.end())
 					continue;
 				ids.push_back(id);
 				rows.push_back({ o->name.str(), en->type == ENCH_ONCE ? "Scroll" : std::to_string((int)w.chargeOf(it)) + " / " + std::to_string(en->charge),
 					icon(*en), id == w.stats.selectedSpell });
+				order.push_back({ lower(o->name.str()), en->cost, -1, castsOf(id), true });     // (things: after the spells by chance and by name)
 			}
+	// The order chosen (Select: Sort by); Most used is always the most cast first. Ties keep the order they came in
+	{
+		const int by = magicTab == 7 ? 3 : magicSort;
+		std::vector<int> k(ids.size());
+		for (size_t i = 0; i < k.size(); i++)
+			k[i] = (int)i;
+		std::stable_sort(k.begin(), k.end(), [&](int a, int b) {
+			const Order &x = order[a], &y = order[b];
+			if (by == 1 && x.cost != y.cost) return x.cost < y.cost;
+			if (by == 2 && x.chance != y.chance) return x.chance > y.chance;
+			if (by == 3 && x.casts != y.casts) return x.casts > y.casts;
+			if (by == 0 && x.item != y.item) return y.item;
+			return by == 0 || by == 3 ? x.name < y.name : false;
+		});
+		std::vector<std::string> ids2;
+		std::vector<B::Row> rows2;
+		for (int i : k)
+			ids2.push_back(ids[i]), rows2.push_back(rows[i]);
+		ids.swap(ids2);
+		rows.swap(rows2);
+	}
 	const float gy = B::kTop + 44, gh = B::kFoot - gy;
 	if (menuAbove && (in.down & (KEY_DOWN | KEY_A)))
 	{
@@ -333,7 +389,8 @@ void Session::wideMagic(const UiInput& kept)
 	if (above || rows.empty())
 		menuAbove = true;
 	if (rows.empty())
-		B::text(294, gy + 120, 0.8f, B::kAsh, magicTab ? "No spells of this school" : "You know no spells", 0);
+		B::text(294, gy + 120, 0.8f, B::kAsh, !magicSearch.empty() ? "Nothing matches the search" : magicTab == 7 ? "Nothing cast yet"
+			: magicTab ? "No spells of this school" : "You know no spells", 0);
 	magicShown = (int)rows.size();
 	magicIcons = 0;
 	for (auto& r : rows)
@@ -356,6 +413,64 @@ void Session::wideMagic(const UiInput& kept)
 	snprintf(mana, sizeof(mana), "%s %d / %d", w.game.gmstLabel("smagic", "Magicka").c_str(), (int)w.stats.magicka, (int)w.stats.magickaMax);
 	B::hints({ { B::CROSS, sel >= 0 && !menuAbove ? "Ready" : "" }, { B::SQUARE, sel >= 0 && !item ? w.game.gmstLabel("sdelete", "Delete") : "" },
 		{ B::TRIANGLE, sel >= 0 ? "Quick wheel" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } }, mana);
+	static const char* const kSorts[4] = { "Name", "Cost", "Chance", "Most used" };
+	const bool toolsTapped = B::selectHint(magicSearch.empty() ? std::string("Search / Sort") : searchLabel(magicSearch));
+	if (magicTools)
+	{
+		// Select's panel: Search (the keyboard), Sort by (left and right), Clear search
+		uiRestore(kept);
+		const UiInput& pin = uiIn();
+		uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.6f));
+		const float pw = 420, ph = 220, px = B::kW / 2 - pw / 2, py = B::kH / 2 - ph / 2;
+		uiRect(px, py, pw, ph, B::kNight);
+		uiFrame(px, py, pw, ph, "menu_thin_border", col::border);
+		B::text(B::kW / 2, py + 14, 0.8f, B::kGold, "Magic", 0);
+		const std::string labels[3] = { magicSearch.empty() ? std::string("Search...") : searchLabel(magicSearch),
+			std::string("Sort by: < ") + kSorts[magicSort] + " >", magicSearch.empty() ? std::string("") : std::string("Clear search") };
+		const int count = magicSearch.empty() ? 2 : 3;
+		magicToolsAt = std::max(0, std::min(magicToolsAt, count - 1));
+		if (pin.down & KEY_DOWN) magicToolsAt = std::min(count - 1, magicToolsAt + 1);
+		if (pin.down & KEY_UP) magicToolsAt = std::max(0, magicToolsAt - 1);
+		int chosen = -1;
+		for (int k = 0; k < count; k++)
+			if (B::choice(px + 30, py + 56 + k * 50, pw - 60, 40, labels[k], "", k == magicToolsAt))
+				chosen = k, magicToolsAt = k;
+		if (pin.down & KEY_A)
+			chosen = magicToolsAt;
+		const int turn = magicToolsAt == 1 ? ((pin.down & KEY_RIGHT) ? 1 : (pin.down & KEY_LEFT) ? -1 : chosen == 1 ? 1 : 0) : 0;
+		if (turn)
+		{
+			magicSort = (magicSort + turn + 4) % 4;
+			list = UiList();
+			playSound(-1, "Menu Click");
+		}
+		if (chosen == 0)
+		{
+			magicTools = false;
+			wantText = TEXT_LISTSEARCH;
+			playSound(-1, "Menu Click");
+		}
+		else if (chosen == 2)
+		{
+			magicSearch.clear();
+			list = UiList();
+			magicTools = false;
+			playSound(-1, "Menu Click");
+		}
+		if (pin.down & (KEY_B | KEY_SELECT))
+		{
+			magicTools = false;
+			playSound(-1, "Menu Click");
+		}
+		return;
+	}
+	if ((in.down & KEY_SELECT) || toolsTapped)
+	{
+		magicTools = true;
+		magicToolsAt = 0;
+		playSound(-1, "Menu Click");
+		return;
+	}
 	if (deletingSpell)
 	{
 		uiRestore(kept);
@@ -408,6 +523,12 @@ void Session::wideMap(const UiInput& kept)
 	// (the cross goes back to the view's middle as the view moves: the stick, the D-pad, a zoom or a finger panning)
 	bool recentre = mapZoomIdx != zoomWas || !mapViewSet;
 	const float x = 24, y = B::kTop - 4, vw = B::kW - 48, vh = B::kFoot - y, zoom = kZooms[mapZoomIdx] * (mapLocal ? 1.0f : 1.5f);
+	// The stick at the map's edge: the view goes no farther, so the cross does (back toward the middle first as the
+	// stick turns round, then the view again). Off the middle, in screen pixels
+	float offX = mapCrossFree && mapCrossEdge ? mapCrossSX - (x + vw / 2) : 0.0f;
+	float offY = mapCrossFree && mapCrossEdge ? mapCrossSY - (y + vh / 2) : 0.0f;
+	float wantCX = mapCX, wantCY = mapCY, edgeUnit = 0.0f;
+	bool sticking = false;
 	if (mapViewSet && !mapNoteMenu && !mapNoteAsk)
 	{
 		const float unit = mapLocal ? std::min(vw, vh) / 256.0f * zoom : zoom;
@@ -419,9 +540,23 @@ void Session::wideMap(const UiInput& kept)
 		if (in.held & KEY_DRIGHT) sx = 1.0f;
 		if (in.held & KEY_DUP) sy = 1.0f;
 		if (in.held & KEY_DDOWN) sy = -1.0f;
-		mapCX += sx * 520.0f * frameDt / unit;
-		mapCY -= sy * 520.0f * frameDt / unit;
-		recentre |= sx != 0.0f || sy != 0.0f;
+		float mx = sx * 520.0f * frameDt, my = -sy * 520.0f * frameDt;
+		sticking = sx != 0.0f || sy != 0.0f;
+		auto back = [](float& off, float& move) {
+			if (off * move < 0.0f)
+			{
+				const float r = fminf(fabsf(move), fabsf(off)), dir = move > 0.0f ? 1.0f : -1.0f;
+				off += dir * r;
+				move -= dir * r;
+			}
+		};
+		back(offX, mx);
+		back(offY, my);
+		mapCX += mx / unit;
+		mapCY += my / unit;
+		wantCX = mapCX, wantCY = mapCY, edgeUnit = unit;
+		// (a cross a finger put somewhere goes back to the middle as the stick moves the view)
+		recentre |= sticking && ((mapCrossFree && !mapCrossEdge) || mapCrossHidden);
 		if (in.touching && in.touchY > y && in.touchY < y + vh)
 		{
 			mapCX -= in.dragDX / unit;
@@ -430,10 +565,26 @@ void Session::wideMap(const UiInput& kept)
 		}
 	}
 	if (recentre)
-		mapCrossFree = mapCrossHidden = false;
+		mapCrossFree = mapCrossHidden = mapCrossEdge = false, offX = offY = 0.0f;
+	else if (sticking && mapCrossEdge)
+	{
+		mapCrossSX = x + vw / 2 + offX;      // (where the turn back left it, before the view moves)
+		mapCrossSY = y + vh / 2 + offY;
+	}
 	mapCrossUi = true;
 	drawMapView(x, y, vw, vh, zoom, true, mapLocal);
 	mapCrossUi = false;
+	if (sticking && edgeUnit > 0.0f)
+	{
+		// what the view couldn't take (it stops at the map's edge) moves the cross, kept inside the view
+		offX = fmaxf(-vw / 2 + 12, fminf(vw / 2 - 12, offX + (wantCX - mapCX) * edgeUnit));
+		offY = fmaxf(-vh / 2 + 12, fminf(vh / 2 - 12, offY + (wantCY - mapCY) * edgeUnit));
+		const bool off = fabsf(offX) >= 0.5f || fabsf(offY) >= 0.5f;
+		mapCrossEdge = mapCrossFree = off;
+		mapCrossHidden = mapCrossHidden && !off;
+		mapCrossSX = x + vw / 2 + offX;
+		mapCrossSY = y + vh / 2 + offY;
+	}
 	const std::string here = w.game.cellLabel(w.cellName());
 	B::plate(x + 1, y + 1, uiTextWidth(here, 0.8f) + 32, 38, 0.75f);
 	B::text(x + 16, y + 8, 0.8f, B::kBone, here);

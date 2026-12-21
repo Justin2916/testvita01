@@ -354,6 +354,22 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 	if (lc.refsLoaded)
 		return;
 	lc.refsLoaded = true;
+	// (how long its parts take, told when it is more than a frame has to spare: it runs as a cell comes in)
+	u64 at = sysTick();
+	float total = 0.0f;
+	std::string parts;
+	auto part = [&](const char* name) {
+		const u64 now = sysTick();
+		const float ms = (float)(now - at) * 1000.0f / kSysTickHz;
+		at = now;
+		total += ms;
+		if (ms >= 1.0f)
+		{
+			char t[48];
+			snprintf(t, sizeof(t), " %s %.1f", name, ms);
+			parts += t;
+		}
+	};
 	lc.lastUsed = ++w.useTick;
 	w.refsChanged();
 	int n = p.refs.size();
@@ -367,6 +383,7 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 		w.refs[base + k] = std::move(p.refs[k]);
 	lc.refBase = base;
 	lc.refCount = n;
+	part("refs");
 	int np = p.points.size();
 	int pbase = np ? takeSlots(w.freePaths, np) : -1;
 	if (pbase < 0)
@@ -384,16 +401,30 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 			w.pathPoints[pbase + e.second].links.push_back(pbase + e.first);
 		}
 	lc.pathCount = np;
+	part("paths");
 	// Outdoors each cell's grid stops at its edge (Morrowind never joins them): link points near the
 	// border to close ones in the neighbouring cells already in memory, so routes cross town
+	// (only the neighbours' points within reach of this cell's at all are tried against each of its own: every pair was
+	// tens of thousands of tries in a town as each cell came in)
+	float box[4] = { 1e9f, 1e9f, -1e9f, -1e9f };
+	for (int a = pbase; a < pbase + np; a++)
+	{
+		const float* q = w.pathPoints[a].pos;
+		box[0] = fminf(box[0], q[0] - 350.0f), box[1] = fminf(box[1], q[1] - 350.0f);
+		box[2] = fmaxf(box[2], q[0] + 350.0f), box[3] = fmaxf(box[3], q[1] + 350.0f);
+	}
 	if (!lc.interior && np)
 		for (size_t c = 0; c < w.cells.size(); c++)
 		{
 			const LevelCell& oc = w.cells[c];
 			if (&oc == &lc || oc.interior || !oc.pathCount || !oc.refsLoaded || abs(oc.gx - lc.gx) > 1 || abs(oc.gy - lc.gy) > 1)
 				continue;
-			for (int a = pbase; a < pbase + np; a++)
-				for (int b = oc.pathBase; b < oc.pathBase + oc.pathCount; b++)
+			for (int b = oc.pathBase; b < oc.pathBase + oc.pathCount; b++)
+			{
+				const float* q = w.pathPoints[b].pos;
+				if (q[0] < box[0] || q[0] > box[2] || q[1] < box[1] || q[1] > box[3])
+					continue;
+				for (int a = pbase; a < pbase + np; a++)
 				{
 					PathPoint& pa = w.pathPoints[a];
 					PathPoint& pb = w.pathPoints[b];
@@ -403,12 +434,15 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 					pa.links.push_back(b);
 					pb.links.push_back(a);
 				}
+			}
 		}
+	part("path links");
 	for (int i = lc.refBase; i < lc.refBase + lc.refCount; i++)
 		w.startScriptFor(i);
 	if (w.postChargen)
 		for (int i = lc.refBase; i < lc.refBase + lc.refCount; i++)
 			w.postChargenRef(w.refs[i]);
+	part("scripts");
 	// Leveled creatures: each spot's pick for the player's level when the cell was first seen (the same
 	// pick every time the cell is read again); nothing there when the list says so
 	auto lvl = w.cellLevel.find(lc.file);
@@ -429,9 +463,12 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 			w.applyLevPick(i, pick);
 		logf("world: %s: %s (level %d) -> %s", lc.file.c_str(), r.levList.c_str(), level, pick.empty() ? "nothing" : pick.c_str());
 	}
+	part("leveled");
 	for (int i = lc.refBase; i < lc.refBase + lc.refCount; i++)
 		w.refs[i].baseHash = w.refHash(i);
+	part("hashes");
 	w.applyCellState(cellIndex);
+	part("saved changes");
 	if (!w.lazyEnabled.empty())
 		for (int i = lc.refBase; i < lc.refBase + lc.refCount; i++)
 		{
@@ -469,7 +506,11 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 			w.refs[ri].dead = p.dead;
 		}
 	}
+	part("placed");
+	if (total > 10.0f)
+		logf("world: %s objects in in %.1f ms (%d):%s", lc.file.c_str(), total, n, parts.c_str());
 }
+
 
 // OpenMW's CellStore::respawn, run as a cell loads. Containers with the Respawn flag refill when more than
 // iMonthsToRespawn months have passed since the cell's last refresh (its stamp starts at day 1, hour 0: 24 hours
@@ -488,8 +529,21 @@ void World::respawnCell(int c)
 	float clearDelay = game.gmstf("fcorpsecleardelay", 72.0f);
 	float respawnDelay = std::min(game.gmstf("fcorpserespawndelay", 72.0f), clearDelay);
 	int restocked = 0, revived = 0, cleared = 0;
-	for (int i = 0; i < (int)refs.size(); i++)
+	// (the cell's own objects and those made in play or moved between cells (spawned), in order: not all the world's,
+	// which took 12 ms of the frame a cell came in with a long game's objects in memory)
+	std::vector<int> mine;
+	mine.reserve(lc.refCount + spawned.size());
+	for (int i = lc.refBase; i < lc.refBase + lc.refCount; i++)
+		mine.push_back(i);
+	for (int i : spawned)
+		if (i < lc.refBase || i >= lc.refBase + lc.refCount)
+			mine.push_back(i);
+	std::sort(mine.begin(), mine.end());
+	mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
+	for (int i : mine)
 	{
+		if (i < 0 || i >= (int)refs.size())
+			continue;
 		Ref& r = refs[i];
 		if (r.cell != c && r.at != c)
 			continue;

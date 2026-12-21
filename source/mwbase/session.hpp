@@ -230,6 +230,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void drawOptions();               // the Options tabs: Prefs, Audio, Video (SCR_DISPLAY), Controls (SCR_LOOK)
 	void drawControls();              // Options > Controls > Buttons: what each button does
 	void drawConsole();               // Options > Console: one MWScript line at a time (mwgui/console.cpp)
+	void consolePickNear();           // its list of what is near, for the object the lines act on
 	void saveSettings();
 	void viewModelUpdate(const PlayerInput& in, float dt);
 	// What the first press of X reads from the card, read now instead (behind a loading screen, on equipping): the
@@ -273,6 +274,8 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void drawWideTabs();
 	void wideInventory(const UiInput& kept);
 	void wideMagic(const UiInput& kept);
+	// The Select hint and key of a list that only searches: the keyboard for *q (an empty answer shows all). True: it opened
+	bool searchAsked(std::string& q, const UiInput& in);
 	void wideMap(const UiInput& kept);
 	void wideStats(bool review = false);
 	void wideJournal();

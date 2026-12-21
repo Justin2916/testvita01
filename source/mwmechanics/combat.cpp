@@ -861,10 +861,15 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	// (and the first-person arms the same: OpenMW sets the player's whole animation, both views)
 	if (!vm.set.actors.empty())
 		vm.set.actors[0].alpha = actorSeeThrough(true, w.effectTotal(39), w.effectTotal(40));
+	// (what the people's loop takes, told every ten seconds: the wandering, the packages, the rest, and how many)
+	static u64 aiLoopTicks = 0, aiWanderTicks = 0, aiPackageTicks = 0, aiToldAt = 0;
+	static u32 aiFrames = 0, aiPeople = 0;
+	const u64 aiLoopFrom = sysTick();
 	w.forLoadedActors([&](int i) {
 		Ref& r = w.refs[i];
 		if (r.actor < 0 || r.dead || !r.visible())
 			return;
+		aiPeople++;
 		// A torch is held out when it's time for torches, in place of the shield; in a fight the shield comes back
 		// (OpenMW's updateEquippedLight). Only by someone who carries one: OpenMW equips a light from the inventory,
 		// and without one nothing changes (the arm was raised round an empty hand, and the shield put away for nothing)
@@ -1029,7 +1034,10 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				w.duelAdd(r, w.refs[r.duelFoe].idLower.str());
 				npcDuel(i, dt);
 			}
-			else if (!menu && r.recType == REC_NPC_ && (r.duelFoe = guardFoe(i)) >= 0)
+			// (a guard looks for a creature to stop four times a second, as the rating: a walk over everyone loaded for
+			// every guard every frame, and Vivec and Mournhold have dozens of them)
+			else if (!menu && r.recType == REC_NPC_ && ((w.frame + i) % 4 == 0 || !cadenceOn(CAD_FIGHT))
+				&& (r.duelFoe = guardFoe(i)) >= 0)
 				npcDuel(i, dt);
 			// one following the player takes on the player's hit attempt foe (OpenMW's engageCombat: an ally's hit attempt
 			// actor): Bloodmoon's Ingmar kills the Valbrandr draugr while the player only draws it off
@@ -1045,9 +1053,17 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			else if (r.ally && !menu)
 				allyFight(i, dt);
 			else if (r.aiPackage > AIPKG_WANDER)
+			{
+				const u64 from = sysTick();
 				npcPackage(i, dt);
+				aiPackageTicks += sysTick() - from;
+			}
 			else if (w.distanceToPlayer(i) < (g_profile.actorViewLimit > 0.0f ? g_profile.actorViewLimit : kActorViewDistance) + 500.0f)
+			{
+				const u64 from = sysTick();
 				npcWander(i, dt);         // as far as they're drawn: a far one left mid-walk would walk in place
+				aiWanderTicks += sysTick() - from;
+			}
 			else if (Actor* fa = w.actorOf(i))
 			{
 				if (fa->mode == ANIM_LOOP)
@@ -1064,6 +1080,19 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 		if (!menu)
 			npcCombat(i, dt);
 	});
+	aiLoopTicks += sysTick() - aiLoopFrom;
+	aiFrames++;
+	if (sysTimeMs() - aiToldAt >= 10000)
+	{
+		auto ms = [&](u64 t) { return (float)t * 1000.0f / kSysTickHz / fmaxf(1.0f, (float)aiFrames); };
+		if (aiToldAt)
+			logf("ai: the people's loop %.2f ms a frame (wandering %.2f, packages %.2f, the rest %.2f), %.1f people", ms(aiLoopTicks),
+				ms(aiWanderTicks), ms(aiPackageTicks), ms(aiLoopTicks - aiWanderTicks - aiPackageTicks),
+				(float)aiPeople / fmaxf(1.0f, (float)aiFrames));
+		aiToldAt = sysTimeMs();
+		aiLoopTicks = aiWanderTicks = aiPackageTicks = 0;
+		aiFrames = aiPeople = 0;
+	}
 	if (!menu)
 	{
 		profSince = sysTick();
