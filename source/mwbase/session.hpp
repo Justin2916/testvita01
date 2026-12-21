@@ -549,7 +549,26 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool npcShieldsBurn(int victim);        // an NPC's elemental shields on the player (false: the player died)
 	void castSpell();
 	void consume(const std::string& itemId);
-	void dropFromInventory(int sel, int count);   // the inventory's Drop: that many of the stack into the world
+	// the inventory's Drop: that many of the stack into the world; at: just there, turned to yaw (Place), else where the
+	// crosshair finds a surface, else at the feet
+	void dropFromInventory(int sel, int count, const float* at = nullptr, float yaw = 0.0f);
+	// Place (hold Square on an item in the inventory, or keep Cross held on one taken from the world): the item seen where it
+	// would stand, turned with L / R, set down with Cross (mwgui/inventorywindow.cpp)
+	bool placing = false;
+	InventoryItem placeItem;              // what is placed; count: how many go down together
+	float placePos[3] = {}, placeYaw = 0.0f;
+	bool placeOk = false;                 // a surface there to stand it on
+	bool placeSnap = true;                // turned in steps of 15 degrees (Triangle: freely)
+	std::string grabId;                   // taken from the world with Cross, which is still held: placed if it stays down
+	int grabCount = 0;
+	float grabHeld = -1.0f;
+	float invSquareHeld = -1.0f;          // the inventory's Square: let go soon, Drop; held, Place
+	std::string invSquareId;
+	bool placeSpotAhead(float reach, float out[3]);
+	void placeStart(const InventoryItem& item, int count);
+	void grabAfterPickUp(int ref);
+	bool updatePlacing(bool menu, float dt);
+	void drawPlacingHints();
 	// crime (mwmechanics/mechanicsmanagerimp.cpp)
 	void reportCrime(int victim, int bounty);
 	// The player's blow, shot or harmful spell on someone (OpenMW's actorAttacked): the assault, then the fight back

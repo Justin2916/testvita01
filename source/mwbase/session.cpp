@@ -165,6 +165,17 @@ void Session::update(const PlayerInput& inRaw, float dt)
 		in.quick = -1;
 		in.sneak = sneaking;
 	}
+	// Place: only walking and looking get through; its own buttons turn, set down and cancel
+	if (updatePlacing(menu, dt))
+	{
+		PlayerInput keep = PlayerInput();
+		keep.moveX = in.moveX, keep.moveY = in.moveY, keep.lookX = in.lookX, keep.lookY = in.lookY;
+		keep.fast = in.fast, keep.sneak = in.sneak, keep.up = in.up, keep.down = in.down;
+		keep.gyroYaw = in.gyroYaw, keep.gyroPitch = in.gyroPitch, keep.stylusYaw = in.stylusYaw, keep.stylusPitch = in.stylusPitch;
+		keep.jump = keep.attack = keep.sheathe = keep.readyToggle = keep.cast = false;
+		keep.quick = -1;
+		in = keep;
+	}
 	playerControls(in, menu);
 	povUpdate(in, menu, dt);
 	// Classic: B opens the menus (the inventory first, as Morrowind's B), SELECT the rest menu

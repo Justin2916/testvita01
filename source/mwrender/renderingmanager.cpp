@@ -1568,6 +1568,11 @@ void rendererOwnLight(bool on)
 	setTint(on ? kNoTint : worldTint());
 }
 
+void rendererMeshAlpha(float a)
+{
+	g_gpu.meshAlpha = a;
+}
+
 void rendererDrawMesh(const ActorMesh& m, const C3D_Mtx* model, C3D_Tex* tex)
 {
 	C3D_Mtx mv;

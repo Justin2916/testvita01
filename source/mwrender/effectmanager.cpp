@@ -1013,6 +1013,25 @@ void Session::drawExtras(const float eye[3], bool secondEye, bool arms)
 		for (auto& m : piece->meshes)
 			rendererDrawMeshGlow(m, &model, piece->textures[m.tex], glow);
 	}
+	// Place: the item, see-through, where it would stand
+	if (placing && placeOk)
+	{
+		auto it = w.game.firstPerson.items.find(w.game.modelId(lower(placeItem.id)));
+		if (FpPiece* piece = it != w.game.firstPerson.items.end() ? vm.pieceSoon(w, it->second.model) : nullptr)
+		{
+			float off[3];
+			dropDrawOffset(*piece, off);
+			C3D_Mtx model;
+			Mtx_Identity(&model);
+			Mtx_Translate(&model, placePos[0], placePos[1], placePos[2] + off[2], true);
+			Mtx_RotateZ(&model, -placeYaw, true);
+			Mtx_Translate(&model, off[0], off[1], 0.0f, true);
+			rendererMeshAlpha(0.55f + 0.15f * sinf(sysTimeMs() * 0.006f));
+			for (auto& m : piece->meshes)
+				rendererDrawMesh(m, &model, piece->textures[m.tex]);
+			rendererMeshAlpha(1.0f);
+		}
+	}
 	drawPrecipitation(eye, secondEye);
 	if (!arms && !thirdPerson)
 		return;

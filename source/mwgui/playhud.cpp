@@ -325,6 +325,7 @@ void Session::drawPlayHud()
 		uiRect(0, 0, kW, kH, C2D_Color32(0, 0, 0, (u8)(fminf(fade, 1.0f) * 255)));
 	uiSetTextMult(hudWords.was);                 // (the wheel at its own size)
 	drawPlayWheel();
+	drawPlacingHints();
 	tip.clear();
 	topModal = TopModal();
 }

@@ -221,3 +221,8 @@ void bindingsInput(PlayerInput& in, u32 held, u32 down, u32 up, float dt)
 	if (s_povFrames > 0)
 		s_povFrames--;
 }
+
+u32 padKey(int button)
+{
+	return button >= 0 && button < PAD_COUNT ? kButtons[button].key : 0;
+}

@@ -20,7 +20,7 @@ void MWClass::activate(Session& s, int ref)
 	case REC_BOOK: Book::activate(s, ref); return;
 	case REC_LIGH: if (items) Light::activate(s, ref); return;
 	case REC_ACTI: case REC_STAT: return;
-	default: if (items) s.pickUp(ref); return;
+	default: if (items) { s.grabAfterPickUp(ref); s.pickUp(ref); } return;
 	}
 }
 

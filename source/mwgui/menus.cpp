@@ -245,7 +245,7 @@ void Session::wideInventory(const UiInput& kept)
 	uiRect(dx, by + 24, dw * std::clamp(weight / fmaxf(1.0f, carry), 0.0f, 1.0f), 6, weight > carry ? col::health : B::kBronze);
 	const std::string gold = std::to_string(w.itemCount("gold_001")) + " " + w.game.gmstLabel("sgold", "Gold");
 	const std::string first = sel >= 0 ? inventoryFirst(sel) : "";
-	B::hints({ { B::CROSS, menuAbove ? "" : first }, { B::SQUARE, o ? w.game.gmst("sdrop", "Drop") : "" },
+	B::hints({ { B::CROSS, menuAbove ? "" : first }, { B::SQUARE, o ? w.game.gmst("sdrop", "Drop") + " (hold: Place)" : "" },
 		{ B::TRIANGLE, sel < 0 ? "" : w.inventory[sel].soul.empty() ? "Quick wheel" : "Recharge" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } }, gold);
 	if (searchAsked(invSearch, in))
 		return;
@@ -272,14 +272,43 @@ void Session::wideInventory(const UiInput& kept)
 		inventoryAct(first, index[pick]);
 	else if ((in.down & KEY_Y) && o)
 	{
-		if (w.inventory[sel].count > 1)
+		// (let go soon: Drop, as before; held: Place)
+		invSquareHeld = 0.0f;
+		invSquareId = w.inventory[sel].id;
+	}
+	else if (invSquareHeld >= 0.0f)
+	{
+		const bool same = o && w.inventory[sel].id == invSquareId;
+		if (!same)
+			invSquareHeld = -1.0f;
+		else if (in.held & KEY_Y)
 		{
-			dropCounting = true;
-			dropCount = w.inventory[sel].count;
-			playSound(-1, "Menu Click");
+			if ((invSquareHeld += in.dt) >= 0.35f)
+			{
+				invSquareHeld = -1.0f;
+				if (!isBoundItem(w.inventory[sel].id))
+				{
+					placeStart(w.inventory[sel], 1);
+					closeScreen();
+					uiConsume(~0u);
+					playSound(-1, "Menu Click");
+				}
+				else
+					notify(w.game.gmst("sbarterdialog12", "You cannot drop summoned items!"));
+			}
 		}
 		else
-			dropFromInventory(sel, 1);
+		{
+			invSquareHeld = -1.0f;
+			if (w.inventory[sel].count > 1)
+			{
+				dropCounting = true;
+				dropCount = w.inventory[sel].count;
+				playSound(-1, "Menu Click");
+			}
+			else
+				dropFromInventory(sel, 1);
+		}
 	}
 	else if ((in.down & KEY_X) && o)
 	{

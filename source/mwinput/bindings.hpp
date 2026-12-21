@@ -48,3 +48,5 @@ std::string bindingsWrite();
 void bindingsInput(PlayerInput& in, u32 held, u32 down, u32 up, float dt);
 // The button an action is on, for hints: PAD_COUNT, none. held: it is the button's second action
 int buttonFor(int act, bool* held = nullptr);
+// The pad's key of a button (KEY_A for PAD_CROSS); 0 for PAD_COUNT
+u32 padKey(int button);
