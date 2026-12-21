@@ -19,6 +19,8 @@ float npcClimbSlope(const World& w, const Ref& r);   // the steepest land an act
 void saveWriterDrain();
 void saveWriterStop();
 
+static const float kPlaceTilt = -1.5707963f;      // a placed item set against a wall: on its back, against it
+
 struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, SoundState, TestState
 {
 	Session()
@@ -274,8 +276,6 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void drawWideTabs();
 	void wideInventory(const UiInput& kept);
 	void wideMagic(const UiInput& kept);
-	// The Select hint and key of a list that only searches: the keyboard for *q (an empty answer shows all). True: it opened
-	bool searchAsked(std::string& q, const UiInput& in);
 	void wideMap(const UiInput& kept);
 	void wideStats(bool review = false);
 	void wideJournal();
@@ -551,20 +551,23 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void consume(const std::string& itemId);
 	// the inventory's Drop: that many of the stack into the world; at: just there, turned to yaw (Place), else where the
 	// crosshair finds a surface, else at the feet
-	void dropFromInventory(int sel, int count, const float* at = nullptr, float yaw = 0.0f);
+	void dropFromInventory(int sel, int count, const float* at = nullptr, float yaw = 0.0f, float tilt = 0.0f, float spin = 0.0f);
 	// Place (hold Square on an item in the inventory, or keep Cross held on one taken from the world): the item seen where it
 	// would stand, turned with L / R, set down with Cross (mwgui/inventorywindow.cpp)
 	bool placing = false;
 	InventoryItem placeItem;              // what is placed; count: how many go down together
 	float placePos[3] = {}, placeYaw = 0.0f;
 	bool placeOk = false;                 // a surface there to stand it on
+	bool placeWall = false;               // ... and it is a wall: the item lies flat on it, facing out along placeWallYaw,
+	float placeWallYaw = 0.0f, placeSpin = 0.0f;   // turned there by placeSpin
 	bool placeSnap = true;                // turned in steps of 15 degrees (Triangle: freely)
 	std::string grabId;                   // taken from the world with Cross, which is still held: placed if it stays down
 	int grabCount = 0;
 	float grabHeld = -1.0f;
 	float invSquareHeld = -1.0f;          // the inventory's Square: let go soon, Drop; held, Place
 	std::string invSquareId;
-	bool placeSpotAhead(float reach, float out[3]);
+	// wallYaw: a wall will do too (*wallYaw: the way it faces; NAN for a surface to stand on)
+	bool placeSpotAhead(float reach, float out[3], float* wallYaw = nullptr);
 	void placeStart(const InventoryItem& item, int count);
 	void grabAfterPickUp(int ref);
 	bool updatePlacing(bool menu, float dt);

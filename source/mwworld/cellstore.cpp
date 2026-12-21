@@ -478,32 +478,66 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 			w.setEnabled(i, le->second);
 			w.lazyEnabled.erase(le);
 		}
-	for (size_t k = 0; k < w.droppedWaiting.size();)
-	{
-		if (w.droppedWaiting[k].cell != lc.file)
+	// (what waits for this cell: looked for by reference first. Each entry used to be copied whole, its name and a
+	// creature's inventory, before its cell was compared: 25 to 30 ms at every cell for a game brought from OpenMW)
+	bool anyDropped = false;
+	for (const World::DroppedItem& d : w.droppedWaiting)
+		if (d.cell == lc.file)
 		{
-			k++;
-			continue;
+			anyDropped = true;
+			break;
 		}
-		World::DroppedItem d = w.droppedWaiting[k];
-		w.droppedWaiting.erase(w.droppedWaiting.begin() + k);
-		w.dropItem(d.item, d.pos, d.yaw, cellIndex);
+	if (anyDropped)
+	{
+		std::vector<World::DroppedItem> here;
+		size_t keep = 0;
+		for (size_t k = 0; k < w.droppedWaiting.size(); k++)
+		{
+			if (w.droppedWaiting[k].cell == lc.file)
+				here.push_back(std::move(w.droppedWaiting[k]));
+			else
+			{
+				if (keep != k)
+					w.droppedWaiting[keep] = std::move(w.droppedWaiting[k]);
+				keep++;
+			}
+		}
+		w.droppedWaiting.resize(keep);
+		for (const World::DroppedItem& d : here)
+			w.dropItem(d.item, d.pos, d.yaw, cellIndex, d.tilt, d.spin);
 	}
-	for (size_t k = 0; k < w.pendingSpawns.size();)
-	{
-		World::PendingSpawn p = w.pendingSpawns[k];
-		if (p.cell != lc.file)
+	bool anySpawn = false;
+	for (const World::PendingSpawn& p : w.pendingSpawns)
+		if (p.cell == lc.file)
 		{
-			k++;
-			continue;
+			anySpawn = true;
+			break;
 		}
-		w.pendingSpawns.erase(w.pendingSpawns.begin() + k);
-		// (a person or creature, or an object a script placed)
-		int ri = w.placeObject(p.id, cellIndex, p.pos, p.yaw, p.hasContents ? &p.contents : nullptr);
-		if (ri >= 0 && w.refs[ri].actor >= 0)
+	if (anySpawn)
+	{
+		std::vector<World::PendingSpawn> here;
+		size_t keep = 0;
+		for (size_t k = 0; k < w.pendingSpawns.size(); k++)
 		{
-			w.refs[ri].health = p.health;
-			w.refs[ri].dead = p.dead;
+			if (w.pendingSpawns[k].cell == lc.file)
+				here.push_back(std::move(w.pendingSpawns[k]));
+			else
+			{
+				if (keep != k)
+					w.pendingSpawns[keep] = std::move(w.pendingSpawns[k]);
+				keep++;
+			}
+		}
+		w.pendingSpawns.erase(w.pendingSpawns.begin() + keep, w.pendingSpawns.end());
+		for (const World::PendingSpawn& p : here)
+		{
+			// (a person or creature, or an object a script placed)
+			int ri = w.placeObject(p.id, cellIndex, p.pos, p.yaw, p.hasContents ? &p.contents : nullptr);
+			if (ri >= 0 && w.refs[ri].actor >= 0)
+			{
+				w.refs[ri].health = p.health;
+				w.refs[ri].dead = p.dead;
+			}
 		}
 	}
 	part("placed");

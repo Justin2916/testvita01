@@ -77,6 +77,7 @@ Binding g_bindings[PAD_COUNT] = {
 const char* actName(int act) { return act >= 0 && act < ACT_COUNT ? kActs[act].name : ""; }
 const char* padButtonName(int b) { return b >= 0 && b < PAD_COUNT ? kButtons[b].name : ""; }
 bool actWantsHold(int act) { return act == ACT_ATTACK || act == ACT_JUMP; }
+bool actHoldReserved(int act) { return act == ACT_ACTIVATE; }
 // The player's own layout, kept whichever layout is in use
 static Binding s_custom[PAD_COUNT];
 static bool s_hasCustom = false;
@@ -201,7 +202,7 @@ void bindingsInput(PlayerInput& in, u32 held, u32 down, u32 up, float dt)
 			if (bind.tap == ACT_WHEEL || (bind.hold == ACT_WHEEL && st.heldFor >= hold))
 				in.wheel = true;
 		}
-		if (bind.hold == ACT_NONE || actWantsHold(bind.tap))
+		if (bind.hold == ACT_NONE || actWantsHold(bind.tap) || actHoldReserved(bind.tap))
 		{
 			if (down & key)
 				fire(bind.tap, in);

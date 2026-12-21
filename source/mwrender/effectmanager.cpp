@@ -882,6 +882,27 @@ void Session::drawCreatureFxOne(int ref, CreatureFx& st, const float eye[3], boo
 
 // Projectiles, the rain and ash, then the player's arms over everything (after rendererDrawWorld); arms false: a view held elsewhere for
 // a side-by-side shot, no arms (the body still, in third person)
+// Where a dropped or placed item is drawn: on the ground turned by yaw; set against a wall (tilt -90 degrees) lying flat on
+// it, facing out along yaw, turned there by spin
+static void droppedModel(const FpPiece& piece, const float pos[3], float yaw, float tilt, float spin, C3D_Mtx& model)
+{
+	float off[3];
+	dropDrawOffset(piece, off);
+	Mtx_Identity(&model);
+	if (tilt == 0.0f)
+	{
+		Mtx_Translate(&model, pos[0], pos[1], pos[2] + off[2], true);
+		Mtx_RotateZ(&model, -yaw, true);
+		Mtx_Translate(&model, off[0], off[1], 0.0f, true);
+		return;
+	}
+	Mtx_Translate(&model, pos[0], pos[1], pos[2], true);
+	Mtx_RotateZ(&model, -yaw, true);
+	Mtx_RotateX(&model, tilt, true);              // (its up, out of the ground, now out of the wall)
+	Mtx_RotateZ(&model, -spin, true);
+	Mtx_Translate(&model, off[0], off[1], off[2], true);
+}
+
 void Session::drawExtras(const float eye[3], bool secondEye, bool arms)
 {
 	// (the creatures' sprays and the spell visuals' blended parts went in among the world's blended surfaces:
@@ -1002,13 +1023,8 @@ void Session::drawExtras(const float eye[3], bool secondEye, bool arms)
 		FpPiece* piece = it != w.game.firstPerson.items.end() ? vm.pieceSoon(w, it->second.model) : nullptr;
 		if (!piece)
 			continue;
-		float off[3];
-		dropDrawOffset(*piece, off);
 		C3D_Mtx model;
-		Mtx_Identity(&model);
-		Mtx_Translate(&model, r.pos[0], r.pos[1], r.pos[2] + off[2], true);
-		Mtx_RotateZ(&model, -r.rot[2], true);
-		Mtx_Translate(&model, off[0], off[1], 0.0f, true);
+		droppedModel(*piece, r.pos, r.rot[2], r.rot[0], r.rot[1], model);
 		u32 glow = w.game.enchantGlow(r.idLower);   // an enchanted one shimmers where it lies
 		for (auto& m : piece->meshes)
 			rendererDrawMeshGlow(m, &model, piece->textures[m.tex], glow);
@@ -1019,13 +1035,8 @@ void Session::drawExtras(const float eye[3], bool secondEye, bool arms)
 		auto it = w.game.firstPerson.items.find(w.game.modelId(lower(placeItem.id)));
 		if (FpPiece* piece = it != w.game.firstPerson.items.end() ? vm.pieceSoon(w, it->second.model) : nullptr)
 		{
-			float off[3];
-			dropDrawOffset(*piece, off);
 			C3D_Mtx model;
-			Mtx_Identity(&model);
-			Mtx_Translate(&model, placePos[0], placePos[1], placePos[2] + off[2], true);
-			Mtx_RotateZ(&model, -placeYaw, true);
-			Mtx_Translate(&model, off[0], off[1], 0.0f, true);
+			droppedModel(*piece, placePos, placeWall ? placeWallYaw : placeYaw, placeWall ? kPlaceTilt : 0.0f, placeSpin, model);
 			rendererMeshAlpha(0.55f + 0.15f * sinf(sysTimeMs() * 0.006f));
 			for (auto& m : piece->meshes)
 				rendererDrawMesh(m, &model, piece->textures[m.tex]);

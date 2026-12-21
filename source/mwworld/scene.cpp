@@ -76,6 +76,8 @@ bool World::evictCell(int c)
 				d.cell = lc.file;
 				memcpy(d.pos, refs[i].pos, sizeof(d.pos));
 				d.yaw = refs[i].rot[2];
+				d.tilt = refs[i].rot[0];
+				d.spin = refs[i].rot[1];
 				droppedWaiting.push_back(d);
 			}
 		}
@@ -1107,7 +1109,7 @@ bool World::enterCell(int index)
 		// (the Vita: only those whose ground is within 800, a step or two away; the rest stream in in a second or two.
 		// User, 2026-12-21: two Vivec cells 1300 units off held the way out of the High Fane up 2.2 s of its 6)
 		if (in)
-			loadCellsNear(player.feet, sysHeapBytes() >= (160u << 20) ? 800.0f : kExteriorFogStart);
+			loadCellsNear(player.feet, kExteriorFogStart);
 		logf("world: outside in %s (%d cells loaded), linear free %lu KB", cells[current].name.c_str(),
 			(int)loaded.size(), gpuMemAvail() / 1024);
 		return in;

@@ -401,7 +401,7 @@ bool Engine::frame()
 		else
 		{
 			char text[256] = {};
-			bool search = session->wantText == Session::TEXT_SEARCH || session->wantText == Session::TEXT_LISTSEARCH;
+			bool search = session->wantText == Session::TEXT_SEARCH;
 			bool console = session->wantText == Session::TEXT_CONSOLE;      // a script line (Options > Console)
 			bool classDesc = session->wantText == Session::TEXT_CLASSDESC;  // the made class's description (may be empty)
 			bool offer = session->wantText == Session::TEXT_OFFER;          // the gold offered in a barter: the number pad
@@ -410,8 +410,7 @@ bool Engine::frame()
 			std::string countHint = "How many? At most " + std::to_string(session->barterCountMax);
 			int maxChars = offer ? 6 : count ? (int)std::to_string(session->barterCountMax).size()
 				: console || classDesc || note ? 200 : 31;
-			const char* hint = offer ? "Your offer (gold)" : count ? countHint.c_str() : console ? "Script line, e.g. Player->AddItem gold_001 100" : search ? (session->wantText == Session::TEXT_LISTSEARCH && session->screen == SCR_MAGIC ? "Search spells and effects (empty: show all)"
-					: session->wantText == Session::TEXT_LISTSEARCH ? "Search items (empty: show all)" : "Search")
+			const char* hint = offer ? "Your offer (gold)" : count ? countHint.c_str() : console ? "Script line, e.g. Player->AddItem gold_001 100" : search ? "Search"
 				: note ? "Map note (it goes under the cross in the middle of the map)"
 				: classDesc ? "Describe your class" : session->wantText == Session::TEXT_CLASSNAME ? "Name your class"
 				: session->screen == SCR_ENCHANT ? "Name the item" : "Name the spell";

@@ -26,6 +26,8 @@ const char* actName(int act);                    // "Ready weapon"
 const char* padButtonName(int button);           // "D-pad up"
 // Attacking goes on while its button is down and jumping rises while it is: these take a button whole, no second action on it
 bool actWantsHold(int act);
+// Activate's button held is Place (take an item and keep it in the hands): no second action may go on it
+bool actHoldReserved(int act);
 
 enum { PRESET_OPENMW, PRESET_SKYRIM, PRESET_REAR, PRESET_COUNT };
 // The player's own layout is kept apart from the buttons in use (settings.txt custom.<button>= lines): looking at the

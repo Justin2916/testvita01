@@ -57,8 +57,8 @@ bool collisionRead(CollisionMesh& mesh, FILE* f, u32 version);
 // Returns true if anything was touched.
 bool collisionPushSphere(CollisionMesh& mesh, float center[3], float radius, bool horizontalOnly);
 
-// First hit of the segment a -> b: *t = fraction of the way (0..1)
-bool collisionRaycast(CollisionMesh& mesh, const float a[3], const float b[3], float* t);
+// First hit of the segment a -> b: *t = fraction of the way (0..1); normal: the face struck, unit length, turned to a
+bool collisionRaycast(CollisionMesh& mesh, const float a[3], const float b[3], float* t, float* normal = nullptr);
 
 // Highest surface directly below (x, y) with zBottom <= z <= zTop. A surface steeper than maxSlope degrees is a
 // wall, not a floor (60 for placing things and resting actors; the player walks on kWalkSlope). A limit under 60

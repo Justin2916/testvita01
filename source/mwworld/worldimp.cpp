@@ -240,7 +240,7 @@ void World::deleteRef(int ri)
 	hideRanges(*this, r);
 }
 
-int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int inCell)
+int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int inCell, float tilt, float spin)
 {
 	const Object* o = game.object(it.id);
 	if (!o || it.count <= 0)
@@ -262,7 +262,8 @@ int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int 
 	r.obj = o;
 	memcpy(r.pos, pos, sizeof(r.pos));
 	memcpy(r.home, pos, sizeof(r.home));
-	r.rot[0] = r.rot[1] = 0.0f;
+	r.rot[0] = tilt;
+	r.rot[1] = spin;
 	r.rot[2] = yaw;
 	r.count = it.count;
 	r.moved = true;
@@ -272,8 +273,8 @@ int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int 
 	r.dropState.charge = it.charge;
 	// A box to aim at: items are small
 	r.hasBox = true;
-	r.boxMin[0] = pos[0] - 18.0f; r.boxMin[1] = pos[1] - 18.0f; r.boxMin[2] = pos[2];
-	r.boxMax[0] = pos[0] + 18.0f; r.boxMax[1] = pos[1] + 18.0f; r.boxMax[2] = pos[2] + 16.0f;
+	r.boxMin[0] = pos[0] - 18.0f; r.boxMin[1] = pos[1] - 18.0f; r.boxMin[2] = pos[2] - (tilt != 0.0f ? 18.0f : 0.0f);
+	r.boxMax[0] = pos[0] + 18.0f; r.boxMax[1] = pos[1] + 18.0f; r.boxMax[2] = pos[2] + (tilt != 0.0f ? 18.0f : 16.0f);
 	memcpy(r.start, pos, sizeof(r.pos));
 	memcpy(r.boxStart, r.boxMin, sizeof(r.boxMin));
 	memcpy(r.boxStart + 3, r.boxMax, sizeof(r.boxMax));
@@ -759,7 +760,7 @@ int World::findRef(const std::string& id, int near) const
 			refIndexStale = false;
 		}
 		auto it = std::lower_bound(refIndex.begin(), refIndex.end(), std::make_pair(key, -1));
-		int other = -1, activeOther = -1;
+		int other = -1, activeOther = -1, otherSame = -1, otherOutside = -1;
 		const bool placed = near >= 0 && near < (int)refs.size() && refs[near].cell >= 0;
 		bool stale = false;
 		for (; it != refIndex.end() && it->first == key; ++it)
@@ -779,11 +780,19 @@ int World::findRef(const std::string& id, int near) const
 			}
 			if (other < 0)
 				other = i;
+			if (otherSame < 0 && placed && sameSpace(i, near))
+				otherSame = i;
+			const int c = refs[i].cell;
+			if (otherOutside < 0 && c >= 0 && c < (int)cells.size() && !cells[c].interior)
+				otherOutside = i;
 		}
 		if (activeOther >= 0 && !stale)
 			return activeOther;
+		// None in play: one in the caller's own space, else one outdoors before one in another interior. The census
+		// office's stats sheet switches off CharGen_crate_01_empty, which stands both in the ship's hold and on its deck
+		// outside: the hold's came first, and the deck's floated over the water once the ship had gone
 		if (!stale)
-			return other;
+			return otherSame >= 0 ? otherSame : otherOutside >= 0 ? otherOutside : other;
 		refIndexStale = true;
 	}
 	return -1;

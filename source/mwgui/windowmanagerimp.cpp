@@ -263,13 +263,8 @@ void Session::updateWindows()
 		journalPage = 0;
 		journalPicking = false;
 	}
-	// A chest's or a shop's search is for that one (the inventory's and the spells' stay until cleared)
-	if (screen != SCR_CONTAINER)
-		containerSearch.clear();
 	if (screen != SCR_CONSOLE)
 		consolePicking = false;
-	if (screen != SCR_BARTER)
-		barterSearch.clear();
 	// The map screen starts centred on the player and gives its detail tiles back when it closes
 	if (screen != SCR_MAP)
 	{
@@ -300,17 +295,5 @@ void Session::openPendingMenu()
 		case SMENU_REST: openRest(false); break;
 		case SMENU_REST_BED: openRest(true); break;
 		}
-	}
-}
-
-std::string* WindowManagerState::listSearch()
-{
-	switch (screen)
-	{
-	case SCR_MAGIC: return &magicSearch;
-	case SCR_INVENTORY: return &invSearch;
-	case SCR_CONTAINER: return &containerSearch;
-	case SCR_BARTER: return &barterSearch;
-	default: return nullptr;
 	}
 }

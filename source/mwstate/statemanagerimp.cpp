@@ -1002,7 +1002,7 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 		addPlaced(p.id, p.cell, p.pos, p.yaw, p.health, p.dead, p.hasContents ? &p.contents : nullptr);
 	// Dropped items: in memory, and those waiting for their cell
 	cJSON* dr = cJSON_AddArrayToObject(root, "dropped");
-	auto addDropped = [&](const InventoryItem& it, const std::string& cell, const float* pos, float yaw) {
+	auto addDropped = [&](const InventoryItem& it, const std::string& cell, const float* pos, float yaw, float tilt, float spin) {
 		cJSON* o = cJSON_CreateObject();
 		cJSON_AddStringToObject(o, "id", it.id.c_str());
 		cJSON_AddNumberToObject(o, "n", it.count);
@@ -1015,14 +1015,19 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 		cJSON_AddStringToObject(o, "c", cell.c_str());
 		cJSON_AddItemToObject(o, "pos", floats(pos, 3));
 		cJSON_AddNumberToObject(o, "yaw", yaw);
+		if (tilt != 0.0f)
+		{
+			cJSON_AddNumberToObject(o, "tilt", tilt);
+			cJSON_AddNumberToObject(o, "spin", spin);
+		}
 		cJSON_AddItemToArray(dr, o);
 	};
 	for (int i : spawned)
 		if (refs[i].dropped && !refs[i].pickedUp && refs[i].cell >= 0)
 			addDropped({ refs[i].idLower, refs[i].count, false, refs[i].dropState.condition, refs[i].dropState.soul,
-				refs[i].dropState.charge }, cells[refs[i].cell].file, refs[i].pos, refs[i].rot[2]);
+				refs[i].dropState.charge }, cells[refs[i].cell].file, refs[i].pos, refs[i].rot[2], refs[i].rot[0], refs[i].rot[1]);
 	for (auto& d : droppedWaiting)
-		addDropped(d.item, d.cell, d.pos, d.yaw);
+		addDropped(d.item, d.cell, d.pos, d.yaw, d.tilt, d.spin);
 	cJSON* dc = cJSON_AddObjectToObject(root, "dead_counts");
 	for (auto& d : deadCounts)
 		cJSON_AddNumberToObject(dc, d.first.c_str(), d.second);
@@ -1772,10 +1777,12 @@ bool World::applySave(const char* path)
 			(float)num(it, "charge", -1.0) };
 		d.cell = str(it, "c");
 		d.yaw = (float)num(it, "yaw");
+		d.tilt = (float)num(it, "tilt");
+		d.spin = (float)num(it, "spin");
 		readFloats(cJSON_GetObjectItem(it, "pos"), d.pos, 3);
 		int c = cellIndex(d.cell);
 		if (c >= 0 && cells[c].refsLoaded)
-			dropItem(d.item, d.pos, d.yaw, c);
+			dropItem(d.item, d.pos, d.yaw, c, d.tilt, d.spin);
 		else
 			droppedWaiting.push_back(d);
 	}
@@ -1795,7 +1802,7 @@ bool World::applySave(const char* path)
 
 	streamExterior(true);          // outdoors: the cells around the saved position
 	if (current >= 0 && !cells[current].interior && cells[current].live)
-		loadCellsNear(player.feet, sysHeapBytes() >= (160u << 20) ? 800.0f : kExteriorFogStart);    // (as World::enterCell)
+		loadCellsNear(player.feet, kExteriorFogStart);    // (as World::enterCell)
 	refreshHidden();
 	// Summoned creatures of running spells appear beside the player again
 	for (size_t k = 0; k < summons.size(); k++)

@@ -341,9 +341,10 @@ struct World
 	std::vector<PendingSpawn> pendingSpawns;
 	// Dropped items: references drawn with the item's own mesh (fp pieces) while their cell is in memory;
 	// kept here (and in saves) while it isn't
-	struct DroppedItem { InventoryItem item; std::string cell; float pos[3], yaw; };
+	// tilt: -90 degrees for one set against a wall (it lies flat on it, turned by spin there), else 0
+	struct DroppedItem { InventoryItem item; std::string cell; float pos[3], yaw; float tilt = 0.0f, spin = 0.0f; };
 	std::vector<DroppedItem> droppedWaiting;
-	int dropItem(const InventoryItem& it, const float pos[3], float yaw, int cell = -1);
+	int dropItem(const InventoryItem& it, const float pos[3], float yaw, int cell = -1, float tilt = 0.0f, float spin = 0.0f);
 	// In front of a spot on the floor there (dist units along yaw)
 	int dropItemAt(const InventoryItem& it, const float base[3], float yaw, float dist);
 	int spawnActor(const std::string& id, const float pos[3], float yaw, int cell = -1, const std::vector<ContentItem>* kept = nullptr);

@@ -307,18 +307,23 @@ void Session::cycleWeapon(int dir)
 // Where an item would stand: where the crosshair meets something within reach, if a face there is flat enough to stand
 // it on (OpenMW's placeObject / canPlaceObject: a ray from the camera, a face no steeper than 30 degrees): a table, a
 // shelf, the floor. False: nothing there, or a wall
-bool Session::placeSpotAhead(float reach, float out[3])
+bool Session::placeSpotAhead(float reach, float out[3], float* wallYaw)
 {
+	if (wallYaw)
+		*wallYaw = NAN;
 	float eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
 	float cp = cosf(w.player.pitch);
 	float end[3] = { eye[0] + sinf(w.player.yaw) * cp * reach, eye[1] + cosf(w.player.yaw) * cp * reach,
 		eye[2] + sinf(w.player.pitch) * reach };
-	float best = 2.0f;
+	float best = 2.0f, normal[3] = { 0.0f, 0.0f, 1.0f };
 	for (LoadedCell* l : w.loaded)
 	{
-		float t;
-		if (collisionRaycast(l->cell.collision, eye, end, &t) && t < best)
+		float t, n[3];
+		if (collisionRaycast(l->cell.collision, eye, end, &t, n) && t < best)
+		{
 			best = t;
+			memcpy(normal, n, sizeof(normal));
+		}
 	}
 	if (best > 1.0f)
 		return false;
@@ -333,7 +338,19 @@ bool Session::placeSpotAhead(float reach, float out[3])
 			top = z;
 	}
 	if (top <= -1e9f)
-		return false;
+	{
+		// a wall (steeper than 70 degrees) for Place: the item lies flat on it, a unit out from it
+		if (!wallYaw || fabsf(normal[2]) > 0.34f)
+			return false;
+		const float flat = sqrtf(normal[0] * normal[0] + normal[1] * normal[1]);
+		if (flat < 0.01f)
+			return false;
+		*wallYaw = atan2f(normal[0], normal[1]);
+		out[0] = hit[0] + normal[0] / flat;
+		out[1] = hit[1] + normal[1] / flat;
+		out[2] = hit[2];
+		return true;
+	}
 	out[0] = hit[0];
 	out[1] = hit[1];
 	out[2] = top;
@@ -341,7 +358,7 @@ bool Session::placeSpotAhead(float reach, float out[3])
 }
 
 // The inventory's Drop: that many of the stack go into the world (they can be picked up again)
-void Session::dropFromInventory(int sel, int count, const float* at, float yaw)
+void Session::dropFromInventory(int sel, int count, const float* at, float yaw, float tilt, float spin)
 {
 	if (sel < 0 || sel >= (int)w.inventory.size() || count <= 0)
 		return;
@@ -365,7 +382,7 @@ void Session::dropFromInventory(int sel, int count, const float* at, float yaw)
 	w.itemLeft(it.id);
 	float spot[3];
 	if (at)
-		w.dropItem(it, at, yaw);
+		w.dropItem(it, at, yaw, -1, tilt, spin);
 	else if (placeSpotAhead(200.0f, spot))
 		w.dropItem(it, spot, w.player.yaw);
 	else
@@ -409,7 +426,8 @@ void Session::placeStart(const InventoryItem& item, int count)
 	placeItem.count = std::max(1, count);
 	placeItem.equipped = false;
 	placeYaw = placeSnap ? roundf(w.player.yaw / kPlaceStep) * kPlaceStep : w.player.yaw;
-	placeOk = false;
+	placeOk = placeWall = false;
+	placeSpin = 0.0f;
 	logf("place: %d x %s", placeItem.count, placeItem.id.c_str());
 }
 
@@ -458,24 +476,32 @@ bool Session::updatePlacing(bool menu, float dt)
 		placing = false;
 		return false;
 	}
-	placeOk = placeSpotAhead(kPlaceReach, placePos);
+	float wallYaw;
+	placeOk = placeSpotAhead(kPlaceReach, placePos, &wallYaw);
+	placeWall = placeOk && !std::isnan(wallYaw);
+	if (placeWall)
+		placeWallYaw = wallYaw;
+	float& turn = placeWall ? placeSpin : placeYaw;     // (on a wall L / R turn it there, about the wall's face)
 	// turning: a step a press while snapping, else smoothly while held (L / R, or the D-pad left / right)
 	const u32 left = KEY_L | KEY_DLEFT, right = KEY_R | KEY_DRIGHT;
 	if (placeSnap)
 	{
-		if (in.down & left) placeYaw -= kPlaceStep;
-		if (in.down & right) placeYaw += kPlaceStep;
+		if (in.down & left) turn -= kPlaceStep;
+		if (in.down & right) turn += kPlaceStep;
 	}
 	else
 	{
-		if (in.held & left) placeYaw -= kPlaceTurnSpeed * dt;
-		if (in.held & right) placeYaw += kPlaceTurnSpeed * dt;
+		if (in.held & left) turn -= kPlaceTurnSpeed * dt;
+		if (in.held & right) turn += kPlaceTurnSpeed * dt;
 	}
 	if (in.down & KEY_X)
 	{
 		placeSnap = !placeSnap;
 		if (placeSnap)
+		{
 			placeYaw = roundf(placeYaw / kPlaceStep) * kPlaceStep;
+			placeSpin = roundf(placeSpin / kPlaceStep) * kPlaceStep;
+		}
 		playSound(-1, "Menu Click");
 	}
 	// Cross: set it down (all of what was taken together, else one); Square: one, and the next in the hands
@@ -485,7 +511,7 @@ bool Session::updatePlacing(bool menu, float dt)
 	else if (all || one)
 	{
 		const int n = one ? 1 : std::min(placeItem.count, w.inventory[from].count);
-		dropFromInventory(from, n, placePos, placeYaw);
+		dropFromInventory(from, n, placePos, placeWall ? placeWallYaw : placeYaw, placeWall ? kPlaceTilt : 0.0f, placeSpin);
 		placeItem.count = std::max(1, placeItem.count - n);
 		placing = one && placeSource(w, placeItem) >= 0;
 	}
@@ -507,7 +533,7 @@ void Session::drawPlacingHints()
 	std::string what = o ? o->name.str() : placeItem.id;
 	if (placeItem.count > 1)
 		what += " (" + std::to_string(placeItem.count) + ")";
-	B::text(B::kW / 2, 360, 0.8f, B::kBone, placeOk ? what : what + ": nowhere to set it there", 0);
+	B::text(B::kW / 2, 360, 0.8f, B::kBone, !placeOk ? what + ": nowhere to set it there" : placeWall ? what + ", against the wall" : what, 0);
 	const bool more = from >= 0 && w.inventory[from].count > 1;
 	B::hints({ { B::CROSS, placeItem.count > 1 ? "Set them down" : "Set down" }, { B::SQUARE, more ? "Set one down, keep going" : "" },
 		{ B::TRIANGLE, placeSnap ? "Turn freely" : "Turn in steps" }, { B::CIRCLE, "Cancel" } }, "L / R: turn");

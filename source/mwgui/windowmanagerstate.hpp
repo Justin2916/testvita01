@@ -13,7 +13,7 @@ struct WindowManagerState
 	std::vector<MessageState> messages;
 	std::vector<ScriptMenu> pendingMenus;
 	bool wantName = false;            // main loop shows the system keyboard between frames
-	enum { TEXT_NONE, TEXT_MAKENAME, TEXT_SEARCH, TEXT_CONSOLE, TEXT_CLASSNAME, TEXT_CLASSDESC, TEXT_OFFER, TEXT_MAPNOTE, TEXT_BARTERCOUNT, TEXT_LISTSEARCH };
+	enum { TEXT_NONE, TEXT_MAKENAME, TEXT_SEARCH, TEXT_CONSOLE, TEXT_CLASSNAME, TEXT_CLASSDESC, TEXT_OFFER, TEXT_MAPNOTE, TEXT_BARTERCOUNT };
 	enum { VIEW_MIN, VIEW_AUTO, VIEW_MAX, VIEW_MID };
 	int wantText = TEXT_NONE;         // the same, for the name of the spell / item being made, the journal's search or the class being made
 	int travelCell = -1;              // door to another cell: main loop shows a loading screen, then finishTravel()
@@ -90,13 +90,6 @@ struct WindowManagerState
 	int journalTab = 0;               // journal: 0 the entries, 1 the topics index
 	std::string journalTopic;         // the topic open in the index
 	std::string journalSearch;        // what the index and the entries are narrowed to ("": all)
-	// The Vita's lists narrowed by a search (Select types one; "" shows all): the Magic screen (names and effects), the
-	// inventory, a container and a merchant (names). Each its own, kept while the game runs
-	std::string magicSearch, invSearch, containerSearch, barterSearch;
-	std::string* listSearch();        // the one the screen open now narrows by (nullptr: none)
-	int magicSort = 0;                // the Magic screen's order: 0 name, 1 cost, 2 chance, 3 most used
-	bool magicTools = false;          // ... its Select panel (Search, Sort by, Clear search) is open
-	int magicToolsAt = 0;
 	UiLinkText journalText;           // the entries / the open topic, its topics as links
 	// The entries a page at a time (a long journal was slow to lay out and draw whole), narrowed to one questline
 	int journalCat = 0;               // 0 every quest, else 1 + kQuestLines' index (mwgui/statswindow.cpp)

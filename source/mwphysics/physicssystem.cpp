@@ -385,7 +385,7 @@ bool collisionFootFloor(CollisionMesh& m, float x, float y, float reach, float z
 // the grid cells along the segment
 static const float kEdgeSlack = 1e-3f;
 
-bool collisionRaycast(CollisionMesh& m, const float a[3], const float b[3], float* tOut)
+bool collisionRaycast(CollisionMesh& m, const float a[3], const float b[3], float* tOut, float* nOut)
 {
 	if (m.nx == 0)
 		return false;
@@ -441,7 +441,16 @@ bool collisionRaycast(CollisionMesh& m, const float a[3], const float b[3], floa
 						continue;
 					float tt = dot(e2, qv) * inv;
 					if (tt >= 0.0f && tt <= 1.0f && tt < best)
+					{
 						best = tt;
+						if (nOut)
+						{
+							float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+							float l = sqrtf(dot(n, n));
+							float k = l > 0.0f ? (dot(n, d) > 0.0f ? -1.0f : 1.0f) / l : 0.0f;
+							nOut[0] = n[0] * k, nOut[1] = n[1] * k, nOut[2] = n[2] * k;
+						}
+					}
 				}
 			}
 		if (best <= f)

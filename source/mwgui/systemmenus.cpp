@@ -10,7 +10,6 @@
 #include "mwgui/brand.hpp"
 #include "mwgui/savegamedialog.hpp"
 #include "mwgui/windowmanagerimp.hpp"
-#include "mwgui/inventoryhelpers.hpp"
 #include "mwinput/bindings.hpp"
 #include "mwsound/soundmanagerimp.hpp"
 #include "platform/console.hpp"
@@ -378,12 +377,14 @@ void Session::drawWideButtons(const UiInput& kept)
 		B::text(tx, ry + rh / 2 - 2 - uiLineHeight(0.7f) / 2, 0.7f, on ? B::kBone : B::kGold, padButtonName(b));
 		for (int c = 0; c < 2; c++)
 		{
-			const bool fixed = c == 1 && actWantsHold(g_bindings[b].tap);       // (attacking and jumping need the button whole)
+			// (attacking and jumping need the button whole; activate's, held, takes an item to place)
+			const bool reserved = c == 1 && actHoldReserved(g_bindings[b].tap);
+			const bool fixed = (c == 1 && actWantsHold(g_bindings[b].tap)) || reserved;
 			const int act = c ? g_bindings[b].hold : g_bindings[b].tap;
 			const bool here = on && column == c;
 			uiRect(cx[c], ry + 1, 250, rh - 5, here ? B::fade(B::kBronze, 0.75f) : B::fade(B::kNight, 0.55f));
 			B::text(cx[c] + 12, ry + rh / 2 - 2 - uiLineHeight(0.66f) / 2, 0.66f, fixed || act == ACT_NONE ? B::fade(B::kAsh, 0.6f) : here ? B::kBone : B::kGold,
-				fixed ? "-" : act == ACT_NONE ? "Nothing" : actName(act));
+				reserved ? "Take and place" : fixed ? "-" : act == ACT_NONE ? "Nothing" : actName(act));
 			if (uiHit(cx[c], ry, 250, rh - 2))
 			{
 				focus = b + 1;
@@ -392,7 +393,7 @@ void Session::drawWideButtons(const UiInput& kept)
 					bindingPick = b * 2 + c;
 			}
 		}
-		if (on && (in.down & KEY_A) && !(column == 1 && actWantsHold(g_bindings[b].tap)))
+		if (on && (in.down & KEY_A) && !(column == 1 && (actWantsHold(g_bindings[b].tap) || actHoldReserved(g_bindings[b].tap))))
 			bindingPick = b * 2 + column;
 	}
 	B::scrollbar(x + w0 + 6, top, fits * rh, bindingTop * rh, PAD_COUNT * rh);
@@ -447,7 +448,7 @@ void Session::drawWideButtons(const UiInput& kept)
 	if (pick >= 0)
 	{
 		act = (u8)acts[pick];
-		if (c == 0 && actWantsHold(act))
+		if (c == 0 && (actWantsHold(act) || actHoldReserved(act)))
 			g_bindings[b].hold = ACT_NONE;
 		if (presetInUse() < 0 || presetInUse() == LAYOUT_CUSTOM)     // (a change: the player's own now, kept)
 			keepCustomLayout();
@@ -537,14 +538,12 @@ void Session::drawWideContainer()
 	std::vector<int> theirs, mine;
 	std::vector<UiGridItem> cells[2];
 	for (size_t i = 0; i < c.contents.size(); i++)
-		if (itemSearched(w.game.object(c.contents[i].second), containerSearch))
-			theirs.push_back((int)i);
+		theirs.push_back((int)i);
 	sortListed(w.game, theirs, [&](int i) { return ItemListed{ w.game.object(c.contents[i].second), false, c.contents[i].condition, c.contents[i].charge }; });
 	for (int i : theirs)
 		cells[0].push_back(gridItem(w.game.object(c.contents[i].second), c.contents[i].second, stockCount(c.contents[i].first), false));
 	for (size_t i = 0; i < w.inventory.size(); i++)
-		if (itemSearched(w.game.object(w.inventory[i].id), containerSearch))
-			mine.push_back((int)i);
+		mine.push_back((int)i);
 	sortListed(w.game, mine, [&](int i) { return ItemListed{ w.game.object(w.inventory[i].id), w.inventory[i].equipped, w.inventory[i].condition, w.inventory[i].charge }; });
 	for (int i : mine)
 		cells[1].push_back(gridItem(w.game.object(w.inventory[i].id), w.inventory[i].id, w.inventory[i].count, w.inventory[i].equipped));
@@ -573,7 +572,7 @@ void Session::drawWideContainer()
 		const int was = g.selected;
 		const int pick = B::grid(g, xs[s], gy, gw, gh, cell, cells[s], on);
 		if (cells[s].empty())
-			B::text(xs[s] + gw / 2, gy + 90, 0.76f, B::kAsh, !containerSearch.empty() ? "No match" : s ? "Nothing" : "Empty", 0);
+			B::text(xs[s] + gw / 2, gy + 90, 0.76f, B::kAsh, s ? "Nothing" : "Empty", 0);
 		if (on)
 			picked = pick;
 		else if (pick >= 0 || g.selected != was)
@@ -624,8 +623,6 @@ void Session::drawWideContainer()
 			companionWarning = false;
 		return;
 	}
-	if (searchAsked(containerSearch, in))
-		return;
 	if ((in.down & KEY_Y) && corpse)
 	{
 		if (c.obj && !c.obj->script.empty())
