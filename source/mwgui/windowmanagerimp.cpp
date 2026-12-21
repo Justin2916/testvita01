@@ -271,6 +271,7 @@ void Session::updateWindows()
 			freeMapTiles();
 		mapDoorTip = -1;
 		mapCrossOver = -2;
+		mapNoteMenu = false;
 		mapCrossFree = mapCrossHidden = false;
 		mapLocal = (w.current >= 0 && w.cells[w.current].interior) || mapLocalOutdoors;
 	}

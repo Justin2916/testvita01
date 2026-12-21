@@ -151,7 +151,7 @@ void Session::drawWideTabs()
 	}
 	// (a question or the wheel over the menu: the menu under it neither moves nor hears)
 	const UiInput kept = uiIn();
-	const bool over = !wheelAssign.empty() || dropCounting || deletingSpell || mapNoteAsk;
+	const bool over = !wheelAssign.empty() || dropCounting || deletingSpell || mapNoteAsk || mapNoteMenu;
 	if (over)
 		uiBlock();
 	const int to = B::tabs(names, at);
@@ -408,7 +408,7 @@ void Session::wideMap(const UiInput& kept)
 	// (the cross goes back to the view's middle as the view moves: the stick, the D-pad, a zoom or a finger panning)
 	bool recentre = mapZoomIdx != zoomWas || !mapViewSet;
 	const float x = 24, y = B::kTop - 4, vw = B::kW - 48, vh = B::kFoot - y, zoom = kZooms[mapZoomIdx] * (mapLocal ? 1.0f : 1.5f);
-	if (mapViewSet)
+	if (mapViewSet && !mapNoteMenu && !mapNoteAsk)
 	{
 		const float unit = mapLocal ? std::min(vw, vh) / 256.0f * zoom : zoom;
 		// (as fast as the stick is pushed; the D-pad all the way)
@@ -457,7 +457,46 @@ void Session::wideMap(const UiInput& kept)
 	}
 	B::hints({ { B::CROSS, (mapLocal ? w.game.gmstLabel("sworld", "World") : w.game.gmstLabel("slocal", "Local")) + " " + w.game.gmstLabel("smap", "Map") },
 		{ B::SQUARE, mapZoomIdx > 0 ? "Zoom out" : "" }, { B::TRIANGLE, mapZoomIdx < kSteps - 1 ? "Zoom in" : "" },
-		{ B::CIRCLE, w.game.gmst("sclose", "Close") } }, notesOn ? (note >= 0 ? "Select: delete the note" : "Select: write a note at the cross") : dateText());
+		{ B::CIRCLE, w.game.gmst("sclose", "Close") } }, notesOn ? (note >= 0 ? "Select: edit or delete the note" : "Select: write a note at the cross") : dateText());
+	if (mapNoteMenu)
+	{
+		// a note under the cross: write more in it (the keyboard opens on its words), take it away, or neither
+		uiRestore(kept);
+		if (note < 0)
+		{
+			mapNoteMenu = false;
+			return;
+		}
+		uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.6f));
+		std::vector<std::string> lines = uiWrap("\"" + w.mapNotes[note].text + "\"", 600, 0.8f);
+		if (lines.size() > 4)
+			lines.resize(4), lines[3] += "...";
+		const float lh = uiLineHeight(0.8f), h = lines.size() * lh + 100, bx = B::kW / 2 - 340, by0 = B::kH / 2 - h / 2;
+		uiRect(bx, by0, 680, h, B::kNight);
+		uiFrame(bx, by0, 680, h, "menu_thin_border", col::border);
+		for (size_t i = 0; i < lines.size(); i++)
+			B::text(B::kW / 2, by0 + 22 + i * lh, 0.8f, B::kBone, lines[i], 0);
+		const float by = by0 + h - 54;
+		const bool edit = B::choice(bx + 20, by, 200, 40, "Edit", "", false) || (uiIn().down & KEY_A);
+		const bool del = B::choice(bx + 240, by, 200, 40, w.game.gmstLabel("sdelete", "Delete"), "", false) || (uiIn().down & KEY_Y);
+		const bool cancel = B::choice(bx + 460, by, 200, 40, w.game.gmstLabel("scancel", "Cancel"), "", false) || (uiIn().down & KEY_B);
+		B::button(B::CROSS, bx + 24, by + 20, 11);
+		B::button(B::SQUARE, bx + 244, by + 20, 11);
+		B::button(B::CIRCLE, bx + 464, by + 20, 11);
+		if (edit)
+		{
+			mapNoteEdit = note;
+			wantText = TEXT_MAPNOTE;
+		}
+		else if (del)
+			mapNoteAsk = true;
+		if (edit || del || cancel)
+		{
+			mapNoteMenu = false;
+			playSound(-1, "Menu Click");
+		}
+		return;
+	}
 	if (mapNoteAsk)
 	{
 		uiRestore(kept);
@@ -485,7 +524,7 @@ void Session::wideMap(const UiInput& kept)
 	else if (notesOn && (in.down & KEY_SELECT))
 	{
 		if (note >= 0)
-			mapNoteAsk = true;
+			mapNoteMenu = true;
 		else if (mapViewSet)
 		{
 			// (the cross as a place in the world)

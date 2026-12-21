@@ -62,6 +62,7 @@ struct WindowManagerState
 	float mapNoteAt[2] = {};
 	std::string mapNoteCell;
 	bool mapNoteAsk = false;
+	bool mapNoteMenu = false;         // the Vita map: Select on a note asks Edit / Delete / Cancel
 	// Interior fog of war (World::mapFog) as a texture over the local map, filled from it each time it is drawn
 	C3D_Tex fogTex;
 	bool fogTexReady = false;
