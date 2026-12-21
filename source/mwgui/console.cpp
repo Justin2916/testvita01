@@ -165,7 +165,7 @@ void Session::drawConsole()
 	std::string sel = console.selectedName(w);
 	const bool wide = wideScreen();
 	if (wide)
-		Brand::heading("Console", sel.empty() ? "No object chosen: write Player->... for yourself" : "Object: " + sel);
+		Brand::heading("Console", sel.empty() ? "No object chosen (Select: the ones nearby)" : "Object: " + sel);
 	else
 		uiText(8, 24, 0.4f, col::textDim, sel.empty() ? "Object: none (write Player->... for yourself)" : "Object: " + sel);
 	// the output, wrapped, newest at the bottom
@@ -193,20 +193,13 @@ void Session::drawConsole()
 		uiText(kLeft + 4, kTop + 3 + (i - first) * lh, kScale, rows[i].error ? col::health : col::text, rows[i].text);
 	if (rows.empty())
 	{
-		uiText(kLeft + 4, kTop + 3, kScale, col::textDim, wide ? "Cross opens the keyboard: what you enter is run." : "Tap Type, write a line: OK on the keyboard runs it.");
+		uiText(kLeft + 4, kTop + 3, kScale, col::textDim, wide ? "Cross opens the keyboard: what you enter is run. Select lists the objects nearby." : "Tap Type, write a line: OK on the keyboard runs it.");
 		uiText(kLeft + 4, kTop + 3 + lh, kScale, col::textDim, "Player->AddItem gold_001 100, coc Balmora, tgm, sv");
 	}
 	// Select: the objects near, nearest first, to choose the one the lines act on (Morrowind's click on an object)
 	if (wide && consolePicking)
 	{
 		consolePickNear();
-		return;
-	}
-	if (wide && (Brand::selectHint(sel.empty() ? "Choose an object" : "Choose another") || (in.down & KEY_SELECT)))
-	{
-		consolePicking = true;
-		list = UiList();
-		playSound(-1, "Menu Click");
 		return;
 	}
 	// Type, Edit last, Clear, Close (focus 0..3: D-pad left / right)
@@ -218,6 +211,14 @@ void Session::drawConsole()
 	{
 		Brand::hints({ { Brand::CROSS, "Type a line" }, { Brand::SQUARE, console.history.empty() ? "" : "Edit the last" }, { Brand::TRIANGLE, rows.empty() ? "" : "Clear" },
 			{ Brand::CIRCLE, w.game.gmst("sclose", "Close") } });
+		// (after the row of buttons: it goes at its end)
+		if (Brand::selectHint(sel.empty() ? "Nearby objects" : "Choose another nearby") || (in.down & KEY_SELECT))
+		{
+			consolePicking = true;
+			list = UiList();
+			playSound(-1, "Menu Click");
+			return;
+		}
 		b = in.down & KEY_A ? 0 : in.down & KEY_Y ? 1 : in.down & KEY_X ? 2 : in.down & KEY_B ? 3 : -1;
 	}
 	for (int i = 0; i < 4 && !wide; i++)

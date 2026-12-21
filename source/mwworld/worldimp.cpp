@@ -889,6 +889,9 @@ void World::setEnabled(int ri, bool on)
 	if (ri < 0)
 		return;
 	Ref& ref = refs[ri];
+	// Scripts call Enable / Disable every frame (the prison ship's collision walls): when nothing would change, done
+	if (ref.enabled == on && (ref.cell < 0 || !cells[ref.cell].live || ref.savedIndices.empty() == ref.visible()))
+		return;
 	ref.enabled = on;
 	// (the prison ship's things: which are switched, where, and the first time one goes, those still there; for the
 	// crate left floating off Seyda Neen's dock after character creation)
