@@ -28,6 +28,10 @@ struct TextureCache
 	C3D_Tex* retry(const char* dataDir, const std::string& name);
 };
 
+// Every 10 s (engine.cpp): textures loaded, those read again after being let go (how long they'd been gone, the reload's
+// cost), those let go, what's held
+void textureRereadLog(TextureCache& c);
+
 // Set while the world is let go of (World::freeAll: the quit, a save's load): the cell the streaming thread reads is
 // thrown away, so its texture reads are skipped (not counted as failures) and the wait for it is short
 extern volatile bool g_streamCancel;

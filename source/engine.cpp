@@ -1027,6 +1027,7 @@ bool Engine::frame()
 		{
 			ioSecs = 0;
 			ioLogSummary();               // card reads by thread, and how busy each thread was (components/vfs/iostats.hpp)
+			textureRereadLog(session->w.textures);      // textures read again after being let go (mwrender/objects.cpp)
 		}
 		uiCheckTheme();                   // the UI's textures still as loaded (a monitor)
 		uiArtIdle();                      // pictures not shown for a while give their memory back

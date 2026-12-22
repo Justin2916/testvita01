@@ -5,6 +5,7 @@
 #include "components/misc/planes.hpp"
 #include "components/files/datapath.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <tex3ds.h>
@@ -323,6 +324,83 @@ static std::string vitaTextureKey(const std::string& name)
 	return "";
 }
 
+// Textures read again after being let go (the measurement a kept-textures cache would be judged by): each texture
+// freed is remembered by name with when and its size; one loaded again later is counted with how long it had been gone
+// and what the reload cost. Logged every 10 s (textureRereadLog). Under the cache's lock, as acquire and release are
+namespace
+{
+struct Freed { u64 at; u32 bytes; };
+std::unordered_map<std::string, Freed> s_freed;
+struct TexCounts
+{
+	u32 loads = 0, loadKB = 0, loadUs = 0;
+	u32 again = 0, againKB = 0, againUs = 0, within[4] = {};      // (within 10 s, 1 min, 5 min, later)
+	u32 freed = 0, freedKB = 0;
+};
+TexCounts s_tex, s_texAll;
+
+void noteFreed(const std::string& name, u32 bytes)
+{
+	if (s_freed.size() >= 8192)
+	{
+		// (the older half forgotten: a texture gone that long would be counted "later" anyway)
+		std::vector<u64> ats;
+		ats.reserve(s_freed.size());
+		for (auto& f : s_freed)
+			ats.push_back(f.second.at);
+		std::nth_element(ats.begin(), ats.begin() + ats.size() / 2, ats.end());
+		const u64 cut = ats[ats.size() / 2];
+		for (auto it = s_freed.begin(); it != s_freed.end();)
+			it = it->second.at < cut ? s_freed.erase(it) : std::next(it);
+	}
+	s_freed[name] = Freed{ sysTimeMs(), bytes };
+	s_tex.freed++;
+	s_tex.freedKB += bytes >> 10;
+}
+
+void noteLoaded(const std::string& name, u32 bytes, u64 ticks)
+{
+	const u32 us = (u32)(ticks * 1000000ULL / kSysTickHz);
+	s_tex.loads++;
+	s_tex.loadKB += bytes >> 10;
+	s_tex.loadUs += us;
+	auto it = s_freed.find(name);
+	if (it == s_freed.end())
+		return;
+	const u64 gone = sysTimeMs() - it->second.at;
+	s_tex.again++;
+	s_tex.againKB += bytes >> 10;
+	s_tex.againUs += us;
+	s_tex.within[gone < 10000 ? 0 : gone < 60000 ? 1 : gone < 300000 ? 2 : 3]++;
+	s_freed.erase(it);
+}
+}
+
+void textureRereadLog(TextureCache& c)
+{
+	TexCounts t;
+	u32 heldKB, remembered;
+	{
+		CacheGuard guard(&c.lock);
+		t = s_tex;
+		s_tex = TexCounts();
+		heldKB = c.bytes >> 10;
+		remembered = (u32)s_freed.size();
+	}
+	TexCounts& a = s_texAll;
+	a.loads += t.loads, a.loadKB += t.loadKB, a.loadUs += t.loadUs, a.again += t.again, a.againKB += t.againKB;
+	a.againUs += t.againUs, a.freed += t.freed, a.freedKB += t.freedKB;
+	for (int i = 0; i < 4; i++)
+		a.within[i] += t.within[i];
+	if (!t.loads && !t.freed)
+		return;
+	logf("textures: %u loaded (%u KB, %u ms), %u of them read again after being let go (%u KB, %u ms: within 10 s %u, "
+		"a minute %u, 5 minutes %u, later %u); %u let go (%u KB); %u KB held. Session: %u loaded (%u KB), %u again (%u KB, "
+		"%u ms), %u remembered as let go", t.loads, t.loadKB, t.loadUs / 1000, t.again, t.againKB, t.againUs / 1000,
+		t.within[0], t.within[1], t.within[2], t.within[3], t.freed, t.freedKB, heldKB, a.loads, a.loadKB, a.again, a.againKB,
+		a.againUs / 1000, remembered);
+}
+
 static void tryLoad(TextureCache& c, TextureCache::Entry* e, const char* dataDir, const std::string& name)
 {
 	// (the quit waited for the streaming thread to read every texture of a cell it then threw away: up to 5 s on
@@ -342,7 +420,9 @@ static void tryLoad(TextureCache& c, TextureCache::Entry* e, const char* dataDir
 	snprintf(path, sizeof(path), "%s", shardedPath(dataDir, "tex", name).c_str());
 	C3D_Tex tex = {};
 	sysUnlock(&c.lock);
+	const u64 loadFrom = sysTick();
 	bool ok = key.empty() ? loadTexture(&tex, path) : C3D_TexFromPicture(&tex, key.c_str());
+	const u64 loadTicks = sysTick() - loadFrom;
 	sysLock(&c.lock);
 	if (e->ok)
 	{
@@ -355,6 +435,7 @@ static void tryLoad(TextureCache& c, TextureCache::Entry* e, const char* dataDir
 		e->tex = tex;
 		e->ok = true;
 		c.bytes += C3D_TexCalcTotalSize(e->tex.size, e->tex.maxLevel);
+		noteLoaded(name, C3D_TexCalcTotalSize(e->tex.size, e->tex.maxLevel), loadTicks);
 	}
 	else
 	{
@@ -413,6 +494,7 @@ void TextureCache::release(const std::string& name)
 	if (it->second->ok)
 	{
 		bytes -= C3D_TexCalcTotalSize(it->second->tex.size, it->second->tex.maxLevel);
+		noteFreed(name, C3D_TexCalcTotalSize(it->second->tex.size, it->second->tex.maxLevel));
 		deferredTexDelete(&it->second->tex);
 	}
 	delete it->second;
