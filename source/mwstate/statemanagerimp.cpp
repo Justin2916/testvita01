@@ -547,8 +547,9 @@ static bool saveWriterEnqueue(SaveImage* img)
 		sysThreadFree(s_saveThread);
 		s_saveThread = nullptr;
 	}
-	// (below the streaming thread: a card write can wait, a cell the player walks into can't)
-	s_saveThread = sysThreadCreate(saveWriteWorker, nullptr, 64 * 1024, 2, CORE_STREAM, "mw-save");
+	// (on the sound's core, below it: it took 6-9 s under the streaming thread on its core, the cells streaming in round
+	// an arrival as it went; at the game's end it packs in under a second. The sound mixes in a sliver of its core; below its loader and the icons too)
+	s_saveThread = sysThreadCreate(saveWriteWorker, nullptr, 64 * 1024, 5, CORE_AUDIO, "mw-save");
 	if (!s_saveThread)
 	{
 		sysLock(&s_saveLock);

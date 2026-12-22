@@ -49,6 +49,21 @@ void buildStatics(int gx, int gy, CellBatch& b)
 	u32 nv, ni;
 	if (s_file)
 	{
+		// (a slow read says so: frames of 260-380 ms in the distant land's part as Vivec came in, the streaming thread
+		// reading cells off the card at the same time)
+		const u64 readFrom = sysTick();
+		struct Said
+		{
+			const u64 from;
+			const int gx, gy;
+			const std::vector<u8>& got;
+			~Said()
+			{
+				const float ms = sysTicksToMs(sysTick() - from);
+				if (ms > 40.0f)
+					logf("distant: %d %d's big objects read from the card in %.0f ms (%u KB)", gx, gy, ms, (unsigned)(got.size() >> 10));
+			}
+		} said{ readFrom, gx, gy, s_read };
 		u8 head[16];
 		if (fseek(s_file, (long)it->second, SEEK_SET) != 0 || fread(head, 1, 16, s_file) != 16)
 			return;
@@ -463,6 +478,7 @@ void distantUpdate(int gx, int gy, int radius)
 	if (!s_rescan)
 		return;
 	s_lastGx = gx, s_lastGy = gy, s_lastRadius = radius;
+	const u64 buildFrom = sysTick();
 	int built = 0, reads = 0;
 	bool owed = false;
 	for (int dy = -radius; dy <= radius; dy++)
@@ -490,6 +506,8 @@ void distantUpdate(int gx, int gy, int radius)
 				owed = true;               // (no linear memory for it now: tried again next frame)
 		}
 	s_rescan = owed;
+	if (const float ms = sysTicksToMs(sysTick() - buildFrom); ms > 60.0f)
+		logf("distant: %d cells built in %.0f ms (%d with big objects read)", built, ms, reads);
 }
 
 u32 distantBytes()

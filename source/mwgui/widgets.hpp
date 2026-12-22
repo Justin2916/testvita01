@@ -156,6 +156,7 @@ void uiTextBox(UiScroll& s, float x, float y, float w, float h, const std::strin
 // A scrolling page of text whose spans are links (the journal's topics): drawn in the link colour, the id of the one
 // tapped is returned (-1: none). The words are laid out again only when `revision` changes
 struct UiLink { size_t begin, end; int id; };
+constexpr int kUiDimText = -2;   // a UiLink with this id: no link, its words only dimmed (a done quest in a list)
 struct UiLinkWord { std::string text; float x, y, w; int link; };
 struct UiLinkText { UiScroll scroll; long revision = -1; float height = 0.0f; std::vector<UiLinkWord> words; int sel = -1; };   // sel: the word the link chosen with the keys starts at
 int uiLinkTextBox(UiLinkText& t, long revision, float x, float y, float w, float h, const std::string& text,

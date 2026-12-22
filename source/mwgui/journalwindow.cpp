@@ -369,6 +369,7 @@ void Session::wideJournal()
 	int pages = 1;
 	std::string letterPage;           // the letters shown: the lit one's topics
 	std::string listPage;             // a list lit, not chosen: its quests' titles
+	std::vector<UiLink> listDone;     // (the done ones' lines in it, dimmed as in the list itself)
 	if (journalTab == 0)
 	{
 		// The lists stay at the left throughout; one chosen, the right side has its quests, then a quest's history
@@ -405,7 +406,12 @@ void Session::wideJournal()
 		{
 			for (auto& q : journalQuests)
 				if (inList(q, cat))
+				{
+					const size_t at = listPage.size();
 					listPage += q.title + (q.done ? "  (done)\n" : "\n");
+					if (q.done)
+						listDone.push_back({ at, listPage.size() - 1, kUiDimText });
+				}
 			if (listPage.empty())
 				listPage = cat == kActive ? "No quests under way." : "No quests yet.";
 		}
@@ -555,6 +561,8 @@ void Session::wideJournal()
 		for (auto& m : h.links)
 			if (m.begin >= skip)
 				links.push_back({ m.begin, m.end, m.keyword });
+		if (journalTab == 0 && !journalInCat && !byDate && text == listPage)
+			links.insert(links.end(), listDone.begin(), listDone.end());
 	}
 	const int hit = questRows ? -1 : uiLinkTextBox(journalText, rev, px + 14, py + 10, pw - 28, ph - 20, text, links, 0.76f, inPage);
 	const bool letters = !letterPage.empty(), lists = journalTab == 0 && !journalInCat && !byDate;

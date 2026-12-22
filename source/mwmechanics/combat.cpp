@@ -870,6 +870,25 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 		if (r.actor < 0 || r.dead || !r.visible())
 			return;
 		aiPeople++;
+		// (one person whose turn took 10 ms or more says so, a few times a second at most: frames of 50-100 ms of AI
+		// just after an arrival, not yet known whose or what)
+		struct SlowOne
+		{
+			const Ref& r;
+			const World& w;
+			const u64 from = sysTick();
+			~SlowOne()
+			{
+				static u64 saidAt = 0;
+				const u64 now = sysTick();
+				if (now - from >= 10 * kSysTickHz / 1000 && now - saidAt > kSysTickHz / 4)
+				{
+					saidAt = now;
+					logf("ai: %s took %.1f ms (ai %d, package %d, step %d)", r.id.c_str(), sysTicksToMs(now - from),
+						(int)r.ai, r.aiPackage, (int)r.aiStep);
+				}
+			}
+		} slowOne{ r, w };
 		// A torch is held out when it's time for torches, in place of the shield; in a fight the shield comes back
 		// (OpenMW's updateEquippedLight). Only by someone who carries one: OpenMW equips a light from the inventory,
 		// and without one nothing changes (the arm was raised round an empty hand, and the shield put away for nothing)

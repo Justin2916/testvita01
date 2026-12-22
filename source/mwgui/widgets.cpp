@@ -1177,7 +1177,14 @@ int uiLinkTextBox(UiLinkText& t, long revision, float x, float y, float w, float
 			while (e < text.size() && text[e] != ' ' && text[e] != '\n' && linkAt[e] == linkAt[i])
 				e++;
 			std::string word = text.substr(i, e - i);
-			float ww = uiTextWidth(word, scale);
+			// (the words' widths kept: a long journal page, rewrapped as a quest was picked, measured every word anew,
+			// 100 ms of a frame. Its words come again and again)
+			static std::unordered_map<std::string, float> s_widths;
+			static float s_widthsScale = -1.0f;
+			if (s_widthsScale != scale || s_widths.size() > 20000)
+				s_widths.clear(), s_widthsScale = scale;
+			auto known = s_widths.find(word);
+			const float ww = known != s_widths.end() ? known->second : (s_widths[word] = uiTextWidth(word, scale));
 			bool joined = i > 0 && text[i - 1] != ' ' && text[i - 1] != '\n';    // the rest of a word a link split
 			if (!joined && cx > 0.0f && cx + ww > w - 8)
 			{
@@ -1249,7 +1256,7 @@ int uiLinkTextBox(UiLinkText& t, long revision, float x, float y, float w, float
 			continue;
 		if (inChosen)
 			uiRect(x + 3 + wd.x, wy, wd.w + 2, lh, col::select);
-		uiText(x + 4 + wd.x, wy, scale, inChosen ? col::textOver : wd.link >= 0 ? col::link : col::text, wd.text);
+		uiText(x + 4 + wd.x, wy, scale, inChosen ? col::textOver : wd.link >= 0 ? col::link : wd.link == kUiDimText ? col::textDim : col::text, wd.text);
 		if (wd.link >= 0 && wy >= y && uiHit(x + 4 + wd.x, wy, wd.w, lh))
 			hit = wd.link;
 	}

@@ -1272,10 +1272,22 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 			setFogVec(fogStart, horizonEnd);
 		g_gpu.lastHorizonFog[0] = horizon ? fogStart : 0.0f;
 		g_gpu.lastHorizonFog[1] = horizon ? horizonEnd : 0.0f;
+		// A cell only to be seen (World::scenery) takes its distant land's place only where it is drawn: past the near view
+		// it isn't (the frustum ends at the fog), and its square of the distant land was left out all the same, a hole
+		// the fog's colour showed through, white over the far sea, that moved as the cells came and went
+		static std::vector<int> sceneryShown;
+		if (!secondEye)
+		{
+			sceneryShown.clear();
+			for (size_t k = numLoaded; k < drawn.size() && k < visible.size(); k++)
+				if (std::any_of(visible[k].begin(), visible[k].end(), [](u8 v) { return v != 0; }))
+					sceneryShown.push_back(drawn[k]->index);
+		}
 		for (auto& d : distantCells())
 		{
 			int ci = w.gridCell(d.gx, d.gy);
-			if (ci >= 0 && (w.cells[ci].live || (w.cells[ci].far && !w.sceneryHidden)))
+			if (ci >= 0 && (w.cells[ci].live || (w.cells[ci].far && !w.sceneryHidden
+				&& std::find(sceneryShown.begin(), sceneryShown.end(), ci) != sceneryShown.end())))
 				continue;
 			if (boxVisible(far, d.batch.bmin, d.batch.bmax, horizonEnd + 500.0f) && !horizonHides(d.batch.bmin, d.batch.bmax))
 			{
