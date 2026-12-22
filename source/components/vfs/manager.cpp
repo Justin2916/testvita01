@@ -67,6 +67,9 @@ std::vector<std::string> s_looseRels;     // the loose files under Data Files, a
 std::string s_listPath;
 SysThread* s_check = nullptr;
 std::atomic<bool> s_checkStop{ false };
+// (true from before the thread starts until checkList's last step: what stopCheck waits on beside the thread's end, so the
+// check is known to be out of everything it reads before any of it is destroyed)
+std::atomic<bool> s_checkRunning{ false };
 
 const u32 kListVersion = 1;
 
@@ -210,6 +213,10 @@ void addLooseRel(const std::string& rel)
 // list kept. A loose file that came from the laid-over folder (addLooseRoot) is left as it is
 void checkList(void*)
 {
+	struct Ended
+	{
+		~Ended() { s_checkRunning.store(false, std::memory_order_release); }
+	} ended;
 	const u64 from = sysTimeMs();
 	logf("vfs: checking the kept list of loose files against the card in the background");
 	std::vector<std::string> now;
@@ -228,6 +235,8 @@ void checkList(void*)
 			(unsigned)now.size(), (unsigned long long)(sysTimeMs() - from));
 		return;
 	}
+	if (s_checkStop.load(std::memory_order_relaxed))
+		return;                            // (stopping: nothing applied, the old list kept)
 	std::vector<std::string> gone, added;
 	std::set_difference(was.begin(), was.end(), is.begin(), is.end(), std::back_inserter(gone));
 	std::set_difference(is.begin(), is.end(), was.begin(), was.end(), std::back_inserter(added));
@@ -262,11 +271,31 @@ void stopCheck()
 {
 	if (!s_check)
 		return;
+	const bool wasRunning = s_checkRunning.load(std::memory_order_acquire);
+	const u64 from = sysTimeMs();
 	s_checkStop = true;
-	sysThreadJoin(s_check, -1);
-	sysThreadFree(s_check);
+	// The thread's end waited for (it stops at the next folder it lists), then the check's own word that it is out: a
+	// wait the kernel cut short is not taken for its end. The thread is deleted only once both say it has ended
+	const bool joined = sysThreadJoin(s_check, -1);
+	for (int waited = 0; s_checkRunning.load(std::memory_order_acquire); waited++)
+	{
+		if (waited % 1000 == 999)
+			logf("vfs: still waiting for the background check to stop (%d s)", (waited + 1) / 1000);
+		sysSleepNs(1000000LL);
+	}
+	bool ended = joined;
+	for (int tries = 0; !ended && tries < 50; tries++)
+		ended = sysThreadJoin(s_check, 100000000LL);
+	// (its work is over either way: past checkList's last step. A thread the kernel won't say has ended is left as it is,
+	// not deleted under itself)
+	if (ended)
+		sysThreadFree(s_check);
+	else
+		logf("vfs: the background check's thread didn't report its end; left, not deleted");
 	s_check = nullptr;
 	s_checkStop = false;
+	if (wasRunning)
+		logf("vfs: the background check stopped before its end, in %llu ms", (unsigned long long)(sysTimeMs() - from));
 }
 
 u32 le32(const u8* p)
@@ -451,6 +480,7 @@ bool init(const std::string& dataFilesDir)
 	// (checked every start the list is used: the PC build has no threads and checks here)
 	if (kept && s_ready)
 	{
+		s_checkRunning = true;
 		s_check = sysThreadCreate(checkList, nullptr, 32 * 1024, 8, CORE_AUDIO, "mw-vfscheck");
 		if (!s_check)
 			checkList(nullptr);
@@ -487,6 +517,11 @@ bool addLooseRoot(const std::string& dir)
 	s_ready = now != 0;
 	logf("vfs: %s laid over Data Files: %u files (%u new)", dir.c_str(), (unsigned)added, (unsigned)(now - before));
 	return true;
+}
+
+void stopBackground()
+{
+	stopCheck();
 }
 
 void shutdown()

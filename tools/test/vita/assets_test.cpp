@@ -27,6 +27,7 @@ bool sysIsMainThread() { return true; }
 SysThread* sysThreadCreate(void (*)(void*), void*, size_t, int, SysCore, const char*) { return nullptr; }
 bool sysThreadJoin(SysThread*, s64) { return true; }
 void sysThreadFree(SysThread*) {}
+void sysSleepNs(s64) {}
 ThreadSlot& sysThreadSlot() { static thread_local ThreadSlot s; return s; }
 int sysThreadBusy(SysThreadBusy*, int) { return 0; }
 bool sysListDirStat(const char* path, const std::function<void(const SysDirEntry&)>& fn)

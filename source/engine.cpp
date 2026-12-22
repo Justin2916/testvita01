@@ -49,6 +49,7 @@ static const char* kOpenMwDataFilesDir = "ux0:data/openmw/Data Files";
 // first (it writes to the log), the log, then the screen and the GPU's memory it is drawn in
 static void platformDown()
 {
+	Vfs::stopBackground();       // (already stopped on each way here: the last guard, before the log it writes to closes)
 	watchdogStop();
 	logExit();
 	diagExit();
@@ -156,6 +157,7 @@ bool Engine::prepare()
 	// (what is missing said on the screen, and what to do about it)
 	if (!setupReady(dataDir, dataFilesDir))
 	{
+		Vfs::stopBackground();
 		uiExit();
 		rendererExit();
 		C2D_Fini();
@@ -234,6 +236,10 @@ bool Engine::prepare()
 		startSave = titleScreen(top, bottom, dataDir);
 		if (startSave == "quit")
 		{
+			// The background Data Files check ended first: it reads the file tables to the end, and #30 tore them down
+			// under it (the title's Quit crashed in mw-vfscheck)
+			logf("title: quit");
+			Vfs::stopBackground();
 			delete session;
 			audioExit();
 			uiExit();
@@ -266,6 +272,8 @@ bool Engine::prepare()
 	}
 	if (!testRun && !retryFromTitle(loaded))
 	{
+		logf("title: quit");
+		Vfs::stopBackground();
 		delete session;
 		audioExit();
 		uiExit();
@@ -1075,6 +1083,8 @@ void Engine::shutdown()
 		stepStart = now;
 		MARK(mark);
 	};
+	exitStep("exit: data files check");
+	Vfs::stopBackground();
 	exitStep("exit: sensors");
 	gyroStop();
 	// A background autosave still writing stops between blocks (the last good save stays); Save and quit wrote
