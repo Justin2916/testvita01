@@ -184,3 +184,27 @@ until a log shows them. Nothing here is started; each is to be agreed first.
   - serial steps of 185 s could run beside the world step where they don't depend on it (effects, map, distant land);
   - packing at zlib level 6;
   - files left unpacked when unchanged since the last conversion.
+
+---
+
+## Build #29: what went in (agreed after the #28 investigation)
+
+Each part is a commit of its own (BUILD_PERFORMANCE_HISTORY.md lists them with the log lines that measure them).
+
+- **1(a) Card instrumentation: done.** Every read split into queue, seek, read and open, with overlap. By cell, by thread,
+  inside AI turns and distant builds. Threads' busy time.
+- **1(b) The read path: chosen by measurement, per session.** At startup the card is measured both ways, stdio (seek and
+  read under the archive's lock) and `sceIoPread` (positional, no lock). `sceIoPread` is used only where it was clearly
+  faster. Sorting a cell's reads by offset and per-region texture packs (1(c)) wait for #29's split: if seeks dominate,
+  they are next; if the queue dominates, `sceIoPread` alone should show it.
+- **4, HUD: measured only.** The pieces are already batched by texture (a correction to the plan above). The fix follows
+  once a log names the part.
+- **4, saves: done for New save.** The autosaves were already on the writer. The save on quit stays synchronous.
+- **4, shaders: done.** States are made ready at startup from those met before.
+- **The cliff racer: fixed.** Cull boxes are sized by the pose.
+- **3, the view distance: the user's choice.** Display > Frame rate: "40, full view" (paced, the view fixed) or
+  "60, view adapts" (as before). Cells drawn before their textures (the rest of 3) and item 2 are not in #29.
+- **5, the second core: not started**, as agreed. #29's `threads busy:` lines are the measurement it needs.
+
+**Next, from #29's log:** which of seek, queue and read dominates cell reading; the HUD part; core 1's idle share. Then
+the choice between 1(c), 2 and 5.

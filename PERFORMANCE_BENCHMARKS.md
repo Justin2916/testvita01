@@ -57,3 +57,18 @@ Expected:
 - The HUD rose to 3.63 ms. Cell reads became card-bound.
 
 Details, and what each comparison is worth, are in BUILD_PERFORMANCE_HISTORY.md.
+
+## Build #29 (waiting for a log)
+
+**The route, the same for every build from #29 on:**
+1. Start the game, load one fixed save in Balmora (the same file each time), and wait 30 s standing still.
+2. Walk out of the town by the silt strider and back. Turn the camera a full circle twice on the way.
+3. Take the silt strider to Vivec, the Foreign Quarter, and walk across the canton's top.
+4. Make one New save on the Saves screen, then quit through the menu.
+
+Run it once on "60, view adapts" and once on "40, full view". Send both logs. `tools/perf/vita_log_report.py` reads them
+the same way every time.
+
+**Expected (Unverified):** no 1.7 s freeze after the New save. Fewer combiner states first met in play from the second
+start on. Paced 40: about half the frames held 1 refresh and half 2, few late. The card and HUD lines say where the
+time goes; their numbers aren't predicted.

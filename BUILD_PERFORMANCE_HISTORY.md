@@ -13,6 +13,33 @@ Labels: **Confirmed** (shown by a Vita log), **Code-verified** (read in the sour
 
 ---
 
+## #29: measurement, card reads, saves, shaders, cliff racers, paced 40 fps (waiting for a log)
+
+Each change is its own commit and can be measured apart. No reconversion needed. Nothing below is measured yet.
+
+| Commit | Change | Measured by | What would show it worked |
+|---|---|---|---|
+| aef2c4c | This history, the audit's Part 2, the ranked plan, `tools/perf/vita_log_report.py` | — | — |
+| 13081bd | **Card reads timed apart** (queue for the archive's lock, seek, read, open, overlap with another thread's read), per cell, per thread every 10 s, inside slow AI turns and distant builds; **threads' busy time**; **the card measured at startup** (stdio against `sceIoPread`, spread and in a run), the faster way chosen for the session | `cell: X card ...`, `io: <thread> ...`, `threads busy:`, `vfs: card measured ...`, `vfs: archives read by ...` | The split says where cell reading's time goes. If `sceIoPread` was chosen: cells' MB/s up, the queue share near zero |
+| 8d9c2ad | **HUD timed by part** (nine parts), its pieces, the minimap's markers; a frame whose pieces jump logs its parts | `hud parts a frame:`, `hud: N pieces this frame` | Names the part behind the ~9 ms seconds. No fix yet |
+| bf5cff7, 02a81c1 | **New save on the Saves screen written by the writer thread**; the writer never replaces or drops a player's save; a New save's number stays taken while it is written | `save: ... queued for the writer thread`, then `written ... on the writer thread` | No "draw hud ~1700 ms" slow frame after a New save |
+| 077a76d | **Combiner shaders made ready at startup** from the states this console has met before | `gxm: N of M known combiner states made ready at the start in X ms`, `gxm: a combiner state first met in play ..., ready in X ms` | From the second start on, few or no states first met in play; startup longer by the first line's ms |
+| c0db770, f11af05 | **Creatures culled by a box as big as their pose** (the farthest bone, scaled, plus 60 units, at most 2048) | Visual: cliff racers up close | No vanishing. Possible cost: a few more creatures drawn at the view's edge (`profile draw` actors ms) |
+| 6cae272 | **Display > Frame rate: "60, view adapts" or "40, full view"**; capped frames paced on the screen's refreshes, the game's clock stepping with them | `display: ... (capped 40) ...; held 1 refresh a, 2 b, 3 c, 4+ d, late e, clock reset f` | At 40: about half held 1 refresh and half 2, few at 3+, few late, `view distance` steady at the setting |
+
+**The 40 fps pacing, modelled (Unverified: a simulation, not the Vita):**
+`tools/perf/pace_sim.py`. With frames taking 15–23 ms, what a frame shows was at most 1.6 ms off
+when it is seen, against 4.9 ms the way #28 paces. With 3% of frames at 40 ms it was 7.5 ms against 28 ms.
+
+**Regressions to watch for:**
+- Startup longer by the card measurement (about 1–2 s) and the shaders made ready (the log gives both).
+- If `sceIoPread` is chosen and proves slower in play than the probe suggested: the `io:` lines will show it. The probe
+  can be overridden in a later build.
+- Creatures drawn a little more often near the view's edge.
+- A New save shows in the list and says "Game saved." about 2 s later than before, once it is on the card.
+
+---
+
 ## #28: fewer, cheaper draws; geometry decoded in cached memory (with #27); converter window
 
 - **Log:** 03f33ef4 (1029 s of play). **Converter log:** 22cade10.
@@ -65,13 +92,18 @@ Labels: **Confirmed** (shown by a Vita log), **Code-verified** (read in the sour
    mean 9.0 ms; at 100–500 UI draws it is 0.9–1.5 ms. The jump happened in Balmora with no menu open and no logged
    event (116 → 904 draws between two seconds), then held for three minutes standing still. **Missing:** which HUD
    element.
+   - *Correction (code-verified, during #29):* "ui draws" counts pieces (each glyph, rectangle and picture), not GPU
+     draws. The 2D layer already sends pieces that share a texture in one draw. The cost is CPU time in some HUD part,
+     about 9 µs a piece, so "batch the HUD's draws" was the wrong fix. #29 measures the parts first.
 3. **At aim 60 the view distance is pinned at its floor (Confirmed, code-verified).** The controller shrinks the view
    while a frame takes over 19 ms and grows it only under 13.5 ms of work. With ~20 ms of CPU work a frame it sat at 60%
    for 59% of play, and moved 23 times by 20 points or more in a second. That is visible pop-in. Under #25's 30 cap the
    view mostly stayed at 300%.
-4. **Main-thread saves still freeze 1.7 s (Confirmed, code-verified).** Only the door autosave is handed to the writer
-   thread. The others assemble (0.3 s), pack (0.9 s) and write (0.4 s) on the main thread: "draw hud 1685 ms" right after
-   "Game saved".
+4. **Main-thread saves still freeze 1.7 s (Confirmed, code-verified).** The frozen saves assemble (0.3 s), pack (0.9 s)
+   and write (0.4 s) on the main thread: "draw hud 1685 ms" right after "Game saved".
+   - *Correction (Confirmed, from the log, during #29):* the autosaves (door, rest, travel, timed, the menu's) already go
+     to the writer thread. The two frozen saves were a New save from the Saves screen (save_007, Moonmoth Legion Fort)
+     and the save on quit (the line before "exit").
 5. **Shaders compile on first use (Confirmed).** Arrival in Raven Rock compiled 3 pixel shaders, about 300 ms each, in
    one 1747 ms frame. They are kept on the card after that, so it happens once an install per new shader.
 6. **AI spike after a cell streams in (Confirmed, cause Suspected).** "Afer Flaccus_guard took 455.8 ms (ai 0, package

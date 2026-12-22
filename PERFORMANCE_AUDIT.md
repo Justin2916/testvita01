@@ -270,6 +270,9 @@ limited by update and draw about equally, and loading is limited by the card, no
 - **The HUD** (Confirmed): about 9 ms a frame at ~900 UI draws, 1 ms at ~150. The kept-HUD path (`drawHudKept`)
   redraws the minimap part (`HUD_MAP`) every frame. **Suspected:** the minimap's markers or labels, drawn a piece at a
   time with texture changes between them. **Missing:** draws by HUD part.
+  - *Correction (code-verified, #29):* on the Vita the HUD is `drawPlayHud` (mwgui/playhud.cpp), not the kept bottom-screen
+    HUD. Its "ui draws" are pieces (glyphs, rectangles, pictures). The 2D layer joins pieces that share a texture into
+    one GPU draw, so the cost is CPU time per piece or in a part's own work. #29 logs time and pieces by part.
 - **Creature culling** (Code-verified): a fixed 160 × 160 box around the placement for every creature
   (`renderingmanager.cpp`). It's too small for large or flying creatures (the cliff racer report).
 - **Shaders** (Confirmed): a combiner state seen for the first time compiles on the main thread, about 300 ms each.
@@ -297,6 +300,8 @@ Graphics state stays on core 0: core 1 writes plain memory (vertex blocks, buffe
 makes every GXM call.
 
 ## 9. Instrumentation that would settle the open questions
+
+(#29 adds items 1–6. Item 7, the route, is in PERFORMANCE_BENCHMARKS.md.)
 
 All of it is counters read once a second or a line per event, well under 0.1 ms a frame:
 

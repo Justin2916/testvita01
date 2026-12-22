@@ -35,7 +35,10 @@ def report(path):
     draws, tris = [], []
     slow, slow_cause = [], Counter()
     cells, streamed, travel, saves, distant, ai_slow = [], [], [], [], [], []
-    playing = False
+    # (#29's lines: the card, the threads, the HUD's parts, the shaders, the paced display)
+    card_probe, cell_card, io_threads, busy = [], [], defaultdict(lambda: [0] * 8), defaultdict(list)
+    hud_parts, hud_jumps, shaders, play_shaders, paced, sync_saves = defaultdict(list), [], [], [], [0] * 6, []
+    distant_card = []
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -94,10 +97,51 @@ def report(path):
             mm = re.search(r"in (\d+) ms on the writer", s)
             if mm:
                 saves.append(int(mm[1]))
+            else:
+                mm = re.search(r"written \((.*?)\): \d+ KB in (\d+) ms", s)
+                if mm:
+                    sync_saves.append((mm[1], int(mm[2])))
+        elif s.startswith("vfs: card measured") or s.startswith("vfs: archives read"):
+            card_probe.append(s)
+        elif re.match(r"cell: \S+ card \d+ reads", s):
+            mm = re.search(r"card (\d+) reads \((\d+) KB\) (\d+) ms: queue (\d+), seek (\d+), read (\d+), open (\d+); "
+                           r"[\d.]+ MB/s; (\d+) while", s)
+            if mm:
+                cell_card.append(tuple(int(x) for x in mm.groups()))
+        elif s.startswith("io: "):
+            mm = re.match(r"io: (\S+) (\d+) reads: .*?; (\d+) ms \(queue (\d+), seek (\d+), read (\d+), open (\d+)\), "
+                          r"[\d.]+ MB/s, (\d+) while another read ran", s)
+            kb = sum(int(x) for x in re.findall(r"\((\d+) KB\)", s))
+            if mm:
+                row = io_threads[mm[1]]
+                for i, v in enumerate([int(mm[2]), kb, int(mm[3]), int(mm[4]), int(mm[5]), int(mm[6]), int(mm[7]), int(mm[8])]):
+                    row[i] += v
+        elif s.startswith("threads busy:"):
+            for k, v in re.findall(r"([\w-]+) (\d+)%", s):
+                busy[k].append(int(v))
+        elif s.startswith("hud parts a frame:"):
+            for k, v, _ in re.findall(r"(\w+) ([\d.]+) ms (\d+) pieces", s):
+                hud_parts[k].append(float(v))
+        elif s.startswith("hud: ") and "pieces this frame" in s:
+            hud_jumps.append(s)
+        elif s.startswith("gxm:") and ("known combiner states" in s or "no combiner states known" in s):
+            shaders.append(s)
+        elif s.startswith("gxm: a combiner state first met in play"):
+            mm = re.search(r"ready in (\d+) ms", s)
+            if mm:
+                play_shaders.append(int(mm[1]))
+        elif s.startswith("display:") and "capped" in s:
+            mm = re.search(r"held 1 refresh (\d+), 2 (\d+), 3 (\d+), 4\+ (\d+), late (\d+), clock reset (\d+)", s)
+            if mm:
+                for i in range(6):
+                    paced[i] += int(mm[i + 1])
         elif s.startswith("distant:") and "built in" in s:
             mm = re.search(r"(\d+) cells built in (\d+) ms", s)
             if mm:
                 distant.append((int(mm[1]), int(mm[2])))
+            mm = re.search(r"the card (\d+) ms of it", s)
+            if mm:
+                distant_card.append(int(mm[1]))
         elif re.match(r"ai: \S+ took", s):
             ai_slow.append(s)
     out.append(f"frame rate a second (play only): {summary(fps, ' fps', 1)}; under 20 fps {sum(f < 20 for f in fps)} s, "
@@ -122,6 +166,36 @@ def report(path):
     out.append(f"saves written: {summary(saves, ' ms', 0)}")
     out.append("distant builds: " + (f"{len(distant)}, {summary([ms for _, ms in distant], ' ms', 0)}" if distant else "none"))
     out.append(f"ai slow people: {len(ai_slow)}" + ("".join("\n  " + a for a in ai_slow[:8])))
+    out.append("synchronous saves (the frame held): " + ("; ".join(f"{p} {ms} ms" for p, ms in sync_saves) or "none"))
+    if distant_card:
+        out.append(f"distant builds' card time: {summary(distant_card, ' ms', 0)}")
+    # The card (#29)
+    out.append("card measured at startup: " + (("\n  " + "\n  ".join(card_probe)) if card_probe else "missing (before #29)"))
+    if cell_card:
+        c = list(zip(*cell_card))
+        tot = sum(c[2]) or 1
+        out.append(f"cells' card reads (slow cells, {len(cell_card)}): {sum(c[1]) / 1024:.1f} MB in {sum(c[2]) / 1000:.1f} s "
+                   f"({sum(c[1]) / 1024 / (tot / 1000):.2f} MB/s): queue {100 * sum(c[3]) / tot:.0f}%, seek {100 * sum(c[4]) / tot:.0f}%, "
+                   f"read {100 * sum(c[5]) / tot:.0f}%, open {100 * sum(c[6]) / tot:.0f}%; {sum(c[7])} of {sum(c[0])} reads "
+                   f"while another ran")
+    else:
+        out.append("cells' card reads: missing (before #29)")
+    if io_threads:
+        out.append("card reads by thread (whole log):")
+        for name, (n, kb, ms, q, sk, rd, op, ov) in sorted(io_threads.items(), key=lambda kv: -kv[1][2]):
+            out.append(f"  {name}: {n} reads, {kb / 1024:.1f} MB, {ms / 1000:.1f} s ({kb / 1024 / max(ms, 1) * 1000:.2f} MB/s): "
+                       f"queue {q / 1000:.1f} s, seek {sk / 1000:.1f}, read {rd / 1000:.1f}, open {op / 1000:.1f}; {ov} while another ran")
+    out.append("threads busy (share of a core, mean of the 10 s lines): "
+               + (", ".join(f"{k} {st.mean(v):.0f}% (max {max(v)}%)" for k, v in busy.items()) if busy else "missing (before #29)"))
+    out.append("hud parts ms a frame (in its costly seconds): "
+               + (", ".join(f"{k} {st.mean(v):.2f}" for k, v in hud_parts.items()) if hud_parts else "none logged"))
+    out.append(f"hud piece jumps: {len(hud_jumps)}" + "".join("\n  " + j for j in hud_jumps[:6]))
+    out.append("shaders at startup: " + ("; ".join(shaders) if shaders else "missing (before #29)"))
+    out.append(f"shaders first met in play: {summary(play_shaders, ' ms', 0)}")
+    if any(paced):
+        n = sum(paced[:4]) or 1
+        out.append(f"paced display: held 1 refresh {100 * paced[0] / n:.1f}%, 2 {100 * paced[1] / n:.1f}%, 3 {100 * paced[2] / n:.1f}%, "
+                   f"4+ {100 * paced[3] / n:.1f}% of {n} frames; late {paced[4]}, clock reset {paced[5]}")
     out.append(f"linear free MB: min {min(linfree):.0f}" if linfree else "linear free: missing")
     out.append(f"heap used MB: max {max(heap):.0f}" if heap else "heap: missing")
     return "\n".join(out)
