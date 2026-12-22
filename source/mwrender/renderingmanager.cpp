@@ -1415,8 +1415,20 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 					continue;
 				float d[3] = { a.place[3] - cam.pos[0], a.place[7] - cam.pos[1], a.place[11] + 64.0f - cam.pos[2] };
 				float dist2 = d[0] * d[0] + d[1] * d[1];
-				float bmin[3] = { a.place[3] - 80.0f, a.place[7] - 80.0f, a.place[11] - 10.0f };
-				float bmax[3] = { a.place[3] + 80.0f, a.place[7] + 80.0f, a.place[11] + 150.0f };
+				// Its box: a person's (80 round, 150 up) at least, and out to its farthest bone in this pose, with a
+				// margin for the mesh round it. A fixed person's box let big creatures go: a cliff racer, its body flown
+				// well off its placement by its animation, vanished as it came close (#28)
+				float reach = 0.0f;
+				for (size_t b = 0; b + 11 < a.pose.size(); b += 12)
+				{
+					const float x = a.pose[b + 3], y = a.pose[b + 7], z = a.pose[b + 11];
+					reach = fmaxf(reach, x * x + y * y + z * z);
+				}
+				const float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
+				reach = reach > 0.0f ? sqrtf(reach) * scale + 60.0f : 0.0f;
+				const float side = fmaxf(80.0f, reach);
+				float bmin[3] = { a.place[3] - side, a.place[7] - side, a.place[11] - fmaxf(10.0f, reach) };
+				float bmax[3] = { a.place[3] + side, a.place[7] + side, a.place[11] + fmaxf(150.0f, reach) };
 				if (!boxVisible(fr, bmin, bmax) || dist2 > maxDist * maxDist || (hills && horizonHides(bmin, bmax)))
 					continue;
 				// Re-skinned for each new pose: World::update poses those with skins on the re-skin cadence (often up close,
