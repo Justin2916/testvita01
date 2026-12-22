@@ -59,3 +59,7 @@ void gpuMemReclaim();
 // In either pool (what the GPU can read)
 bool gpuMemOwns(const void* p);
 bool inCdram(const void* p);
+
+// The combiner states this console has met before made ready, their programs read or compiled, while the start shows
+// (platform/vita/legacygpu.cpp): not when play first meets them
+void gpuPrewarmShaders();

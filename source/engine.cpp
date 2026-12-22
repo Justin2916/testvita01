@@ -144,6 +144,7 @@ bool Engine::prepare()
 	C3D_FrameEnd(0);
 	rendererInit();
 	uiInit();
+	gpuPrewarmShaders();
 	dataDir = stat(kCardDataDir, &st) == 0 ? kCardDataDir : kAppDataDir;
 	logf("data dir %s", dataDir);
 	Vfs::addLooseRoot(std::string(dataDir) + "/files");       // (the Vita converter's: tools/convert/vita.py)

@@ -34,6 +34,8 @@ SceGxmMultisampleMode multisample();
 
 SceGxmContext* context();
 SceGxmShaderPatcher* patcher();
+// Programs compiled this session (none read from the VPK or the card)
+int compiledCount();
 
 // A shader by its file's name (draw2d_v for shaders/draw2d_v.cg), registered with the patcher. nullptr: it neither
 // loaded nor compiled (the log says why)

@@ -182,6 +182,8 @@ u32 fnv1a(const char* s)
 	return h;
 }
 
+int s_compiled = 0;                 // programs compiled this session (compiledCount)
+
 SceGxmProgram* readProgram(const char* path)
 {
 	FILE* f = fopen(path, "rb");
@@ -255,6 +257,7 @@ SceGxmProgram* compileProgram(const char* name, const char* source, bool fragmen
 		fclose(f);
 	}
 	logf("gxm: %s compiled (%u bytes), kept as %s", name, (unsigned)size, cachePath);
+	s_compiled++;
 	return copy;
 }
 
@@ -517,6 +520,11 @@ const char* failure()
 SceGxmContext* context()
 {
 	return s_ctx;
+}
+
+int compiledCount()
+{
+	return s_compiled;
 }
 
 SceGxmShaderPatcher* patcher()
