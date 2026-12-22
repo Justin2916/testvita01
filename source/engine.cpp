@@ -975,8 +975,18 @@ bool Engine::frame()
 		g_replayCount = g_replayMissed = 0;
 		extern void hudPartsLog(float hudMs);
 		hudPartsLog(pd[DRAWP_HUD] / frames);      // (the HUD's parts, when it was costly: mwgui/playhud.cpp)
-		logf("view distance %d%%, frame work %.2fms, gpu work %u draws %u triangles a frame", (int)(session->viewScale * 100.0f),
-			session->workCost, secDraws / (frames ? frames : 1), secTris / (frames ? frames : 1));
+		// (viewScale is the controller's, which moves in every mode; what is drawn is viewNow: #29's "40, full view" log
+		// showed 60-300% here while it drew the whole view)
+		{
+			const int vm = session->viewMode;
+			const bool sixty = vm == Session::VIEW_AUTO && g_picture.aim >= 60 && g_picture.fpsCap >= 60;
+			const bool forty = vm != Session::VIEW_AUTO && g_picture.fpsCap == 40;
+			logf("view distance %d%% (drawn %d%%, %s, limit %d, %s), frame work %.2fms, gpu work %u draws %u triangles a frame",
+				(int)(session->viewScale * 100.0f), (int)(session->viewNow() * 100.0f),
+				vm == Session::VIEW_AUTO ? "adapts" : vm == Session::VIEW_MAX ? "full" : vm == Session::VIEW_MIN ? "shortest" : "middle", g_picture.fpsCap,
+				sixty ? "60, view adapts" : forty ? "40, full view" : "custom", session->workCost, secDraws / (frames ? frames : 1),
+				secTris / (frames ? frames : 1));
+		}
 		secDraws = secTris = 0;
 		g_profActorsMs = g_profWorldMs = 0.0f;
 		for (auto& p : g_profParts)
