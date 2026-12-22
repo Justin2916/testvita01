@@ -142,6 +142,8 @@ void writeSaveMeta(const char* savePath, const std::string& name, const std::str
 
 void addSaveToList(std::vector<SaveInfo>& list)
 {
+	// (a save made over another: its old row goes, the new one goes to the top)
+	list.erase(std::remove_if(list.begin(), list.end(), [](const SaveInfo& s) { return s.path == g_lastSaveInfo.path; }), list.end());
 	// newest of the player's own saves: right after the autosave row when there is one
 	size_t at = 0;
 	while (at < list.size() && list[at].autosave)
@@ -526,9 +528,13 @@ void Session::deleteSave(int at)
 	notify("Save deleted.");
 }
 
-bool Session::makeSave()
+bool Session::makeSave(const std::string& over)
 {
-	std::string path = saveNewPath();
+	// (over a save: the same path. The writer writes the new one to <path>.tmp and renames it over the old only once it
+	// is whole, so a save cut short leaves the old one as it was)
+	std::string path = over.empty() ? saveNewPath() : over;
+	if (!over.empty())
+		logf("saves: saving over %s", path.c_str());
 	// (built here, packed and written by the writer thread as the autosaves are: the Saves screen held for 1.7 s in
 	// #28's log; it joins the list, and says "Game saved.", once on the card: pollSaveWriter)
 	const SaveOutcome out = w.saveGame(path.c_str(), false, true, true);

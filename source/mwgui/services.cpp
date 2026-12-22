@@ -400,7 +400,7 @@ void Session::drawWideRest()
 void Session::drawWideSaves()
 {
 	const UiInput kept = uiIn();
-	if (deletingSave)
+	if (deletingSave || savingOver)
 		uiBlock();
 	const UiInput& in = uiIn();
 	// Whose: every character's, or one's (L and R)
@@ -439,8 +439,21 @@ void Session::drawWideSaves()
 		B::text(B::kW / 2, 220, 0.8f, B::kAsh, "No saves yet", 0);
 	const int sel = list.selected - (canSave ? 1 : 0), save = sel >= 0 && sel < (int)shownAt.size() ? shownAt[sel] : -1;
 	const bool canDelete = save >= 0 && !saveList[save].bundled;
+	// (over one of the player's own: not a starting point that came with the game, nor the autosave, the game's own)
+	const bool canOver = canSave && canDelete && !saveList[save].autosave;
 	B::hints({ { B::CROSS, rows.empty() ? "" : save < 0 ? "Save" : "Load" }, { B::SQUARE, canDelete ? w.game.gmstLabel("sdelete", "Delete") : "" },
-		{ B::CIRCLE, w.game.gmst("sback", "Back") } });
+		{ B::TRIANGLE, canOver ? "Save over" : "" }, { B::CIRCLE, w.game.gmst("sback", "Back") } });
+	if (savingOver)
+	{
+		uiRestore(kept);
+		const int answer = canOver ? wideConfirm("Save over " + saveList[save].title + "?", w.game.gmstLabel("syes", "Yes"),
+			w.game.gmstLabel("sno", "No")) : 0;
+		if (answer == 1 && makeSave(saveList[save].path))
+			list.selected = canSave ? 1 : 0;      // (the save, now at the top of the player's own)
+		if (answer >= 0)
+			savingOver = false;
+		return;
+	}
 	if (deletingSave)
 	{
 		uiRestore(kept);
@@ -454,6 +467,8 @@ void Session::drawWideSaves()
 	}
 	if ((in.down & KEY_Y) && canDelete)
 		deletingSave = true;
+	else if ((in.down & KEY_X) && canOver)
+		savingOver = true;
 	else if (pick >= 0 && canSave && pick == 0)
 	{
 		if (makeSave())

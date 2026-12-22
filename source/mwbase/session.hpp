@@ -296,7 +296,8 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	int restHoursToHeal();
 	void drawWideSaves();
 	void deleteSave(int at);
-	bool makeSave();
+	// A new save, or over (empty: a new one) the player's save at that path
+	bool makeSave(const std::string& over = "");
 	void drawWideAlchemy();
 	void drawWideRace();              // (creation.cpp)
 	void drawWideBirth();
