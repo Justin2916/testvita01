@@ -67,6 +67,12 @@ ACTOR_RADIUS, ACTOR_HEIGHT = 28.0, 128.0
 
 INTERIOR_CHUNK = 4096.0
 EXTERIOR_CHUNK = CHUNK_QUADS * QUAD        # 2048, the terrain chunk size
+# The Vita's outdoor objects are merged in chunks of 4096 (a quarter of a cell) and not the terrain's 2048: its graphics
+# chip waits on the processor (a frame's draws cost it some 6 µs each, the triangles a culled chunk would have saved
+# next to nothing: PERFORMANCE_AUDIT.md), and a cell had up to 16 batches of each texture. Terrain stays per 2048 chunk;
+# Mournhold's sky interiors stay at 2048 too (case bug-bazaar-3d-view)
+VITA = os.environ.get("VITAWIND_TARGET", "3ds").lower() == "vita"
+OUTDOOR_CHUNK = 4096.0 if VITA else EXTERIOR_CHUNK
 WATER_TILE = 1024.0                        # world units per water texture repeat
 # Outdoors the sea is drawn this far under the water level. Land heights come in steps of 8 and some ground lies at the
 # level itself (a basin by Seyda Neen's docks): a surface drawn there too flickers in and out of it. OpenMW keeps the
@@ -520,7 +526,7 @@ def make_batches(groups, tex_index, lights, ambient, sun, sun_dir, ranges=None, 
     return batches
 
 
-SMALL_BATCH_TRIS = 400       # a texture with fewer triangles than this in the cell is one batch, not per chunk
+SMALL_BATCH_TRIS = 1000 if VITA else 400  # a texture with fewer triangles than this in the cell is one batch, not per chunk
 
 
 def merge_small_groups(groups):
@@ -1098,7 +1104,7 @@ class Converter:
                "info": {"ambient": [int(round(c * 255)) for c in ambient] + [255], "fog": fog, "fog_density": 1.0,
                         "fog_start": FOG_START, "fog_end": FOG_END, "water_z": 0.0, "water": True,
                         "bounds": list(walk_bounds), "interior": False},
-               "chunk": EXTERIOR_CHUNK, "grid": (gx, gy), "terrain": terrain, "walkable": walkable,
+               "chunk": OUTDOOR_CHUNK, "grid": (gx, gy), "terrain": terrain, "walkable": walkable,
                "weather": weather, "file": file}
         if share:
             env["share"] = True          # (only then: other cells' cache keys stay as they were)

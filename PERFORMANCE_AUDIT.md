@@ -93,8 +93,13 @@ At about 700 draws, opaque drawing costs 4.4 ms, around 6 µs a draw. GXM itself
 
 **Opportunities:**
 
+**Correction (#27 work):** loaded cells were already merged by texture, but within the terrain's 2048-unit chunks and
+by object size (detail distance). That gave up to 16 batches of each texture a cell, and that split is the cause of the
+draw count. #27 merges in 4096 chunks on the Vita (OPTIMIZATION_ROADMAP.md, item 10). It also caches the per-draw state
+the layer rebuilt (item 11).
+
 - **(a) Fewer draws (known).** Distant scenery cells are merged (`cellMerge`), but loaded cells keep a batch per texture
-  and material, so 700–1350 draws a frame. Merging statics that share a texture across a loaded cell at conversion
+  and material within each chunk, so 700–1350 draws a frame. Merging statics that share a texture across a loaded cell at conversion
   would cut draws directly, and Project Atlas's texture sheets (`--mods`) help the same way. The converter already
   supports Atlas.
 - **(b) Thinner per-draw state (suspected).** Converting combiner state to GXM per draw could become precomputed

@@ -39,7 +39,15 @@ What it says: CPU-bound (the GPU wait is small), and streaming is slowed by geom
 
 Expected: `save: … written` in about 1–2 s; `ai: <id> took …` and `distant: …` lines name the remaining spikes.
 
-## This pass (after #26)
+## Build #27 (tested with #26, on reconverted data)
 
-Expected: `cell: … read in` drops from about 730 ms to about 200 ms a cell, with "the rest of the .cel" from about 540 to
-under 100. Nothing else in the frame should change. To be filled in from the next log.
+Expected:
+- `cell: … read in` drops from about 730 ms to about 200 ms a cell, with "the rest of the .cel" from about 540 to under
+  100.
+- Draws a frame outdoors drop by a third or more: the mean of 709 and the 1349 maximum in Vivec. Triangles rise a little,
+  because a culled quarter-cell holds more than a culled chunk did.
+- The opaque part of the draw drops from 4.39 ms: fewer draws, each costing less.
+- The converter's own log (beside the made folder) gives each step's time on the user's PC. The world step's end should
+  no longer wait on a single process, and "Copying Morrowind's own sounds and pictures" should take next to nothing.
+
+To be filled in from the next log.

@@ -331,6 +331,19 @@ static void setBatchState(C3D_Tex* tex, const CellBatch& b, DrawMode mode, float
 	if (g_gpu.last.valid && g_gpu.last.tex == tex && g_gpu.last.flags == b.flags && g_gpu.last.alphaRef == b.alphaRef
 		&& g_gpu.last.mode == mode && g_gpu.last.scrollU == b.scrollU && g_gpu.last.scrollV == b.scrollV)
 		return;
+	// Another texture and all else as the last batch's (most of a pass: its batches go by texture): only the texture
+	// changes, the stages built for the last stay as they are (a texture's presence is what they go by, not which).
+	// The water picks its own frames and stages: not here
+	if (g_gpu.last.valid && tex && g_gpu.last.tex && g_gpu.last.flags == b.flags && g_gpu.last.alphaRef == b.alphaRef
+		&& g_gpu.last.mode == mode && g_gpu.last.scrollU == b.scrollU && g_gpu.last.scrollV == b.scrollV
+		&& !(b.flags & BATCH_SCROLL) && !b.flipFrames && !g_gpu.waterLightDraw)
+	{
+		GPU_TEXTURE_WRAP_PARAM wrap = (b.flags & BATCH_CLAMP) ? GPU_CLAMP_TO_EDGE : GPU_REPEAT;
+		C3D_TexSetWrap(tex, wrap, wrap);
+		C3D_TexBind(0, tex);
+		g_gpu.last.tex = tex;
+		return;
+	}
 	g_gpu.last = { true, tex, b.flags, b.alphaRef, (int)mode, b.scrollU, b.scrollV };
 	if (b.flags & BATCH_BLEND)
 	{

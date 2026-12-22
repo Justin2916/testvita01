@@ -505,6 +505,10 @@ def parallel_cells(db, conv, terrain, items, jobs, max_tex, walk, weather_name):
     for item in items:
         rec = db["CELL"].get(item[1] if item[0] == "i" else (item[1], item[2]))
         sizes.append(60 + (sum(tag == "FRMR" for tag, _ in rec.subs) if rec is not None else 0))
+    # (the biggest first: in the order of the game's cells the last few were big towns, one process at work on each while
+    # the rest had stopped. The main pass reads them back in its own order)
+    order = sorted(range(len(items)), key=lambda k: -sizes[k])
+    items, sizes = [items[k] for k in order], [sizes[k] for k in order]
     said = [0]
 
     def step(done, share, now):

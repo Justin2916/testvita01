@@ -137,9 +137,18 @@ const VertexProgram* vertexProgram()
 	const bool skin = s_attr.count >= 5;
 	u32 key = (skin ? 1 : 0) | (s_gammaOn ? 2 : 0) | (s_buf.data2 ? 4 : 0) | (u32)s_buf.stride << 8 | (u32)s_buf.stride2 << 16
 		| (s_attr.format[0] == GPU_FLOAT ? 8 : 0);
+	// (the last draw's, most of the time: no lookup. The map's entries stay where they are)
+	static u32 lastKey = ~0u;
+	static const VertexProgram* last = nullptr;
+	if (last && key == lastKey)
+		return last;
 	auto it = s_vertexPrograms.find(key);
 	if (it != s_vertexPrograms.end())
-		return it->second.program ? &it->second : nullptr;
+	{
+		lastKey = key;
+		last = it->second.program ? &it->second : nullptr;
+		return last;
+	}
 	VertexProgram v;
 	v.key = key;
 	SceGxmShaderPatcherId id = nullptr;
@@ -1248,6 +1257,24 @@ void C3D_DrawElements(int, int count, int, const void* indices)
 	flush2d();
 	if (s_stagedTo)
 		takeStaged();
+	if (s_envDirty)
+	{
+		// Each batch sets its combiners from the start (C3D_TexEnvInit, then its own): the same state as the last draw's,
+		// most of the time, and then the fragment program and its colours sent are as they were
+		static C3D_TexEnv sentEnv[6];
+		static int sent[10];
+		static bool sentValid = false;
+		const int now[10] = { s_alphaTestOn, s_alphaFunc, s_alphaRef, s_blend[0], s_blend[1], s_blend[2], s_blend[3],
+			s_units[1] != nullptr, s_units[1] && s_units[1]->alphaIsU, (int)(intptr_t)s_scene };
+		if (sentValid && memcmp(now, sent, sizeof(now)) == 0 && memcmp(sentEnv, s_env, sizeof(sentEnv)) == 0)
+			s_envDirty = false;
+		else
+		{
+			memcpy(sent, now, sizeof(sent));
+			memcpy(sentEnv, s_env, sizeof(sentEnv));
+			sentValid = true;
+		}
+	}
 	const VertexProgram* v = vertexProgram();
 	static const FragmentProgram* f = nullptr;
 	static u32 fragmentFor = ~0u;
@@ -1272,7 +1299,27 @@ void C3D_DrawElements(int, int count, int, const void* indices)
 	setDepthRange(-s_zScale, s_zOffset);
 	for (int i = 0; i < 2; i++)
 		if (f->shader->tex[i])
-			setTexture(i, nativeOf(s_units[i]) ? sampled(s_units[i], false) : whiteTexture());
+		{
+			// (the sampler as it was made for the last draw if it is of the same texture, wrapped and filtered alike: four
+			// calls into GXM a draw less)
+			static SceGxmTexture made[2], from[2];
+			static int madeWith[2] = { -1, -1 };
+			C3D_Tex* t = s_units[i];
+			Gxm::Texture* n = nativeOf(t);
+			if (!n)
+			{
+				setTexture(i, whiteTexture());
+				continue;
+			}
+			const int with = t->wrapS + t->wrapT * 1000 + t->filter * 1000000;     // (the values are past 100)
+			if (madeWith[i] != with || memcmp(&from[i], &n->gxm, sizeof(SceGxmTexture)) != 0)
+			{
+				made[i] = sampled(t, false);
+				from[i] = n->gxm;
+				madeWith[i] = with;
+			}
+			setTexture(i, made[i]);
+		}
 	if (newVertex || s_unifDirty)
 	{
 		void* u = nullptr;
