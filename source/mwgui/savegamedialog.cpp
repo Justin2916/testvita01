@@ -527,7 +527,15 @@ void Session::deleteSave(int at)
 bool Session::makeSave()
 {
 	std::string path = saveNewPath();
-	if (!w.saveGame(path.c_str()))
+	// (built here, packed and written by the writer thread as the autosaves are: the Saves screen held for 1.7 s in
+	// #28's log; it joins the list, and says "Game saved.", once on the card: pollSaveWriter)
+	const SaveOutcome out = w.saveGame(path.c_str(), false, true, true);
+	if (out == SAVE_QUEUED)
+	{
+		lastSaveMs = sysTimeMs();
+		return true;
+	}
+	if (out != SAVE_WRITTEN)
 		return false;
 	lastSaveMs = sysTimeMs();
 	notify("Game saved.");

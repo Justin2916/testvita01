@@ -97,6 +97,9 @@ struct SaveImage
 	int level = 0;
 	u64 builtMs = 0;
 	int keptCells = 0, changedRefs = 0;
+	// A save the player made (the Saves screen's New save), not an autosave: never replaced by the next one, never
+	// dropped at quitting (the writer finishes it first)
+	bool keep = false;
 	// Until the writer thread has packed it (a big save's JSON took the Vita's main thread a quarter of a second): the
 	// JSON, and the kept cells' bytes, which follow it as they are
 	cJSON* root = nullptr;
@@ -488,12 +491,14 @@ struct SaveReport
 	u64 wroteMs;
 	std::string path, name, place;
 	int level;
+	bool keep;
 };
 static SysLock s_saveLock = {};                 // guards the pending image, the running flag and the reports
 static SysThread* s_saveThread = nullptr;        // joined before the next write, at a drain and at exit
 static volatile bool s_saveRunning = false;      // the thread has an image, or one waits
 static SaveImage* s_savePending = nullptr;
 static std::vector<SaveReport> s_saveReports;    // finished writes, for the main thread (meta, notify)
+static volatile bool s_keepWriting = false;      // the writer has a player's save (SaveImage::keep)
 
 static void saveWriteWorker(void*)
 {
@@ -505,9 +510,11 @@ static void saveWriteWorker(void*)
 		if (!img)
 		{
 			s_saveRunning = false;
+			s_keepWriting = false;
 			sysUnlock(&s_saveLock);
 			return;
 		}
+		s_keepWriting = img->keep;
 		sysUnlock(&s_saveLock);
 		u64 t0 = sysTimeMs();
 		bool ok = !s_saveAbort && packSaveImage(img);
@@ -518,7 +525,8 @@ static void saveWriteWorker(void*)
 			img->path.c_str(), ok ? "written" : s_saveAbort ? "DROPPED (quitting)" : "FAILED", img->place.c_str(),
 			img->rawBytes / 1024, sysTimeMs() - t0, packedMs, img->builtMs, img->fileBytes / 1024, img->keptCells, img->changedRefs);
 		sysLock(&s_saveLock);
-		s_saveReports.push_back({ ok, img->fileBytes / 1024, sysTimeMs() - t0, img->path, img->name, img->place, img->level });
+		s_saveReports.push_back({ ok, img->fileBytes / 1024, sysTimeMs() - t0, img->path, img->name, img->place, img->level,
+			img->keep });
 		sysUnlock(&s_saveLock);
 		saveImageFree(img);
 	}
@@ -528,6 +536,12 @@ static void saveWriteWorker(void*)
 // on the spot). Joins a finished thread before starting the next, so at most one ever runs
 static bool saveWriterEnqueue(SaveImage* img)
 {
+	// (one image waits at most: a player's save waiting, or one coming while another waits, is written first)
+	sysLock(&s_saveLock);
+	const bool clash = s_savePending && (s_savePending->keep || img->keep) && s_savePending->path != img->path;
+	sysUnlock(&s_saveLock);
+	if (clash)
+		saveWriterDrain();
 	sysLock(&s_saveLock);
 	if (s_savePending)
 	{
@@ -575,11 +589,17 @@ void saveWriterDrain()
 
 void saveWriterStop()
 {
+	// (a save the player made, waiting or being written, is finished first: only an autosave is given up)
+	if (s_keepWriting || (s_savePending && s_savePending->keep))
+	{
+		logf("save: finishing the player's save before quitting");
+		saveWriterDrain();
+	}
 	s_saveAbort = true;                // a write under way stops between blocks; the last good save stays
 	saveWriterDrain();
 }
 
-SaveOutcome World::saveGame(const char* path, bool legacy, bool background) const
+SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool keep) const
 {
 	// (OpenMW's folder is only ever read)
 	if (omwIs(path) || strstr(path, "data/openmw"))
@@ -1050,6 +1070,7 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background) cons
 		img->builtMs = sysTimeMs() - t0;
 		img->keptCells = (int)cellStates.size();
 		img->changedRefs = changedRefs;
+		img->keep = keep;
 		const u64 cellsMs = sysTimeMs() - t1;
 		if (saveWriterEnqueue(img))
 		{
@@ -2108,5 +2129,12 @@ void Session::pollSaveWriter()
 		if (r.ok)
 			writeSaveMeta(r.path.c_str(), r.name, r.place, r.level, sysTimeMs());
 		notify(r.ok ? "Game saved." : "Saving failed.");
+		// (a New save made on the Saves screen: in its list once it is on the card, as makeSave put it when it waited)
+		if (r.ok && r.keep)
+		{
+			addSaveToList(saveList);
+			if (!saveFilter.name.empty() && saveFilter.name != g_lastSaveInfo.name)
+				saveFilter.name = g_lastSaveInfo.name;
+		}
 	}
 }

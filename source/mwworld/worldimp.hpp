@@ -458,7 +458,9 @@ struct World
 	// old saves still load)
 	// background: the file is built now and handed to the save writer thread (SAVE_QUEUED), which puts it on the
 	// card while play goes on: the door's autosave. Synchronous saves return SAVE_WRITTEN / SAVE_FAILED
-	SaveOutcome saveGame(const char* path, bool legacy = false, bool background = false) const;
+	// background: built here, packed and written by the writer thread (SAVE_QUEUED). keep: a save the player made, which
+	// the writer neither replaces with a later autosave nor drops at quitting
+	SaveOutcome saveGame(const char* path, bool legacy = false, bool background = false, bool keep = false) const;
 	static std::string savedCell(const char* path);     // "" when there is no usable save
 	bool applySave(const char* path);                   // after load(dataDir, savedCell(path))
 	std::string saveMissingAddon(const char* path) const;   // the add-on the save needs that the data lacks, or ""
