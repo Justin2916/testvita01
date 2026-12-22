@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "components/vfs/iostats.hpp"
 #include "components/debug/debuglog.hpp"
 #include "components/debug/profile.hpp"
 #include "mwbase/session.hpp"
@@ -876,7 +877,7 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 		{
 			const Ref& r;
 			const World& w;
-			const u64 from = sysTick();
+			const u64 from = sysTick(), cardFrom = ioThreadTicks();
 			~SlowOne()
 			{
 				static u64 saidAt = 0;
@@ -884,8 +885,8 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				if (now - from >= 10 * kSysTickHz / 1000 && now - saidAt > kSysTickHz / 4)
 				{
 					saidAt = now;
-					logf("ai: %s took %.1f ms (ai %d, package %d, step %d)", r.id.c_str(), sysTicksToMs(now - from),
-						(int)r.ai, r.aiPackage, (int)r.aiStep);
+					logf("ai: %s took %.1f ms (ai %d, package %d, step %d; the card %.1f ms of it)", r.id.c_str(),
+						sysTicksToMs(now - from), (int)r.ai, r.aiPackage, (int)r.aiStep, sysTicksToMs(ioThreadTicks() - cardFrom));
 				}
 			}
 		} slowOne{ r, w };

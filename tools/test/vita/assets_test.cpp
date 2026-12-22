@@ -20,6 +20,9 @@
 u64 sysTimeMs() { return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 void sysLock(SysLock*) {}
 void sysUnlock(SysLock*) {}
+u64 sysTick() { return (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+bool sysIsMainThread() { return true; }
+int sysThreadBusy(SysThreadBusy*, int) { return 0; }
 bool sysListDir(const char* path, const std::function<void(const char*, bool)>& fn)
 {
 	DIR* d = opendir(path);

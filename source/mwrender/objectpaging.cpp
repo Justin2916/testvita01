@@ -10,6 +10,7 @@
 #include "platform/console.hpp"
 #include "mwrender/objectpaging.hpp"
 #include "platform/linear.hpp"
+#include "components/vfs/iostats.hpp"
 #include "components/debug/debuglog.hpp"
 #include "components/files/zfile.hpp"
 
@@ -52,27 +53,42 @@ void buildStatics(int gx, int gy, CellBatch& b)
 		// (a slow read says so: frames of 260-380 ms in the distant land's part as Vivec came in, the streaming thread
 		// reading cells off the card at the same time)
 		const u64 readFrom = sysTick();
+		IoCost cost;
 		struct Said
 		{
 			const u64 from;
 			const int gx, gy;
 			const std::vector<u8>& got;
+			const IoCost& cost;
 			~Said()
 			{
 				const float ms = sysTicksToMs(sysTick() - from);
 				if (ms > 40.0f)
-					logf("distant: %d %d's big objects read from the card in %.0f ms (%u KB)", gx, gy, ms, (unsigned)(got.size() >> 10));
+					logf("distant: %d %d's big objects read from the card in %.0f ms (%u KB, seek %.0f, read %.0f)", gx, gy, ms,
+						(unsigned)(got.size() >> 10), sysTicksToMs(cost.seek), sysTicksToMs(cost.read));
 			}
-		} said{ readFrom, gx, gy, s_read };
+		} said{ readFrom, gx, gy, s_read, cost };
 		u8 head[16];
-		if (fseek(s_file, (long)it->second, SEEK_SET) != 0 || fread(head, 1, 16, s_file) != 16)
+		// (timed apart, iostats: the seek and the read, and whether the stream thread was reading at the same moment)
+		const bool overlapped = ioBegin();
+		u64 t0 = sysTick();
+		const bool sought = fseek(s_file, (long)it->second, SEEK_SET) == 0;
+		cost.seek = sysTick() - t0;
+		t0 = sysTick();
+		if (!sought || fread(head, 1, 16, s_file) != 16)
+		{
+			ioEnd(IO_LOOSE, 0, cost, overlapped);
 			return;
+		}
 		memcpy(&nv, head + 8, 4);
 		memcpy(&ni, head + 12, 4);
 		size_t len = 16 + nv * sizeof(StaticVertex) + ni * sizeof(u16);
 		s_read.resize(len);
 		memcpy(s_read.data(), head, 16);
-		if (fread(s_read.data() + 16, 1, len - 16, s_file) != len - 16)
+		const bool got = fread(s_read.data() + 16, 1, len - 16, s_file) == len - 16;
+		cost.read = sysTick() - t0;
+		ioEnd(IO_LOOSE, (u32)len, cost, overlapped);
+		if (!got)
 			return;
 		p = s_read.data();
 	}
@@ -478,7 +494,7 @@ void distantUpdate(int gx, int gy, int radius)
 	if (!s_rescan)
 		return;
 	s_lastGx = gx, s_lastGy = gy, s_lastRadius = radius;
-	const u64 buildFrom = sysTick();
+	const u64 buildFrom = sysTick(), cardFrom = ioThreadTicks();
 	int built = 0, reads = 0;
 	bool owed = false;
 	for (int dy = -radius; dy <= radius; dy++)
@@ -507,7 +523,8 @@ void distantUpdate(int gx, int gy, int radius)
 		}
 	s_rescan = owed;
 	if (const float ms = sysTicksToMs(sysTick() - buildFrom); ms > 60.0f)
-		logf("distant: %d cells built in %.0f ms (%d with big objects read)", built, ms, reads);
+		logf("distant: %d cells built in %.0f ms (%d with big objects read, the card %.0f ms of it)", built, ms, reads,
+			sysTicksToMs(ioThreadTicks() - cardFrom));
 }
 
 u32 distantBytes()

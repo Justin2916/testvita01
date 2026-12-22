@@ -152,13 +152,92 @@ struct SysThread
 	SceUID id;
 	void (*fn)(void*);
 	void* arg;
+	const char* name;
 };
+
+// Busy time by thread name (sysThreadBusy): a thread that ended adds its run time to its name's total, a running one is
+// asked for its own; the stream jobs, the people and dress workers come and go, each name one total
+namespace
+{
+struct BusyRow
+{
+	const char* name;
+	u64 ended;                 // run time of the threads of this name that have ended (the kernel's runClocks, microseconds)
+	SceUID live[4];            // running ones
+};
+BusyRow s_busy[16];
+int s_busyCount = 0;
+SysLock s_busyLock = {};
+
+BusyRow* busyRow(const char* name)
+{
+	for (int i = 0; i < s_busyCount; i++)
+		if (strcmp(s_busy[i].name, name) == 0)
+			return &s_busy[i];
+	if (s_busyCount >= 16)
+		return nullptr;
+	BusyRow& r = s_busy[s_busyCount++];
+	r.name = name;
+	r.ended = 0;
+	for (auto& id : r.live)
+		id = -1;
+	return &r;
+}
+
+u64 runTime(SceUID id)
+{
+	SceKernelThreadInfo info;
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
+	return sceKernelGetThreadInfo(id, &info) >= 0 ? (u64)info.runClocks : 0;
+}
+}
 
 static int threadEntry(SceSize, void* argp)
 {
 	SysThread* t = *(SysThread**)argp;
+	g_threadName = t->name;
+	const SceUID me = sceKernelGetThreadId();
+	const char* name = t->name ? t->name : "mwthread";
+	{
+		SysLockGuard<SysLock> g(&s_busyLock);
+		if (BusyRow* r = busyRow(name))
+			for (auto& id : r->live)
+				if (id < 0)
+				{
+					id = me;
+					break;
+				}
+	}
 	t->fn(t->arg);
+	{
+		SysLockGuard<SysLock> g(&s_busyLock);
+		if (BusyRow* r = busyRow(name))
+			for (auto& id : r->live)
+				if (id == me)
+				{
+					r->ended += runTime(me);
+					id = -1;
+				}
+	}
 	return 0;
+}
+
+int sysThreadBusy(SysThreadBusy* out, int max)
+{
+	SysLockGuard<SysLock> g(&s_busyLock);
+	int n = 0;
+	if (n < max)
+		out[n++] = SysThreadBusy{ "main", runTime(s_mainThread) };
+	for (int i = 0; i < s_busyCount && n < max; i++)
+	{
+		u64 us = s_busy[i].ended;
+		for (SceUID id : s_busy[i].live)
+			if (id >= 0)
+				us += runTime(id);
+		out[n++] = SysThreadBusy{ s_busy[i].name, us };
+	}
+	return n;
 }
 
 static int coreMask(SysCore core)
@@ -180,6 +259,7 @@ SysThread* sysThreadCreate(void (*fn)(void*), void* arg, size_t stackBytes, int 
 		return nullptr;
 	t->fn = fn;
 	t->arg = arg;
+	t->name = name;               // (the callers' names are literals)
 	// (the kernel's numbers run 64, the highest a game may have, to 191: more is lower, as on the 3DS)
 	int prio = sceKernelGetThreadCurrentPriority() + priorityBelow;
 	prio = prio < 64 ? 64 : prio > 191 ? 191 : prio;

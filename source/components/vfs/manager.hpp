@@ -37,6 +37,9 @@ u32 size(const std::string& path);
 // The files whose keys start with prefix and end with suffix, in key order, at most max of them (a texture test's pick)
 std::vector<std::string> list(const std::string& prefix, const std::string& suffix, size_t max);
 
+// The card measured once (the log's "vfs: card measured"), and the way archives are read this session chosen by it
+void probeCard();
+
 // For the log: how many files, from how many archives
 size_t fileCount();
 size_t archiveCount();

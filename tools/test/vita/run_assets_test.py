@@ -21,7 +21,8 @@ def main():
         tmp = Path(tmp)
         subprocess.run([sys.executable, str(HERE / "make_assets.py"), str(tmp / "assets")], check=True)
         exe = tmp / "assets_test"
-        src = [HERE / "assets_test.cpp", ROOT / "source/components/vfs/manager.cpp", ROOT / "source/components/resource/image.cpp",
+        src = [HERE / "assets_test.cpp", ROOT / "source/components/vfs/manager.cpp", ROOT / "source/components/vfs/iostats.cpp",
+               ROOT / "source/components/resource/image.cpp",
                ROOT / "source/mwsound/decoder.cpp"]
         subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wno-format", "-fsanitize=address,undefined",
                         "-I", str(ROOT / "source"), *map(str, src), "-o", str(exe)], check=True)

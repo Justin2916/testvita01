@@ -704,6 +704,13 @@ static bool readLevelCell(const char* dataDir, const std::string& file, TextureC
 				"people %.0f", file.c_str(), sysTicksToMs(end - at0), s.textures, (unsigned long long)(s.texBytes >> 10),
 				sysTicksToMs(s.texRead), sysTicksToMs(s.texDecode), sysTicksToMs(s.texMake),
 				sysTicksToMs(cel) - sysTicksToMs(at1 ? celTex : s.texRead + s.texDecode + s.texMake), at1 ? sysTicksToMs(end - at1) : 0.0f);
+			// (all of its card reads, pictures and its own files: the wait for an archive another thread was reading, the
+			// seeks, the reads, the opening of loose files; and how many shared the card with another thread's read)
+			const float io = sysTicksToMs(s.ioWait + s.ioSeek + s.ioRead + s.ioOpen);
+			logf("cell: %s card %d reads (%llu KB) %.0f ms: queue %.0f, seek %.0f, read %.0f, open %.0f; %.2f MB/s; %d while "
+				"another read ran", file.c_str(), s.ioReads, (unsigned long long)(s.ioBytes >> 10), io, sysTicksToMs(s.ioWait),
+				sysTicksToMs(s.ioSeek), sysTicksToMs(s.ioRead), sysTicksToMs(s.ioOpen),
+				io > 0.0f ? (s.ioBytes / 1048576.0f) / (io / 1000.0f) : 0.0f, s.ioOverlapped);
 		}
 	} said{ file, at0, at1, celTex };
 	const bool celOk = cellLoad(l->cell, dataDir, (file + ".cel").c_str(), cache);

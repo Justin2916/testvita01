@@ -83,6 +83,7 @@ bool sysListDir(const char* path, const std::function<void(const char*, bool)>& 
 	return true;
 }
 bool sysIsMainThread() { return true; }
+int sysThreadBusy(SysThreadBusy*, int) { return 0; }
 uintptr_t sysThreadSelf() { return 1; }
 // (as the Vita counts: microseconds)
 u64 sysTick()

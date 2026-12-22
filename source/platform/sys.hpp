@@ -30,8 +30,18 @@ inline volatile int g_frameCapFps = 60;
 
 // Where a cell's load went, on the thread loading it (readLevelCell logs it): its pictures read from the data
 // files, decoded, made into textures for the GPU, how many and their bytes
-struct LoadSplit { u64 texRead = 0, texDecode = 0, texMake = 0; int textures = 0; u64 texBytes = 0; };
+struct LoadSplit
+{
+	u64 texRead = 0, texDecode = 0, texMake = 0;
+	int textures = 0;
+	u64 texBytes = 0;
+	// (what its card reads cost, every file it read: components/vfs/iostats.hpp)
+	u64 ioWait = 0, ioSeek = 0, ioRead = 0, ioOpen = 0, ioBytes = 0;
+	int ioReads = 0, ioOverlapped = 0;
+};
 inline thread_local LoadSplit g_loadSplit;
+// The thread's name as sysThreadCreate was given it (null on the main thread and in the PC build)
+inline thread_local const char* g_threadName = nullptr;
 
 // The wall clock, local time, in milliseconds since 1 January 1900 (a save's date is made from it). Also used for
 // durations a millisecond is fine enough for
@@ -105,6 +115,14 @@ bool sysThreadJoin(SysThread* t, s64 timeoutNs);
 void sysThreadFree(SysThread* t);
 // The game's main thread (the one appMain runs on) is the caller
 bool sysIsMainThread();
+// Run time so far of the main thread and of every name sysThreadCreate was given (a name's threads summed, those
+// that ended too), in microseconds as the kernel counts it: how busy each core's work is (iostats' 10 s lines)
+struct SysThreadBusy
+{
+	const char* name;
+	u64 us;
+};
+int sysThreadBusy(SysThreadBusy* out, int max);
 // The calling thread, as a number no other running thread has
 uintptr_t sysThreadSelf();
 // The game's heap (malloc / new): its whole size, set before main runs (the Vita: platform/vita/boot.cpp)

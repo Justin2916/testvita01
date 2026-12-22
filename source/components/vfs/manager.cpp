@@ -8,16 +8,26 @@
 #include <unordered_map>
 
 #include "components/debug/debuglog.hpp"
+#include "components/vfs/iostats.hpp"
+
+#ifdef __vita__
+#include <psp2/io/fcntl.h>
+#endif
 
 namespace
 {
-// One archive: its file open for reads (one at a time: a seek and a read under its lock)
+// One archive: its file open for reads (one at a time: a seek and a read under its lock), and on the Vita a second handle
+// for positional reads (sceIoPread: an offset and a length in one call, no lock, nothing buffered in between), used
+// when the card measurement at startup found it faster (Vfs::probeCard)
 struct Archive
 {
 	std::string path;
 	FILE* f = nullptr;
 	SysLock lock = {};
+	int fd = -1;
 };
+
+bool s_pread = false;            // archive reads by sceIoPread this session (probeCard)
 
 // Where a file lives: an archive (index) and its place there, or loose (archive -1) at its full path
 struct Entry
@@ -73,6 +83,9 @@ bool addArchive(const std::string& path)
 	auto a = std::make_unique<Archive>();
 	a->path = path;
 	a->f = f;
+#ifdef __vita__
+	a->fd = sceIoOpen(path.c_str(), SCE_O_RDONLY, 0);
+#endif
 	s_archives.push_back(std::move(a));
 	for (u32 i = 0; i < count; i++)
 	{
@@ -102,6 +115,41 @@ void addLoose(const std::string& dir, const std::string& key, int depth)
 		else if (!key.empty())                  // (the root's own files are the archives and the .esm: not game files)
 			s_files[Vfs::normalize(k)] = Entry{ -1, 0, 0, full };
 	}
+}
+
+// size bytes at offset of an archive, timed (iostats): by sceIoPread when the probe chose it, else a seek and a read under
+// the archive's lock (the wait for the lock counted apart: another thread reading the same archive)
+bool readArchive(Archive& a, u32 offset, u8* to, u32 size, bool forcePread = false, bool forceFile = false)
+{
+	IoCost cost;
+	const bool overlapped = ioBegin();
+	bool ok;
+#ifdef __vita__
+	if (a.fd >= 0 && !forceFile && (s_pread || forcePread))
+	{
+		const u64 t0 = sysTick();
+		ok = size == 0 || sceIoPread(a.fd, to, size, (SceOff)offset) == (int)size;
+		cost.read = sysTick() - t0;
+		ioEnd(IO_ARCHIVE, size, cost, overlapped);
+		return ok;
+	}
+#else
+	(void)forcePread;
+	(void)forceFile;
+#endif
+	const u64 t0 = sysTick();
+	{
+		SysLockGuard<SysLock> g(&a.lock);
+		const u64 t1 = sysTick();
+		ok = fseek(a.f, (long)offset, SEEK_SET) == 0;
+		const u64 t2 = sysTick();
+		ok = ok && (size == 0 || fread(to, 1, size, a.f) == size);
+		cost.wait = t1 - t0;
+		cost.seek = t2 - t1;
+		cost.read = sysTick() - t2;
+	}
+	ioEnd(IO_ARCHIVE, size, cost, overlapped);
+	return ok;
 }
 
 std::string lowerExt(const std::string& name)
@@ -199,8 +247,14 @@ bool addLooseRoot(const std::string& dir)
 void shutdown()
 {
 	for (auto& a : s_archives)
+	{
 		if (a->f)
 			fclose(a->f);
+#ifdef __vita__
+		if (a->fd >= 0)
+			sceIoClose(a->fd);
+#endif
+	}
 	s_archives.clear();
 	s_files.clear();
 	s_ready = false;
@@ -238,14 +292,21 @@ bool read(const std::string& path, std::vector<u8>& out)
 	if (it == s_files.end())
 		return false;
 	const Entry& e = it->second;
+	IoCost cost;
 	if (e.archive < 0)
 	{
+		const bool overlapped = ioBegin();
+		const u64 t0 = sysTick();
 		FILE* f = fopen(e.loose.c_str(), "rb");
 		if (!f)
+		{
+			ioEnd(IO_LOOSE, 0, cost, overlapped);
 			return false;
+		}
 		fseek(f, 0, SEEK_END);
 		long n = ftell(f);
 		fseek(f, 0, SEEK_SET);
+		const u64 t1 = sysTick();
 		bool ok = n >= 0;
 		if (ok)
 		{
@@ -253,12 +314,14 @@ bool read(const std::string& path, std::vector<u8>& out)
 			ok = n == 0 || fread(out.data(), 1, (size_t)n, f) == (size_t)n;
 		}
 		fclose(f);
+		cost.open = t1 - t0;
+		cost.read = sysTick() - t1;
+		ioEnd(IO_LOOSE, ok ? (u32)n : 0, cost, overlapped);
 		return ok;
 	}
 	Archive& a = *s_archives[e.archive];
 	out.resize(e.size);
-	SysLockGuard<SysLock> g(&a.lock);
-	return fseek(a.f, (long)e.offset, SEEK_SET) == 0 && (e.size == 0 || fread(out.data(), 1, e.size, a.f) == e.size);
+	return readArchive(a, e.offset, out.data(), e.size);
 }
 
 bool readHead(const std::string& path, std::vector<u8>& out, size_t n)
@@ -279,8 +342,7 @@ bool readHead(const std::string& path, std::vector<u8>& out, size_t n)
 	}
 	Archive& a = *s_archives[e.archive];
 	out.resize(n < e.size ? n : e.size);
-	SysLockGuard<SysLock> g(&a.lock);
-	return fseek(a.f, (long)e.offset, SEEK_SET) == 0 && fread(out.data(), 1, out.size(), a.f) == out.size();
+	return readArchive(a, e.offset, out.data(), (u32)out.size());
 }
 
 std::vector<std::string> list(const std::string& prefix, const std::string& suffix, size_t max)
@@ -297,6 +359,78 @@ std::vector<std::string> list(const std::string& prefix, const std::string& suff
 	if (out.size() > max)
 		out.resize(max);
 	return out;
+}
+
+// The card measured once at startup, on the first archive (Morrowind.bsa, 300 MB and more): reads of 32 KB spread over
+// the whole file and a stretch of 1 MB read in 64 KB pieces, each the way the game reads (a seek and a read through stdio)
+// and, on the Vita, by sceIoPread, the two taking turns so that neither has the other's places; then the opening of
+// loose files. What it says decides the way archives are read this session: sceIoPread when it was clearly faster.
+// About 3 MB in all (a second or two on a slow card; it stops after 5 s)
+void probeCard()
+{
+	if (s_archives.empty())
+		return;
+	Archive& a = *s_archives[0];
+	if (!a.f || fseek(a.f, 0, SEEK_END) != 0)
+		return;
+	const long end = ftell(a.f);
+	const u32 piece = 32 * 1024;
+	if (end < (long)(64 * 1024 * 1024))
+		return;                                     // (a small archive says little about seeks)
+	std::vector<u8> buf(1024 * 1024);
+	const u64 began = sysTick();
+	const int kSpread = 24;
+	u64 spread[2] = { 0, 0 }, worst[2] = { 0, 0 };
+	int count[2] = { 0, 0 };
+	bool canPread = a.fd >= 0;
+	for (int k = 0; k < kSpread && sysTicksToMs(sysTick() - began) < 5000.0f; k++)
+	{
+		const int way = canPread ? k & 1 : 0;      // 0: stdio, 1: sceIoPread
+		const u32 at = (u32)((u64)(end - 2 * piece) * (k * 2 + 1) / (kSpread * 2)) & ~4095u;
+		const u64 t0 = sysTick();
+		readArchive(a, at, buf.data(), piece, way == 1, way == 0);
+		const u64 took = sysTick() - t0;
+		spread[way] += took;
+		worst[way] = took > worst[way] ? took : worst[way];
+		count[way]++;
+	}
+	u64 run[2] = { 0, 0 };
+	for (int way = 0; way < (canPread ? 2 : 1) && sysTicksToMs(sysTick() - began) < 5000.0f; way++)
+	{
+		const u32 from = (u32)((u64)end * (way + 1) / 3) & ~4095u;
+		const u64 t0 = sysTick();
+		for (u32 off = 0; off < buf.size(); off += 64 * 1024)
+			readArchive(a, from + off, buf.data() + off, 64 * 1024, way == 1, way == 0);
+		run[way] = sysTick() - t0;
+	}
+	// Loose files: an open, a read of the first 4 KB, a close (the converter's folder and Data Files' own)
+	int opened = 0;
+	u64 openTicks = 0;
+	for (auto& kv : s_files)
+	{
+		if (kv.second.archive >= 0 || opened >= 8 || sysTicksToMs(sysTick() - began) > 6000.0f)
+			continue;
+		const u64 t0 = sysTick();
+		if (FILE* f = fopen(kv.second.loose.c_str(), "rb"))
+		{
+			(void)!fread(buf.data(), 1, 4096, f);
+			fclose(f);
+			openTicks += sysTick() - t0;
+			opened++;
+		}
+	}
+	auto ms = [](u64 t, int n) { return n ? sysTicksToMs(t) / n : 0.0f; };
+	auto mbs = [](u64 bytes, u64 t) { return t ? bytes / 1048576.0f / (t / (float)kSysTickHz) : 0.0f; };
+	logf("vfs: card measured on %s (%ld MB): 32 KB spread over the file, stdio %.1f ms each (worst %.1f, %.2f MB/s), "
+		"sceIoPread %.1f ms each (worst %.1f, %.2f MB/s); 1 MB in 64 KB pieces, stdio %.2f MB/s, sceIoPread %.2f MB/s; "
+		"opening a loose file %.1f ms (%d); %.0f ms in all", a.path.c_str(), end >> 20, ms(spread[0], count[0]),
+		sysTicksToMs(worst[0]), mbs((u64)piece * count[0], spread[0]), ms(spread[1], count[1]), sysTicksToMs(worst[1]),
+		mbs((u64)piece * count[1], spread[1]), mbs(buf.size(), run[0]), mbs(buf.size(), run[1]), ms(openTicks, opened),
+		opened, sysTicksToMs(sysTick() - began));
+	// sceIoPread when it was clearly faster at both: a quarter less time spread, and no slower in a run
+	s_pread = canPread && count[1] > 0 && count[0] > 0 && spread[1] * count[0] * 4 < spread[0] * count[1] * 3
+		&& run[1] <= run[0] * 11 / 10;
+	logf("vfs: archives read %s this session", s_pread ? "by sceIoPread" : "through stdio (seek and read)");
 }
 
 size_t fileCount()

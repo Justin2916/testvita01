@@ -10,6 +10,7 @@
 #include <zlib.h>
 
 #include "components/debug/debuglog.hpp"
+#include "components/vfs/iostats.hpp"
 #include "platform/memstat.hpp"
 
 char* zreadAll(const char* path, size_t* sizeOut)
@@ -95,7 +96,12 @@ ssize_t zstreamRead(void* cookie, char* buf, size_t n)
 	{
 		if (s->z.avail_in == 0)
 		{
+			IoCost cost;
+			const bool overlapped = ioBegin();
+			const u64 t0 = sysTick();
 			size_t got = fread(s->in, 1, sizeof(s->in), s->raw);
+			cost.read = sysTick() - t0;
+			ioEnd(IO_CEL, (u32)got, cost, overlapped);
 			if (got == 0)
 				break;
 			s->z.next_in = s->in;
@@ -156,11 +162,17 @@ FILE* zopen(const char* path)
 {
 #ifdef __vita__
 	{
+		IoCost cost;
+		const bool overlapped = ioBegin();
+		const u64 t0 = sysTick();
 		FILE* raw = fopen(path, "rb");
+		char head[8];
+		const bool packed = raw && fread(head, 1, 8, raw) == 8 && memcmp(head, "MWZ1", 4) == 0;
+		cost.open = sysTick() - t0;
+		ioEnd(IO_CEL, raw ? 8 : 0, cost, overlapped);
 		if (!raw)
 			return nullptr;
-		char head[8];
-		if (fread(head, 1, 8, raw) == 8 && memcmp(head, "MWZ1", 4) == 0)
+		if (packed)
 		{
 			ZStream* s = (ZStream*)malloc(sizeof(ZStream));
 			if (!s)

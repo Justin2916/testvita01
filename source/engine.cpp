@@ -34,6 +34,7 @@
 #include "testdrive/steprunner.hpp"
 #include "mwinput/inputmanagerimp.hpp"
 #include "mwgui/loadingscreen.hpp"
+#include "components/vfs/iostats.hpp"
 #include "components/vfs/manager.hpp"
 
 // Game data: the memory card's copy wins (the converter's output, copied over), else a copy packed into the VPK
@@ -116,6 +117,7 @@ bool Engine::prepare()
 	if (stat(kDataFilesDir, &st) != 0 && stat(kOpenMwDataFilesDir, &st) == 0)
 		dataFilesDir = kOpenMwDataFilesDir;
 	Vfs::init(dataFilesDir);
+	Vfs::probeCard();                   // (the card measured once: how archives are read, BUILD_PERFORMANCE_HISTORY.md)
 	gpuMemInit();
 	diagInit();
 	padInit();
@@ -997,6 +999,12 @@ bool Engine::frame()
 			logf("heap: %dKB used, %uKB peak, %uKB in the biggest free block, %dKB in holes, %d objects in memory (%d slots)",
 				mallinfo().uordblks / 1024, (unsigned)(heapHighWater() / 1024), (unsigned)(heapLargestBlock() / 1024),
 				mallinfo().fordblks / 1024, session->w.refsInMemory(), (int)session->w.refs.size());
+		}
+		static int ioSecs = 0;
+		if (++ioSecs >= 10)
+		{
+			ioSecs = 0;
+			ioLogSummary();               // card reads by thread, and how busy each thread was (components/vfs/iostats.hpp)
 		}
 		uiCheckTheme();                   // the UI's textures still as loaded (a monitor)
 		uiArtIdle();                      // pictures not shown for a while give their memory back
