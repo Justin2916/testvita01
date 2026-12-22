@@ -1,4 +1,5 @@
 // The loaded cells: entering, streaming exterior cells, memory, eviction
+#include "mwrender/objectpaging.hpp"
 #include "mwworld/worldimp.hpp"
 #include "mwrender/npcanimation.hpp"
 #include "platform/gpumem.hpp"
@@ -1581,6 +1582,8 @@ void Session::relieveMemory(bool force)
 		return;
 	last = now;
 	int before = mallinfo().uordblks / 1024;
+	// (first the distant big objects' block: one block, megabytes, and nothing seen goes with it, builds read the card)
+	distantGiveBack();
 	evictFarCells(0);
 	freeMapTiles();
 	memoryReserveTake();

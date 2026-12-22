@@ -16,6 +16,10 @@ struct DistantCell
 
 bool distantLoad(const char* dataDir);        // data/distant.bin; false (nothing drawn) without it
 void distantFree();
+// The heap ran out (Session::relieveMemory): the big objects' block kept in memory given back, builds read the card
+// again, not taken again this session. Bytes freed (0: none kept)
+size_t distantGiveBack();
+size_t distantKeptBytes();                    // the kept block's size, 0 when none is held (the heap line)
 // Keep the cells within `radius` of grid cell (gx, gy) built, free the rest
 void distantUpdate(int gx, int gy, int radius);
 const std::vector<DistantCell>& distantCells();

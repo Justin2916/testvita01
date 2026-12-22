@@ -1,7 +1,10 @@
 // Distant land: see mwrender/objectpaging.hpp and tools/convert/distant.py (the file layout).
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <malloc.h>
 #include "platform/gpumem.hpp"
+#include "platform/sys.hpp"
 #include <cstdio>
 #include <unordered_map>
 #include <cstdlib>
@@ -13,6 +16,10 @@
 #include "components/vfs/iostats.hpp"
 #include "components/debug/debuglog.hpp"
 #include "components/files/zfile.hpp"
+
+#ifdef __vita__
+#include <psp2/io/fcntl.h>
+#endif
 
 namespace
 {
@@ -39,6 +46,137 @@ FILE* s_file = nullptr;
 std::vector<u8> s_read;           // one cell's objects, read from s_file
 long long cellKey(int gx, int gy) { return ((long long)gx << 32) ^ (u32)gy; }
 
+// The big objects kept in memory (a plain distant.bin): the whole STAT section read once, front to back, by a thread on
+// the third core, into one block taken at load. #29's logs: each cell's 1-10 KB read from the card on the main thread
+// waited 64-633 ms (mostly in the seek, behind the stream thread's reads), the worst stalls left in play. A cell
+// whose bytes are in (s_keepReady) is built from memory; the rest still from the card, so nothing waits on the read.
+// The block is the first thing given back when the heap runs out (distantGiveBack: builds read the card again)
+u8* s_keep = nullptr;
+size_t s_keepSize = 0;
+long s_keepBase = 0;                     // the section's first byte in the file (s_staticAt's offsets are the file's)
+std::atomic<size_t> s_keepReady{ 0 };    // bytes read so far (the thread writes them before it says so)
+std::atomic<bool> s_keepStop{ false };
+std::atomic<bool> s_keepDone{ false };
+bool s_keepFailed = false;               // (the thread's: a short read)
+bool s_keepRefused = false;              // given back this session: not taken again
+bool s_keepTold = false;
+SysThread* s_keepThread = nullptr;
+u64 s_keepFrom = 0, s_keepMs = 0;
+int s_keepCells = 0;                     // cells built from memory while the read went on
+int s_keepCardCells = 0;                 // ... and from the card (their bytes not in yet)
+std::string s_keepPath;
+size_t s_keepHeapBefore = 0;
+
+void keepRead(void*)
+{
+	const u64 from = sysTick();
+	const size_t kPiece = 128 * 1024;    // (a stream read waits behind one piece at most: ~11 ms at the card's rate)
+	size_t at = 0;
+#ifdef __vita__
+	const SceUID fd = sceIoOpen(s_keepPath.c_str(), SCE_O_RDONLY, 0);
+	bool ok = fd >= 0;
+#else
+	FILE* f = fopen(s_keepPath.c_str(), "rb");
+	bool ok = f && fseek(f, s_keepBase, SEEK_SET) == 0;
+#endif
+	while (ok && at < s_keepSize && !s_keepStop.load(std::memory_order_relaxed))
+	{
+		const size_t n = std::min(kPiece, s_keepSize - at);
+		IoCost cost;
+		const bool overlapped = ioBegin();
+		const u64 t0 = sysTick();
+#ifdef __vita__
+		ok = sceIoPread(fd, s_keep + at, n, s_keepBase + (SceOff)at) == (int)n;
+#else
+		ok = fread(s_keep + at, 1, n, f) == n;
+#endif
+		cost.read = sysTick() - t0;
+		ioEnd(IO_LOOSE, ok ? (u32)n : 0, cost, overlapped);
+		if (ok)
+		{
+			at += n;
+			s_keepReady.store(at, std::memory_order_release);
+		}
+	}
+#ifdef __vita__
+	if (fd >= 0)
+		sceIoClose(fd);
+#else
+	if (f)
+		fclose(f);
+#endif
+	s_keepFailed = !ok;
+	s_keepMs = (sysTick() - from) * 1000 / kSysTickHz;
+	s_keepDone.store(true, std::memory_order_release);
+}
+
+// The thread stopped (at most one piece to wait for) and the block given back; builds read the card again
+void keepDrop()
+{
+	if (s_keepThread)
+	{
+		s_keepStop = true;
+		sysThreadJoin(s_keepThread, -1);
+		sysThreadFree(s_keepThread);
+		s_keepThread = nullptr;
+	}
+	free(s_keep);
+	s_keep = nullptr;
+	s_keepSize = 0;
+	s_keepReady = 0;
+	s_keepStop = false;
+	s_keepDone = false;
+	s_keepTold = false;
+}
+
+// Starts the read (distantOpen, the section's extent known): one block for all of it, or none (stays on the card)
+void keepStart(const char* path, long base, size_t size)
+{
+	keepDrop();
+	if (s_keepRefused || size == 0)
+		return;
+	// (a third of the free heap at most, and never under 48 MB left: the cells' arena and a busy town come first)
+	const size_t used = (size_t)mallinfo().uordblks, heap = sysHeapBytes();
+	const size_t freeNow = heap > used ? heap - used : 0;
+	if (g_profile.smallHeap || size > freeNow / 3 || freeNow - size < 48u * 1024 * 1024)
+	{
+		logf("distant: big objects (%u KB) left on the card: %u KB of the heap free", (unsigned)(size >> 10), (unsigned)(freeNow >> 10));
+		return;
+	}
+	s_keep = (u8*)malloc(size);
+	if (!s_keep)
+	{
+		logf("distant: big objects (%u KB) left on the card: no block that size", (unsigned)(size >> 10));
+		return;
+	}
+	s_keepSize = size;
+	s_keepBase = base;
+	s_keepPath = path;
+	s_keepHeapBefore = used;
+	s_keepFrom = sysTick();
+	s_keepCells = s_keepCardCells = 0;
+	s_keepThread = sysThreadCreate(keepRead, nullptr, 16 * 1024, 6, CORE_AUDIO, "mw-distant");
+	if (!s_keepThread)
+		keepRead(nullptr);       // (the PC build: no threads, read here)
+}
+
+// One cell's objects from the kept block, if its bytes are in
+const u8* keptCell(size_t fileOff, bool count = true)
+{
+	if (!s_keep || fileOff < (size_t)s_keepBase)
+		return nullptr;
+	const size_t at = fileOff - s_keepBase, ready = s_keepReady.load(std::memory_order_acquire);
+	if (at + 16 > ready)
+		return nullptr;
+	u32 nv, ni;
+	memcpy(&nv, s_keep + at + 8, 4);
+	memcpy(&ni, s_keep + at + 12, 4);
+	if (at + 16 + nv * sizeof(StaticVertex) + ni * sizeof(u16) > ready)
+		return nullptr;
+	s_keepCells += count;
+	return s_keep + at;
+}
+
 void buildStatics(int gx, int gy, CellBatch& b)
 {
 	b = CellBatch();
@@ -46,9 +184,14 @@ void buildStatics(int gx, int gy, CellBatch& b)
 	auto it = s_staticAt.find(cellKey(gx, gy));
 	if (it == s_staticAt.end())
 		return;
-	const u8* p;
+	const u8* p = s_file ? keptCell((size_t)it->second) : nullptr;
 	u32 nv, ni;
-	if (s_file)
+	if (p)
+	{
+		memcpy(&nv, p + 8, 4);
+		memcpy(&ni, p + 12, 4);
+	}
+	else if (s_file)
 	{
 		// (a slow read says so: frames of 260-380 ms in the distant land's part as Vivec came in, the streaming thread
 		// reading cells off the card at the same time)
@@ -234,6 +377,7 @@ static bool distantOpen(FILE* f, const char* path)
 {
 	s32 hdr[2];
 	u32 dims[3];
+	long statFrom = 0, statEnd = 0;
 	bool ok = fread(hdr, 4, 2, f) == 2 && fread(dims, 4, 3, f) == 3;
 	if (ok)
 	{
@@ -251,6 +395,7 @@ static bool distantOpen(FILE* f, const char* path)
 		if (ok && fread(tag, 1, 4, f) == 4 && memcmp(tag, "STAT", 4) == 0 && fread(&cells, 4, 1, f) == 1)
 		{
 			long off = ftell(f);
+			const long from = off;
 			for (u32 k = 0; k < cells; k++)
 			{
 				u8 head[16];
@@ -264,6 +409,8 @@ static bool distantOpen(FILE* f, const char* path)
 				s_staticAt[cellKey(g[0], g[1])] = off;
 				off += 16 + nv * sizeof(StaticVertex) + ((ni * 2 + 3) & ~3u);
 			}
+			statFrom = from;
+			statEnd = off;
 		}
 	}
 	if (!ok)
@@ -277,6 +424,7 @@ static bool distantOpen(FILE* f, const char* path)
 	s_file = f;
 	buildIndices();
 	s_loadedFrom = path;
+	keepStart(path, statFrom, statEnd > statFrom ? (size_t)(statEnd - statFrom) : 0);
 	logf("distant: %d x %d cells from %d %d, %d samples a side, big objects in %d cells (read from the card as needed)",
 		s_nx, s_ny, s_x0, s_y0, s_per, (int)s_staticAt.size());
 	return true;
@@ -450,8 +598,25 @@ bool distantLoad(const char* dataDir)
 	return true;
 }
 
+size_t distantKeptBytes()
+{
+	return s_keep ? s_keepSize : 0;
+}
+
+size_t distantGiveBack()
+{
+	if (!s_keep)
+		return 0;
+	const size_t size = s_keepSize;
+	keepDrop();
+	s_keepRefused = true;
+	logf("distant: big objects' block (%u KB) given back for the heap: read from the card again", (unsigned)(size >> 10));
+	return size;
+}
+
 void distantFree()
 {
+	keepDrop();
 	if (s_file)
 		fclose(s_file);
 	s_file = nullptr;
@@ -476,6 +641,26 @@ void distantUpdate(int gx, int gy, int radius)
 {
 	if (s_grid.empty())
 		return;
+	// (the kept block's read finished: said once, with what it cost the heap)
+	if (s_keep && !s_keepTold && s_keepDone.load(std::memory_order_acquire))
+	{
+		s_keepTold = true;
+		if (s_keepThread)
+		{
+			sysThreadJoin(s_keepThread, -1);
+			sysThreadFree(s_keepThread);
+			s_keepThread = nullptr;
+		}
+		const size_t used = (size_t)mallinfo().uordblks;
+		if (s_keepFailed)
+			logf("distant: big objects: the read stopped at %u of %u KB after %llu ms (the rest read from the card as needed)",
+				(unsigned)(s_keepReady.load() >> 10), (unsigned)(s_keepSize >> 10), (unsigned long long)s_keepMs);
+		else
+			logf("distant: big objects kept in memory: %u KB read in %llu ms on mw-distant (%.0f ms after the start of it), "
+				"%d cells built from it and %d from the card meanwhile; heap used %u KB before the block, %u KB now",
+				(unsigned)(s_keepSize >> 10), (unsigned long long)s_keepMs, sysTicksToMs(sysTick() - s_keepFrom), s_keepCells, s_keepCardCells,
+				(unsigned)(s_keepHeapBefore >> 10), (unsigned)(used >> 10));
+	}
 	// free what is out of reach
 	for (size_t i = 0; i < s_cells.size();)
 		if (abs(s_cells[i].gx - gx) > radius + 1 || abs(s_cells[i].gy - gy) > radius + 1)
@@ -508,7 +693,8 @@ void distantUpdate(int gx, int gy, int radius)
 				have |= c.gx == gx + dx && c.gy == gy + dy;
 			if (have)
 				continue;
-			bool read = s_file && s_staticAt.count(cellKey(gx + dx, gy + dy));
+			auto at = s_file ? s_staticAt.find(cellKey(gx + dx, gy + dy)) : s_staticAt.end();
+			bool read = at != s_staticAt.end() && !keptCell((size_t)at->second, false);
 			DistantCell c;
 			if (built >= 4 || (read && reads >= 1))
 				owed = true;
@@ -517,6 +703,7 @@ void distantUpdate(int gx, int gy, int radius)
 				s_cells.push_back(c);
 				built++;
 				reads += read;
+				s_keepCardCells += read && s_keep && !s_keepTold;
 			}
 			else
 				owed = true;               // (no linear memory for it now: tried again next frame)
