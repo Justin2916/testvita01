@@ -3,6 +3,7 @@ be compared (BUILD_PERFORMANCE_HISTORY.md). Only what the log states: a measurem
 
     python3 tools/perf/vita_log_report.py <log.txt> [more logs...]
 """
+import os
 import re
 import statistics as st
 import sys
@@ -43,11 +44,24 @@ def report(path):
     # the AI's parts)
     view_drawn, view_setting, tex_lines, distant_keep, vfs_list, ai_parts = [], Counter(), [], [], [], defaultdict(list)
     heap_lines, check_from, check_to, slow_at = [], None, None, []      # (heap over the session; the file check's window)
+    loaded_save, startup_list = None, None      # (the conditions --compare shows: the save loaded; the file list's start)
+    distant_swaps, distant_part, distant_frames = 0, 0, 0     # (#31's flicker count)
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
             continue
         t, s = int(m[1]), m[2]
+        if s.startswith("title: ") and loaded_save is None:
+            loaded_save = s[len("title: "):]
+        elif s.startswith("vfs: ") and "the rest loose) in" in s and startup_list is None:
+            mm = re.search(r"in (\d+) ms", s)
+            startup_list = int(mm[1]) if mm else None
+        if s.startswith("distant: far cells swapped"):
+            mm = re.search(r"swapped for their square (\d+) times; a far cell drawn past the near view's end in (\d+) of (\d+)", s)
+            if mm:
+                distant_swaps += int(mm[1])
+                distant_part += int(mm[2])
+                distant_frames += int(mm[3])
         if s.startswith("fps "):
             f = float(s.split()[1])
             mm = re.search(r"linearFree (\d+)KB heapUsed (\d+)KB", s)
@@ -248,23 +262,78 @@ def report(path):
         used = [h[1] for h in heap_lines]
         big = [h[2] for h in heap_lines]
         held = [h[3] for h in heap_lines if h[3] is not None]
-        span = (heap_lines[-1][0] - heap_lines[0][0]) / 1e6
+        span = (heap_lines[-1][0] - heap_lines[0][0]) / 1000      # (the log's stamps are milliseconds)
         out.append(f"heap over the session ({len(heap_lines)} lines, {span / 60:.1f} min): used {min(used) / 1024:.0f}-"
                    f"{max(used) / 1024:.0f} MB (last {used[-1] / 1024:.0f}), biggest free block min {min(big) / 1024:.0f} MB"
                    + (f", distant block held {held[0] // 1024} MB at first, {held[-1] // 1024} MB at the end" if held else ""))
     if check_from is not None:
         end = check_to if check_to is not None else (slow_at[-1][0] if slow_at else check_from)
         during = [ms for at, ms in slow_at if check_from <= at <= end]
-        out.append(f"file check in the background: {(end - check_from) / 1e6:.1f} s"
+        out.append(f"file check in the background: {(end - check_from) / 1000:.1f} s"
                    + ("" if check_to is not None else " (no end logged)")
                    + f"; slow frames meanwhile {len(during)}" + (f", worst {max(during):.0f} ms" if during else ""))
     out.append("ai parts ms a frame: " + (", ".join(f"{k} {st.mean(v):.2f}" for k, v in ai_parts.items()) if ai_parts
                                           else "missing (before #30)"))
     out.append(f"linear free MB: min {min(linfree):.0f}" if linfree else "linear free: missing")
     out.append(f"heap used MB: max {max(heap):.0f}" if heap else "heap: missing")
+    has31 = any("distant: far cells swapped" in ln for ln in lines)
+    out.append(f"distant squares swapped (flicker count): {distant_swaps}; a far cell past the near view in {distant_part}"
+               f" frames" if has31 else "distant squares swapped: missing (before #31)")
+    # The numbers --compare puts side by side (None: not in this log)
+    n = sum(paced[:4])
+    report.metrics = {
+        "conditions: save loaded": loaded_save,
+        "conditions: frame rate setting": ", ".join(k for k, _ in view_setting.most_common()) or None,
+        "conditions: travel": ", ".join(nm for nm, _ in travel) or None,
+        "seconds of play": len(fps) or None,
+        "fps mean": round(st.mean(fps), 1) if fps else None,
+        "fps median": round(pct(fps, 50), 1) if fps else None,
+        "seconds under 30 fps": sum(1 for f in fps if f < 30) if fps else None,
+        "update ms (mean)": round(st.mean(upd["update"]), 2) if upd["update"] else None,
+        "ai ms (mean)": round(st.mean(upd["ai"]), 2) if upd["ai"] else None,
+        "draw ms (sum of parts, mean)": round(sum(st.mean(v) for v in drw.values() if v), 2) if drw else None,
+        "slow frames": len(slow),
+        "slow frame p95 ms": pct(slow, 95) if slow else None,
+        "slow frame max ms": max(slow) if slow else None,
+        "distant builds over the threshold": len(distant),
+        "distant build max ms": max(ms for _, ms in distant) if distant else None,
+        "cells streamed, mean ms": round(st.mean(streamed)) if streamed else None,
+        "cells streamed, p95 ms": pct(streamed, 95) if streamed else None,
+        "paced: frames held 2 refreshes %": round(100 * paced[1] / n, 1) if n else None,
+        "paced: late frames": paced[4] if n else None,
+        "view drawn % (mean)": round(st.mean(view_drawn)) if view_drawn else None,
+        "distant squares swapped (flicker)": distant_swaps if has31 else None,
+        "startup: Data Files listed in ms": startup_list,
+        "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
+        "heap used MB (max)": round(max(heap)) if heap else None,
+        "biggest free block MB (min)": round(min(h[2] for h in heap_lines) / 1024) if heap_lines else None,
+        "linear free MB (min)": round(min(linfree)) if linfree else None,
+    }
     return "\n".join(out)
 
 
+def compare(paths):
+    """The same numbers from several logs side by side (a build against the last ones, on the same route and settings).
+    The conditions rows first: a comparison is only fair where they match"""
+    cols = []
+    for p in paths:
+        report(p)
+        cols.append(report.metrics)
+    names = [os.path.basename(p)[:22] for p in paths]
+    width = max(len(k) for k in cols[0])
+    lines = [" " * width + "  " + "  ".join(f"{n:>22}" for n in names)]
+    for key in cols[0]:
+        cells = ["-" if c.get(key) is None else str(c[key]) for c in cols]
+        if key.startswith("conditions"):
+            cells = [c[-22:] for c in cells]
+        lines.append(f"{key:<{width}}  " + "  ".join(f"{c:>22}" for c in cells))
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
-    for p in sys.argv[1:]:
-        print(report(p) + "\n")
+    # vita_log_report.py <log>...: each log's report. --compare <log> <log>...: their numbers side by side
+    if sys.argv[1:2] == ["--compare"]:
+        print(compare(sys.argv[2:]))
+    else:
+        for p in sys.argv[1:]:
+            print(report(p) + "\n")
