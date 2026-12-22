@@ -65,6 +65,24 @@ size_t sysHeapBytes()
 	return bytes;
 }
 void sysInit() {}
+bool sysListDirStat(const char* path, const std::function<void(const SysDirEntry&)>& fn)
+{
+	std::string dir = nativePath(path);
+	DIR* d = ::opendir(dir.c_str());
+	if (!d)
+		return false;
+	while (dirent* e = ::readdir(d))
+	{
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		struct stat st;
+		std::string full = dir + "/" + e->d_name;
+		const bool got = ::stat(full.c_str(), &st) == 0;
+		fn(SysDirEntry{ e->d_name, got && S_ISDIR(st.st_mode), got ? (u64)st.st_size : 0, got ? (u64)st.st_mtime : 0 });
+	}
+	::closedir(d);
+	return true;
+}
 bool sysListDir(const char* path, const std::function<void(const char*, bool)>& fn)
 {
 	std::string dir = nativePath(path);

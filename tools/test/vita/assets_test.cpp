@@ -1,6 +1,8 @@
 // Checks the engine's reading of Morrowind's own files on the PC (no console): components/vfs (archives and loose files)
 // and components/resource/image (DDS, TGA, BMP, DXT decoding) against tools/test/vita/make_assets.py's stand-in
 // Data Files and Pillow's decoding of each picture. Built and run by tools/test/vita/run_assets_test.py.
+#include <utime.h>
+#include <sys/stat.h>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +29,24 @@ bool sysThreadJoin(SysThread*, s64) { return true; }
 void sysThreadFree(SysThread*) {}
 ThreadSlot& sysThreadSlot() { static thread_local ThreadSlot s; return s; }
 int sysThreadBusy(SysThreadBusy*, int) { return 0; }
+bool sysListDirStat(const char* path, const std::function<void(const SysDirEntry&)>& fn)
+{
+	std::string dir = std::string(path);
+	DIR* d = ::opendir(dir.c_str());
+	if (!d)
+		return false;
+	while (dirent* e = ::readdir(d))
+	{
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		struct stat st;
+		std::string full = dir + "/" + e->d_name;
+		const bool got = ::stat(full.c_str(), &st) == 0;
+		fn(SysDirEntry{ e->d_name, got && S_ISDIR(st.st_mode), got ? (u64)st.st_size : 0, got ? (u64)st.st_mtime : 0 });
+	}
+	::closedir(d);
+	return true;
+}
 bool sysListDir(const char* path, const std::function<void(const char*, bool)>& fn)
 {
 	DIR* d = opendir(path);
@@ -250,6 +270,52 @@ int main(int argc, char** argv)
 	CHECK(!Vfs::exists("textures/none.dds"), "a file that isn't there");
 	CHECK(Vfs::size("icons/only.txt") == 12, "size %u", Vfs::size("icons/only.txt"));
 	CHECK(Vfs::list("textures/", ".dds", 10).size() == 4, "%zu DDS listed", Vfs::list("textures/", ".dds", 10).size());
+
+	// The loose files' list kept between starts (components/vfs/manager.cpp): made at the first start, used at the next,
+	// a file added or taken away since found by the check (here at once: no threads) and in use, a damaged list not used
+	{
+		const std::string list = root + "/datafiles-list.bin", df = root + "/Data Files";
+		FILE* f = fopen(list.c_str(), "rb");
+		CHECK(f != nullptr, "no list kept after the first start");
+		if (f)
+			fclose(f);
+		CHECK(Vfs::init(df), "Vfs::init from the kept list failed");
+		CHECK(Vfs::read("Sound\\Fx\\override.wav", d) && str(d) == "loose", "the kept list: loose not over the archive's");
+		CHECK(Vfs::list("textures/", ".dds", 10).size() == 4, "the kept list: %zu DDS", Vfs::list("textures/", ".dds", 10).size());
+		// (the folders' dates put back as they were: the card's file system needn't change a folder's date for what
+		// changes inside it, so the check, not the key, has to find these)
+		struct stat tex, snd;
+		stat((df + "/Textures").c_str(), &tex);
+		stat((df + "/Sound").c_str(), &snd);
+		const std::string added = df + "/Textures/added_later.dds";
+		if (FILE* a = fopen(added.c_str(), "wb"))
+		{
+			fputs("new", a);
+			fclose(a);
+		}
+		const std::string over = df + "/Sound/Fx/Override.WAV", aside = root + "/override.wav.aside";
+		CHECK(rename(over.c_str(), aside.c_str()) == 0, "couldn't move the loose file aside");
+		struct utimbuf ut = { tex.st_atime, tex.st_mtime };
+		utime((df + "/Textures").c_str(), &ut);
+		ut = { snd.st_atime, snd.st_mtime };
+		utime((df + "/Sound").c_str(), &ut);
+		CHECK(Vfs::init(df), "Vfs::init after the change failed");
+		CHECK(Vfs::exists("textures/added_later.dds"), "a loose file added since the list was kept: not found");
+		CHECK(Vfs::read("Sound/Fx/override.wav", d) && str(d) != "loose", "a loose file gone: '%s', not the archive's", str(d).c_str());
+		CHECK(Vfs::init(df) && Vfs::exists("textures/added_later.dds"), "the list kept after the check: the added file lost");
+		remove(added.c_str());
+		rename(aside.c_str(), over.c_str());
+		if (FILE* b = fopen(list.c_str(), "r+b"))
+		{
+			fseek(b, 40, SEEK_SET);
+			fputc('#', b);
+			fclose(b);
+		}
+		CHECK(Vfs::init(df), "Vfs::init with a damaged list failed");
+		CHECK(Vfs::read("Sound/Fx/override.wav", d) && str(d) == "loose" && !Vfs::exists("textures/added_later.dds"),
+			"a damaged list: not listed from the card again");
+		printf("the loose files' list: kept, used, a change found, a damaged one listed again\n");
+	}
 
 	checkPicture(root, "textures/t_dxt1.dds", 8, IMAGE_DXT1);
 	checkPicture(root, "textures/t_dxt3.dds", 8, IMAGE_DXT3);

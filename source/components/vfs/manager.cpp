@@ -1,6 +1,7 @@
 #include "components/vfs/manager.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -29,18 +30,244 @@ struct Archive
 
 bool s_pread = false;            // archive reads by sceIoPread this session (probeCard)
 
-// Where a file lives: an archive (index) and its place there, or loose (archive -1) at its full path
+// Where a file lives: loose at its full path (loose not empty), else an archive (index) and its place there. A loose file
+// over an archive's keeps the archive's place: taken off again (the background check found it gone), the archive's is read
 struct Entry
 {
-	int archive;
-	u32 offset, size;
+	int archive = -1;
+	u32 offset = 0, size = 0;
 	std::string loose;
 };
 
 std::vector<std::unique_ptr<Archive>> s_archives;
 std::unordered_map<std::string, Entry> s_files;
+SysLock s_filesLock = {};        // (the list may change while play reads: the background check below)
 std::string s_root;
 bool s_ready = false;
+
+// ---- The loose files' list, kept between starts
+//
+// Listing Data Files' 9,568 loose files took 4.8-14.1 s at every start (#28, #29), the same answer each time: the
+// archives index in 61 ms, the rest is the card listing folders. The list is kept in a file beside Data Files and used
+// at the next start while Data Files' own entries (each archive's name, size and date, the folders' and files' at the
+// top) are as they were. A folder's date on the card's file system doesn't reliably change when a file is added deeper
+// down, so no key that cheap can prove the list is still right: every start lists the folders again on the third core
+// (mw-vfscheck, low priority) and puts any difference into the live list under s_filesLock, then keeps the new list.
+// A change is always picked up in the session it's made in, the moment the check ends; what was read before that came
+// from the old list (a file gone: not found, as any missing file; a file added: the archive's until then)
+struct RootItem
+{
+	std::string name;
+	bool isDir;
+	u64 size, mtime;
+	bool operator==(const RootItem& o) const { return name == o.name && isDir == o.isDir && size == o.size && mtime == o.mtime; }
+};
+std::vector<RootItem> s_rootItems;
+std::vector<std::string> s_looseRels;     // the loose files under Data Files, as listed (their paths below it, as cased)
+std::string s_listPath;
+SysThread* s_check = nullptr;
+std::atomic<bool> s_checkStop{ false };
+
+const u32 kListVersion = 1;
+
+u64 fnv(const std::string& s, u64 h)
+{
+	for (unsigned char c : s)
+		h = (h ^ c) * 1099511628211ULL;
+	return h;
+}
+
+// Every file below dir (not dir's own: the root's are the archives and the game files), its path below the root
+bool listLoose(const std::string& dir, const std::string& key, int depth, std::vector<std::string>& out)
+{
+	if (depth > 12 || s_checkStop.load(std::memory_order_relaxed))
+		return false;
+	std::vector<std::pair<std::string, bool>> entries;
+	if (!sysListDir(dir.c_str(), [&](const char* name, bool isDir) { entries.emplace_back(name, isDir); }))
+		return depth > 0;
+	for (auto& [name, isDir] : entries)
+	{
+		std::string k = key.empty() ? name : key + "/" + name;
+		if (isDir)
+			listLoose(dir + "/" + name, k, depth + 1, out);
+		else if (!key.empty())
+			out.push_back(k);
+	}
+	return !s_checkStop.load(std::memory_order_relaxed);
+}
+
+std::string listKey(const std::vector<RootItem>& items)
+{
+	std::string k = "root " + s_root + "\n";
+	for (auto& r : items)
+	{
+		char t[96];
+		snprintf(t, sizeof(t), "%c %llu %llu ", r.isDir ? 'd' : 'f', (unsigned long long)r.size, (unsigned long long)r.mtime);
+		k += t + r.name + "\n";
+	}
+	return k;
+}
+
+// The kept list: "VFL1", version, the key's length and text, the count, each path's length (u16) and bytes, a check
+// of everything before it (FNV-1a). Written to a .tmp and renamed over the old one
+bool writeList(const std::vector<RootItem>& items, const std::vector<std::string>& rels)
+{
+	std::string body = "VFL1";
+	auto u32le = [&](u32 v) { for (int i = 0; i < 4; i++) body += (char)(v >> (i * 8)); };
+	u32le(kListVersion);
+	const std::string key = listKey(items);
+	u32le((u32)key.size());
+	body += key;
+	u32le((u32)rels.size());
+	for (auto& r : rels)
+	{
+		if (r.size() > 0xffff)
+			return false;
+		body += (char)(r.size() & 0xff);
+		body += (char)(r.size() >> 8);
+		body += r;
+	}
+	const u64 sum = fnv(body, 1469598103934665603ULL);
+	for (int i = 0; i < 8; i++)
+		body += (char)(sum >> (i * 8));
+	const std::string tmp = s_listPath + ".tmp";
+	FILE* f = fopen(tmp.c_str(), "wb");
+	if (!f)
+		return false;
+	bool ok = fwrite(body.data(), 1, body.size(), f) == body.size();
+	ok = fclose(f) == 0 && ok;
+	if (ok)
+	{
+		remove(s_listPath.c_str());
+		ok = rename(tmp.c_str(), s_listPath.c_str()) == 0;
+	}
+	if (!ok)
+		remove(tmp.c_str());
+	return ok;
+}
+
+// The kept list, if it's whole and its key is the root's as it is now. why: what didn't match, for the log
+bool readList(const std::vector<RootItem>& items, std::vector<std::string>& rels, const char*& why)
+{
+	why = "no list kept yet";
+	FILE* f = fopen(s_listPath.c_str(), "rb");
+	if (!f)
+		return false;
+	std::string body;
+	char buf[65536];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+		body.append(buf, n);
+	fclose(f);
+	why = "the kept list is damaged";
+	if (body.size() < 24 || body.compare(0, 4, "VFL1") != 0)
+		return false;
+	u64 sum = 0;
+	for (int i = 0; i < 8; i++)
+		sum |= (u64)(unsigned char)body[body.size() - 8 + i] << (i * 8);
+	body.resize(body.size() - 8);
+	if (fnv(body, 1469598103934665603ULL) != sum)
+		return false;
+	size_t at = 4;
+	auto u32at = [&]() { u32 v = 0; for (int i = 0; i < 4; i++) v |= (u32)(unsigned char)body[at + i] << (i * 8); at += 4; return v; };
+	if (u32at() != kListVersion)
+	{
+		why = "the kept list is from another version";
+		return false;
+	}
+	const u32 keyLen = u32at();
+	if (at + keyLen + 4 > body.size())
+		return false;
+	if (body.compare(at, keyLen, listKey(items)) != 0)
+	{
+		why = "Data Files' archives or top folders changed";
+		return false;
+	}
+	at += keyLen;
+	const u32 count = u32at();
+	rels.clear();
+	rels.reserve(count);
+	for (u32 i = 0; i < count; i++)
+	{
+		if (at + 2 > body.size())
+			return false;
+		const size_t len = (unsigned char)body[at] | ((size_t)(unsigned char)body[at + 1] << 8);
+		at += 2;
+		if (at + len > body.size())
+			return false;
+		rels.emplace_back(body, at, len);
+		at += len;
+	}
+	return at == body.size();
+}
+
+void addLooseRel(const std::string& rel)
+{
+	s_files[Vfs::normalize(rel)].loose = s_root + "/" + rel;
+}
+
+// The background check: the folders listed again, the difference put into the live list (s_filesLock held), the new
+// list kept. A loose file that came from the laid-over folder (addLooseRoot) is left as it is
+void checkList(void*)
+{
+	const u64 from = sysTimeMs();
+	logf("vfs: checking the kept list of loose files against the card in the background");
+	std::vector<std::string> now;
+	if (!listLoose(s_root, "", 0, now))
+	{
+		if (!s_checkStop)
+			logf("vfs: the loose files' check couldn't list %s", s_root.c_str());
+		return;
+	}
+	std::vector<std::string> was = s_looseRels, is = now;
+	std::sort(was.begin(), was.end());
+	std::sort(is.begin(), is.end());
+	if (was == is)
+	{
+		logf("vfs: the kept list of loose files checked against the card in the background: the same (%u files, %llu ms)",
+			(unsigned)now.size(), (unsigned long long)(sysTimeMs() - from));
+		return;
+	}
+	std::vector<std::string> gone, added;
+	std::set_difference(was.begin(), was.end(), is.begin(), is.end(), std::back_inserter(gone));
+	std::set_difference(is.begin(), is.end(), was.begin(), was.end(), std::back_inserter(added));
+	const std::string under = s_root + "/";
+	{
+		SysLockGuard<SysLock> g(&s_filesLock);
+		for (auto& rel : gone)
+		{
+			auto it = s_files.find(Vfs::normalize(rel));
+			if (it == s_files.end() || it->second.loose != under + rel)
+				continue;
+			if (it->second.archive >= 0)
+				it->second.loose.clear();      // (the archive's copy again)
+			else
+				s_files.erase(it);
+		}
+		for (auto& rel : added)
+		{
+			Entry& e = s_files[Vfs::normalize(rel)];
+			if (e.loose.empty() || e.loose.compare(0, under.size(), under) == 0)
+				e.loose = under + rel;
+		}
+		s_looseRels = now;
+	}
+	const bool kept = writeList(s_rootItems, now);
+	logf("vfs: Data Files changed since the list was kept: %u loose files added, %u gone (the first: %s), now in use; "
+		"checked in %llu ms in the background, the new list %s", (unsigned)added.size(), (unsigned)gone.size(),
+		(added.empty() ? gone : added)[0].c_str(), (unsigned long long)(sysTimeMs() - from), kept ? "kept" : "not kept (couldn't write it)");
+}
+
+void stopCheck()
+{
+	if (!s_check)
+		return;
+	s_checkStop = true;
+	sysThreadJoin(s_check, -1);
+	sysThreadFree(s_check);
+	s_check = nullptr;
+	s_checkStop = false;
+}
 
 u32 le32(const u8* p)
 {
@@ -93,28 +320,13 @@ bool addArchive(const std::string& path)
 		if (at >= namesSize)
 			continue;
 		std::string name(names + at, strnlen(names + at, namesSize - at));
-		s_files[Vfs::normalize(name)] = Entry{ index, dataStart + le32(records + i * 8 + 4), le32(records + i * 8), {} };
+		Entry& e = s_files[Vfs::normalize(name)];
+		e.archive = index;
+		e.offset = dataStart + le32(records + i * 8 + 4);
+		e.size = le32(records + i * 8);
 	}
 	logf("vfs: %s, %u files", path.c_str(), (unsigned)count);
 	return true;
-}
-
-// Every file under dir (key: its path below the root), over whatever the archives hold
-void addLoose(const std::string& dir, const std::string& key, int depth)
-{
-	if (depth > 12)
-		return;
-	std::vector<std::pair<std::string, bool>> entries;
-	sysListDir(dir.c_str(), [&](const char* name, bool isDir) { entries.emplace_back(name, isDir); });
-	for (auto& [name, isDir] : entries)
-	{
-		std::string full = dir + "/" + name;
-		std::string k = key.empty() ? name : key + "/" + name;
-		if (isDir)
-			addLoose(full, k, depth + 1);
-		else if (!key.empty())                  // (the root's own files are the archives and the .esm: not game files)
-			s_files[Vfs::normalize(k)] = Entry{ -1, 0, 0, full };
-	}
 }
 
 // size bytes at offset of an archive, timed (iostats): by sceIoPread when the probe chose it, else a seek and a read under
@@ -186,12 +398,19 @@ bool init(const std::string& dataFilesDir)
 	shutdown();
 	s_root = dataFilesDir;
 	u64 t0 = sysTimeMs();
-	// The archives in Morrowind's own order, then the rest by name
+	{
+		const size_t slash = dataFilesDir.find_last_of('/');
+		s_listPath = slash == std::string::npos ? dataFilesDir + ".list" : dataFilesDir.substr(0, slash) + "/datafiles-list.bin";
+	}
+	// The archives in Morrowind's own order, then the rest by name (the root's entries, dates and sizes: the kept list's key)
 	std::vector<std::string> bsas;
-	bool any = sysListDir(dataFilesDir.c_str(), [&](const char* name, bool isDir) {
-		if (!isDir && lowerExt(name) == ".bsa")
-			bsas.push_back(name);
+	s_rootItems.clear();
+	bool any = sysListDirStat(dataFilesDir.c_str(), [&](const SysDirEntry& e) {
+		s_rootItems.push_back(RootItem{ e.name, e.isDir, e.isDir ? 0 : e.size, e.mtime });
+		if (!e.isDir && lowerExt(e.name) == ".bsa")
+			bsas.push_back(e.name);
 	});
+	std::sort(s_rootItems.begin(), s_rootItems.end(), [](const RootItem& a, const RootItem& b) { return a.name < b.name; });
 	if (!any)
 	{
 		logf("vfs: no Data Files at %s", dataFilesDir.c_str());
@@ -208,16 +427,40 @@ bool init(const std::string& dataFilesDir)
 	for (auto& b : bsas)
 		addArchive(dataFilesDir + "/" + b);
 	size_t inArchives = s_files.size();
-	addLoose(dataFilesDir, "", 0);
+	const u64 archivesMs = sysTimeMs() - t0;
+	const char* why = nullptr;
+	const bool kept = readList(s_rootItems, s_looseRels, why);
+	if (!kept)
+	{
+		s_looseRels.clear();
+		listLoose(dataFilesDir, "", 0, s_looseRels);
+	}
+	for (auto& rel : s_looseRels)
+		addLooseRel(rel);
 	s_ready = !s_files.empty();
-	logf("vfs: %s: %u files (%u in %u archives, the rest loose) in %llu ms", dataFilesDir.c_str(), (unsigned)s_files.size(),
-		(unsigned)inArchives, (unsigned)s_archives.size(), (unsigned long long)(sysTimeMs() - t0));
+	const u64 listedMs = sysTimeMs() - t0 - archivesMs;
+	bool wrote = false;
+	if (!kept && s_ready)
+		wrote = writeList(s_rootItems, s_looseRels);
+	logf("vfs: %s: %u files (%u in %u archives, the rest loose) in %llu ms: archives %llu, loose files %llu (%s)",
+		dataFilesDir.c_str(), (unsigned)s_files.size(), (unsigned)inArchives, (unsigned)s_archives.size(),
+		(unsigned long long)(sysTimeMs() - t0), (unsigned long long)archivesMs, (unsigned long long)listedMs,
+		kept ? "the kept list, checked in the background" : wrote ? "listed from the card and kept" : "listed from the card");
+	if (!kept)
+		logf("vfs: the loose files listed from the card: %s", why);
+	// (checked every start the list is used: the PC build has no threads and checks here)
+	if (kept && s_ready)
+	{
+		s_check = sysThreadCreate(checkList, nullptr, 32 * 1024, 8, CORE_AUDIO, "mw-vfscheck");
+		if (!s_check)
+			checkList(nullptr);
+	}
 	return s_ready;
 }
 
 bool addLooseRoot(const std::string& dir)
 {
-	size_t before = s_files.size();
+	size_t before = fileCount();
 	bool any = sysListDir(dir.c_str(), [](const char*, bool) {});
 	if (!any)
 		return false;
@@ -234,18 +477,21 @@ bool addLooseRoot(const std::string& dir)
 				stack.emplace_back(full, k);
 			else
 			{
-				s_files[normalize(k)] = Entry{ -1, 0, 0, full };
+				SysLockGuard<SysLock> g(&s_filesLock);
+				s_files[normalize(k)].loose = full;
 				added++;
 			}
 		});
 	}
-	s_ready = !s_files.empty();
-	logf("vfs: %s laid over Data Files: %u files (%u new)", dir.c_str(), (unsigned)added, (unsigned)(s_files.size() - before));
+	const size_t now = fileCount();
+	s_ready = now != 0;
+	logf("vfs: %s laid over Data Files: %u files (%u new)", dir.c_str(), (unsigned)added, (unsigned)(now - before));
 	return true;
 }
 
 void shutdown()
 {
+	stopCheck();
 	for (auto& a : s_archives)
 	{
 		if (a->f)
@@ -256,7 +502,11 @@ void shutdown()
 #endif
 	}
 	s_archives.clear();
-	s_files.clear();
+	{
+		SysLockGuard<SysLock> g(&s_filesLock);
+		s_files.clear();
+	}
+	s_looseRels.clear();
 	s_ready = false;
 }
 
@@ -265,19 +515,33 @@ bool ready()
 	return s_ready;
 }
 
+// A file's entry, copied out under the lock (the background check may change the list)
+static bool entryOf(const std::string& path, Entry& out)
+{
+	const std::string k = normalize(path);
+	SysLockGuard<SysLock> g(&s_filesLock);
+	auto it = s_files.find(k);
+	if (it == s_files.end())
+		return false;
+	out = it->second;
+	return true;
+}
+
 bool exists(const std::string& path)
 {
-	return s_files.count(normalize(path)) != 0;
+	const std::string k = normalize(path);
+	SysLockGuard<SysLock> g(&s_filesLock);
+	return s_files.count(k) != 0;
 }
 
 u32 size(const std::string& path)
 {
-	auto it = s_files.find(normalize(path));
-	if (it == s_files.end())
+	Entry e;
+	if (!entryOf(path, e))
 		return 0;
-	if (it->second.archive >= 0)
-		return it->second.size;
-	FILE* f = fopen(it->second.loose.c_str(), "rb");
+	if (e.loose.empty())
+		return e.size;
+	FILE* f = fopen(e.loose.c_str(), "rb");
 	if (!f)
 		return 0;
 	fseek(f, 0, SEEK_END);
@@ -288,12 +552,11 @@ u32 size(const std::string& path)
 
 bool read(const std::string& path, std::vector<u8>& out)
 {
-	auto it = s_files.find(normalize(path));
-	if (it == s_files.end())
+	Entry e;
+	if (!entryOf(path, e))
 		return false;
-	const Entry& e = it->second;
 	IoCost cost;
-	if (e.archive < 0)
+	if (!e.loose.empty())
 	{
 		const bool overlapped = ioBegin();
 		const u64 t0 = sysTick();
@@ -326,11 +589,10 @@ bool read(const std::string& path, std::vector<u8>& out)
 
 bool readHead(const std::string& path, std::vector<u8>& out, size_t n)
 {
-	auto it = s_files.find(normalize(path));
-	if (it == s_files.end())
+	Entry e;
+	if (!entryOf(path, e))
 		return false;
-	const Entry& e = it->second;
-	if (e.archive < 0)
+	if (!e.loose.empty())
 	{
 		FILE* f = fopen(e.loose.c_str(), "rb");
 		if (!f)
@@ -349,6 +611,7 @@ std::vector<std::string> list(const std::string& prefix, const std::string& suff
 {
 	std::string p = normalize(prefix), x = normalize(suffix);
 	std::vector<std::string> out;
+	SysLockGuard<SysLock> g(&s_filesLock);
 	for (auto& kv : s_files)
 	{
 		const std::string& k = kv.first;
@@ -406,12 +669,19 @@ void probeCard()
 	// Loose files: an open, a read of the first 4 KB, a close (the converter's folder and Data Files' own)
 	int opened = 0;
 	u64 openTicks = 0;
-	for (auto& kv : s_files)
+	std::vector<std::string> loose;
 	{
-		if (kv.second.archive >= 0 || opened >= 8 || sysTicksToMs(sysTick() - began) > 6000.0f)
+		SysLockGuard<SysLock> g(&s_filesLock);
+		for (auto& kv : s_files)
+			if (!kv.second.loose.empty() && loose.size() < 8)
+				loose.push_back(kv.second.loose);
+	}
+	for (auto& path : loose)
+	{
+		if (sysTicksToMs(sysTick() - began) > 6000.0f)
 			continue;
 		const u64 t0 = sysTick();
-		if (FILE* f = fopen(kv.second.loose.c_str(), "rb"))
+		if (FILE* f = fopen(path.c_str(), "rb"))
 		{
 			(void)!fread(buf.data(), 1, 4096, f);
 			fclose(f);
@@ -435,6 +705,7 @@ void probeCard()
 
 size_t fileCount()
 {
+	SysLockGuard<SysLock> g(&s_filesLock);
 	return s_files.size();
 }
 

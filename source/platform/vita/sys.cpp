@@ -334,6 +334,28 @@ void sysThreadFree(SysThread* t)
 
 // ---- files
 
+bool sysListDirStat(const char* path, const std::function<void(const SysDirEntry&)>& fn)
+{
+	SceUID d = sceIoDopen(path);
+	if (d < 0)
+		return false;
+	SceIoDirent e;
+	memset(&e, 0, sizeof(e));
+	while (sceIoDread(d, &e) > 0)
+	{
+		if (strcmp(e.d_name, ".") != 0 && strcmp(e.d_name, "..") != 0)
+		{
+			const SceDateTime& t = e.d_stat.st_mtime;
+			const u64 when = ((((((u64)t.year * 13 + t.month) * 32 + t.day) * 24 + t.hour) * 60 + t.minute) * 60 + t.second)
+				* 1000000ULL + t.microsecond;
+			fn(SysDirEntry{ e.d_name, SCE_S_ISDIR(e.d_stat.st_mode), (u64)e.d_stat.st_size, when });
+		}
+		memset(&e, 0, sizeof(e));
+	}
+	sceIoDclose(d);
+	return true;
+}
+
 bool sysListDir(const char* path, const std::function<void(const char* name, bool isDir)>& fn)
 {
 	SceUID d = sceIoDopen(path);

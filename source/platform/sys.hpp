@@ -151,3 +151,12 @@ void sysInit();
 // Each entry of a folder (not . and ..), with whether it is a folder itself. False: no such folder. (The Vita reads a
 // folder's entries with their kind in one call: no stat for each, which a Data Files of thousands took seconds over)
 bool sysListDir(const char* path, const std::function<void(const char* name, bool isDir)>& fn);
+// The same with each entry's size and last change (the card's own date, packed to compare: not a time to read). The
+// Data Files list's key (components/vfs/manager.cpp)
+struct SysDirEntry
+{
+	const char* name;
+	bool isDir;
+	u64 size, mtime;
+};
+bool sysListDirStat(const char* path, const std::function<void(const SysDirEntry&)>& fn);
