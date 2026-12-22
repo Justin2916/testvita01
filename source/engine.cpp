@@ -792,6 +792,7 @@ bool Engine::frame()
 			session->aimShift = rendererStereoPixels(aimDepth, eye ? shift : -shift) - (eye ? -hudShift : hudShift);
 		extern int g_uiDraws;
 		g_uiDraws = 0;
+		const float saveBefore = g_profSaveMs;
 		if (loaded)
 		{
 			if (!g_hudOff && kOneScreen && displayPlaying)
@@ -827,6 +828,7 @@ bool Engine::frame()
 		C2D_Flush();
 		C2D_ViewReset();
 		drawProfAdd(DRAWP_HUD, drawSince);
+		g_profDraw[DRAWP_HUD] -= g_profSaveMs - saveBefore;      // (a save from a menu: shown as "save", not as the HUD)
 		uiPeakTop = std::max(uiPeakTop, g_uiDraws);
 	}
 	// The HUD (no menu, no message up) is drawn every third frame, and then only what changed, over its picture kept on
@@ -905,7 +907,7 @@ bool Engine::frame()
 			"greet", "sound", "tail", "screens", "controls", "scene", "aim", "viewmodel", "gravity", "effects" };
 		static const char* const kDraws[DRAWP_COUNT] = { "wait", "sky", "cull", "opaque", "distant", "layers", "blend", "extras",
 			"hud", "bottom", "map" };
-		static float partsWere[PROF_COUNT], drawsWere[DRAWP_COUNT];
+		static float partsWere[PROF_COUNT], drawsWere[DRAWP_COUNT], saveWas = 0.0f;
 		static u64 told = 0, frameWas = 0;
 		static float toldMs = 0.0f;
 		const float total = (float)(sysTick() - now) * 1000.0f / kSysTickHz, between = (float)(now - frameWas) * 1000.0f / kSysTickHz;
@@ -925,12 +927,18 @@ bool Engine::frame()
 				snprintf(part, sizeof(part), " %s%s %.1f", draw ? "draw " : "", draw ? kDraws[k] : kParts[k], ms);
 				line += part;
 			}
+			if (g_profSaveMs - saveWas >= 1.5f)
+			{
+				snprintf(part, sizeof(part), " save %.1f", g_profSaveMs - saveWas);
+				line += part;
+			}
 			logf("slow frame: %.1f ms (update %.1f, %.1f since the last began, memory back %.1f):%s", total,
 				(float)(workEnd - now) * 1000.0f / kSysTickHz, between, retireMs, line.c_str());
 		}
 		frameWas = now;
 		memcpy(partsWere, g_profParts, sizeof(partsWere));
 		memcpy(drawsWere, g_profDraw, sizeof(drawsWere));
+		saveWas = g_profSaveMs;
 	}
 
 	frames++;

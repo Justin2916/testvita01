@@ -32,6 +32,10 @@ enum { PROF_WORLD, PROF_PLAYER, PROF_STREAM, PROF_AI, PROF_SCRIPTS, PROF_OTHER, 
 	PROF_TAIL, PROF_O_SCREENS, PROF_O_CONTROLS, PROF_O_SCENE, PROF_O_AIM, PROF_O_VIEWMODEL, PROF_O_GRAVITY, PROF_O_EFFECTS,
 	PROF_COUNT };
 extern float g_profParts[PROF_COUNT];
+// Main thread's time inside World::saveGame (put together, and for a save on the spot packed and written too), summed
+// like the parts. A save made from a menu runs inside the HUD's draw (the menus read their buttons as they draw), so
+// main takes this off the HUD's time and shows it as "save" instead (the 1.6 s "draw hud" at quit in #29 was the save)
+extern float g_profSaveMs;
 
 #include "platform/console.hpp"
 #include "mwgui/console.hpp"

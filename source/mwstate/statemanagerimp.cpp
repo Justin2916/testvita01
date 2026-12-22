@@ -96,6 +96,7 @@ struct SaveImage
 	std::string path, name, place;
 	int level = 0;
 	u64 builtMs = 0;
+	u64 zMs = 0;                       // (of the packing, the time inside zlib)
 	int keptCells = 0, changedRefs = 0;
 	// A save the player made (the Saves screen's New save), not an autosave: never replaced by the next one, never
 	// dropped at quitting (the writer finishes it first)
@@ -155,6 +156,7 @@ struct SaveSink
 	z_stream z = {};
 	uLong raw = 0;
 	bool ok = true;
+	u64 zTicks = 0;                    // (time inside zlib: "packed" is it and the JSON's printing)
 	static u8 out[16 * 1024];
 
 	bool emit(const void* p, size_t n)
@@ -165,6 +167,8 @@ struct SaveSink
 	}
 	void drain(int mode)
 	{
+		const u64 from = sysTick();
+		struct Clock { u64& t; const u64 from; ~Clock() { t += sysTick() - from; } } clock{ zTicks, from };
 		int rc;
 		do
 		{
@@ -371,6 +375,7 @@ static SaveImage* buildSaveImage(const cJSON* root, const std::unordered_map<std
 		return nullptr;
 	}
 	img->rawBytes = (u32)s.raw;
+	img->zMs = s.zTicks * 1000 / kSysTickHz;
 	return img;
 }
 
@@ -441,6 +446,7 @@ static bool packSaveImage(SaveImage* img)
 	s.mem = img;
 	const bool ok = putSaveBody(s, img->root, nullptr, nullptr) && img->ok;
 	img->rawBytes = (u32)s.raw;
+	img->zMs = s.zTicks * 1000 / kSysTickHz;
 	cJSON_Delete(img->root);
 	img->root = nullptr;
 	if (ok && img->kept)
@@ -523,10 +529,10 @@ static void saveWriteWorker(void*)
 		bool ok = !s_saveAbort && packSaveImage(img);
 		const u64 packedMs = sysTimeMs() - t0;
 		ok = ok && writeImageFile(img, img->path.c_str());
-		logf("save: %s %s (%s): %u KB in %llu ms on the writer thread (packed in %llu, put together in %llu ms, file %u KB, "
-			"%d cells' changes kept, %d refs changed)",
+		logf("save: %s %s (%s): %u KB in %llu ms on the writer thread (packed in %llu, zlib %llu of it, put together in %llu ms, "
+			"file %u KB, %d cells' changes kept, %d refs changed)",
 			img->path.c_str(), ok ? "written" : s_saveAbort ? "DROPPED (quitting)" : "FAILED", img->place.c_str(),
-			img->rawBytes / 1024, sysTimeMs() - t0, packedMs, img->builtMs, img->fileBytes / 1024, img->keptCells, img->changedRefs);
+			img->rawBytes / 1024, sysTimeMs() - t0, packedMs, (unsigned long long)img->zMs, img->builtMs, img->fileBytes / 1024, img->keptCells, img->changedRefs);
 		sysLock(&s_saveLock);
 		s_saveReports.push_back({ ok, img->fileBytes / 1024, sysTimeMs() - t0, img->path, img->name, img->place, img->level,
 			img->keep });
@@ -616,6 +622,16 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 		logf("save: refused to write %s", path);
 		return SAVE_FAILED;
 	}
+	// (the main thread's time in here, whichever way it returns: engine.cpp books it as "save", not as what called it)
+	struct SaveClock
+	{
+		u64 at = sysTick();
+		~SaveClock()
+		{
+			if (sysIsMainThread())
+				g_profSaveMs += (float)(sysTick() - at) * 1000.0f / kSysTickHz;
+		}
+	} saveClock;
 	u64 t0 = sysTimeMs();
 	// (how long each part takes to put together, told when the whole is slow: it holds the game up at every door)
 	u64 phaseAt = t0;
@@ -1100,13 +1116,14 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 		cJSON_Delete(root);
 		rawBytes = img->rawBytes;
 		fileBytes = img->fileBytes;
+		const u64 zMs = img->zMs;
 		ok = writeImageFile(img, path);
 		saveImageFree(img);
 		// (how long it took, and what makes it long: a save grows with the campaign)
-		logf("save: %s %s (%s): %u KB in %llu ms (put together %llu, packed %llu, card %llu), "
+		logf("save: %s %s (%s): %u KB in %llu ms (put together %llu, packed %llu, zlib %llu of it, card %llu), "
 			"file %u KB, %d cells' changes kept, %d refs changed",
 			path, ok ? "written" : "FAILED", cellName().c_str(), rawBytes / 1024, sysTimeMs() - t0, t1 - t0, t2 - t1,
-			sysTimeMs() - t2, fileBytes / 1024, (int)cellStates.size(), changedRefs);
+			(unsigned long long)zMs, sysTimeMs() - t2, fileBytes / 1024, (int)cellStates.size(), changedRefs);
 	}
 	else
 	{

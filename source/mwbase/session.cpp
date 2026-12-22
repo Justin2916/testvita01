@@ -77,6 +77,7 @@ void Session::shutdown()
 // Per-frame time of each part of the update, summed until main logs them once a second; the hot paths' call counts
 // beside them (components/debug/profile.hpp)
 float g_profParts[PROF_COUNT];
+float g_profSaveMs = 0.0f;
 int g_profCalls[PCALL_COUNT];
 
 bool cadenceOn(int which)
