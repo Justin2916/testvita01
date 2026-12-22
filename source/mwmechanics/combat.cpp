@@ -865,19 +865,39 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	// (what the people's loop takes, told every ten seconds: the wandering, the packages, the rest, and how many)
 	static u64 aiLoopTicks = 0, aiWanderTicks = 0, aiPackageTicks = 0, aiToldAt = 0;
 	static u32 aiFrames = 0, aiPeople = 0;
+	// Where "the rest" goes, in parts, timed one frame in eight (the timing itself costs: a clock read a part a person);
+	// told with the loop's line as a frame's share. #29: the rest was 4.0 of 4.5 ms, ~70 us a person, not yet known where
+	enum { AIP_UPKEEP, AIP_EFFECTS, AIP_FATIGUE, AIP_HEADS, AIP_RATING, AIP_CHOICES, AIP_VOICE, AIP_COMBAT, AIP_COUNT };
+	static u64 aiPartTicks[AIP_COUNT] = {};
+	static u32 aiFineFrames = 0, aiFighting = 0;
+	const bool fine = (w.frame & 7) == 0;
+	aiFineFrames += fine;
+	u64 partAt = 0;
+	auto aiMark = [&](int part) {
+		if (!fine)
+			return;
+		const u64 now = sysTick();
+		aiPartTicks[part] += now - partAt;
+		partAt = now;
+	};
+	// (the main thread's own slot, looked up once: each person's slow-turn check reads its card time, and two lookups a
+	// person were a kernel call each)
+	const ThreadSlot& mainSlot = sysThreadSlot();
 	const u64 aiLoopFrom = sysTick();
 	w.forLoadedActors([&](int i) {
 		Ref& r = w.refs[i];
 		if (r.actor < 0 || r.dead || !r.visible())
 			return;
 		aiPeople++;
+		if (fine)
+			partAt = sysTick();
 		// (one person whose turn took 10 ms or more says so, a few times a second at most: frames of 50-100 ms of AI
 		// just after an arrival, not yet known whose or what)
 		struct SlowOne
 		{
 			const Ref& r;
-			const World& w;
-			const u64 from = sysTick(), cardFrom = ioThreadTicks();
+			const ThreadSlot& slot;
+			const u64 from = sysTick(), cardFrom = slot.ioTicks;
 			~SlowOne()
 			{
 				static u64 saidAt = 0;
@@ -886,10 +906,10 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				{
 					saidAt = now;
 					logf("ai: %s took %.1f ms (ai %d, package %d, step %d; the card %.1f ms of it)", r.id.c_str(),
-						sysTicksToMs(now - from), (int)r.ai, r.aiPackage, (int)r.aiStep, sysTicksToMs(ioThreadTicks() - cardFrom));
+						sysTicksToMs(now - from), (int)r.ai, r.aiPackage, (int)r.aiStep, sysTicksToMs(slot.ioTicks - cardFrom));
 				}
 			}
-		} slowOne{ r, w };
+		} slowOne{ r, mainSlot };
 		// A torch is held out when it's time for torches, in place of the shield; in a fight the shield comes back
 		// (OpenMW's updateEquippedLight). Only by someone who carries one: OpenMW equips a light from the inventory,
 		// and without one nothing changes (the arm was raised round an empty hand, and the shield put away for nothing)
@@ -931,8 +951,10 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				else if (c.first == EFF_RESTORE_FATIGUE) r.fatigue = fminf(r.fatigueMax, r.fatigue + c.second * dt);
 				else if (c.first == EFF_RESTORE_MAGICKA) r.magicka = fminf(r.magickaMax, r.magicka + c.second * dt);
 			}
+		aiMark(AIP_UPKEEP);
 		if (!r.effects.empty() && !menu)
 			updateActorEffects(i, dt);
+		aiMark(AIP_EFFECTS);
 		if (r.dead)
 			return;
 		if (w.bounty <= 0)
@@ -954,9 +976,11 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			if (r.knockTimer > 0.0f)
 			{
 				npcKnockUpdate(i, dt);
+				aiMark(AIP_FATIGUE);
 				return;
 			}
 		}
+		aiMark(AIP_FATIGUE);
 		// People near the player turn their heads to them (OpenMW's updateHeadTracking): within fMaxHeadTrackDistance
 		// (x fInteriorHeadTrackMult indoors), only when the player is in front of them; the head turns at most 30 degrees
 		// and tilts at most 40 up or down to the player's eyes, easing there at 5 a second. Only someone who noticed
@@ -999,6 +1023,7 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 						ac->headPitch = 0.0f;
 				}
 			}
+		aiMark(AIP_HEADS);
 		// ToggleAI off (the console): they stand where they are, their packages and fights held
 		if (!w.aiEnabled)
 		{
@@ -1025,6 +1050,7 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			float rating = (w.frame + i) % 4 == 0 || !cadenceOn(CAD_FIGHT) ? fightTermOf(i, w.distanceToPlayer(i)) : 0.0f;    // (mwmechanics/formulas.cpp)
 			bool calm = r.calmUntil > w.time || w.actorEffect(i, w.game.actors[r.actor].creature ? 50 : 49) > 0.0f;
 			float head[3] = { r.pos[0], r.pos[1], r.pos[2] + 110.0f }, eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
+			aiMark(AIP_RATING);
 			// (no foe at hand and others it was set on: the nearest, a few times a second)
 			if (r.duelFoe < 0 && !r.duelWith.empty() && !menu && !calm && (w.frame + i) % 8 == 0)
 				r.duelFoe = duelNext(i);
@@ -1092,13 +1118,17 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 					r.wandering = false;
 				}
 			}
+			aiMark(AIP_CHOICES);
 			if (!menu && (rand() % 10000) < w.game.gmstf("fvoiceidleodds", 10.0f) * dt
 				&& w.distanceToPlayer(i) < 1200.0f && idleVoiceOk(i))
 				npcSayTopic(i, "Idle");
+			aiMark(AIP_VOICE);
 			return;
 		}
+		aiFighting++;
 		if (!menu)
 			npcCombat(i, dt);
+		aiMark(AIP_COMBAT);
 	});
 	aiLoopTicks += sysTick() - aiLoopFrom;
 	aiFrames++;
@@ -1106,12 +1136,23 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	{
 		auto ms = [&](u64 t) { return (float)t * 1000.0f / kSysTickHz / fmaxf(1.0f, (float)aiFrames); };
 		if (aiToldAt)
+		{
 			logf("ai: the people's loop %.2f ms a frame (wandering %.2f, packages %.2f, the rest %.2f), %.1f people", ms(aiLoopTicks),
 				ms(aiWanderTicks), ms(aiPackageTicks), ms(aiLoopTicks - aiWanderTicks - aiPackageTicks),
 				(float)aiPeople / fmaxf(1.0f, (float)aiFrames));
+			// (a timed frame's share: choices hold the wandering and the packages, as the line above counts them)
+			auto fms = [&](int p) { return (float)aiPartTicks[p] * 1000.0f / kSysTickHz / fmaxf(1.0f, (float)aiFineFrames); };
+			logf("ai parts a frame (timed 1 frame in 8, %u frames): upkeep %.2f, effects %.2f, fatigue and knockdown %.2f, "
+				"heads %.2f, fight rating %.2f, choices %.2f, voice %.2f, combat %.2f; %.1f people in a fight", aiFineFrames,
+				fms(AIP_UPKEEP), fms(AIP_EFFECTS), fms(AIP_FATIGUE), fms(AIP_HEADS), fms(AIP_RATING), fms(AIP_CHOICES),
+				fms(AIP_VOICE), fms(AIP_COMBAT), (float)aiFighting / fmaxf(1.0f, (float)aiFrames));
+		}
 		aiToldAt = sysTimeMs();
 		aiLoopTicks = aiWanderTicks = aiPackageTicks = 0;
 		aiFrames = aiPeople = 0;
+		for (auto& t : aiPartTicks)
+			t = 0;
+		aiFineFrames = aiFighting = 0;
 	}
 	if (!menu)
 	{
