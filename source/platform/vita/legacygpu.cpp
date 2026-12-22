@@ -1139,7 +1139,7 @@ bool C3D_TexFromPicture(C3D_Tex* tex, const char* key)
 	std::vector<u8> file;
 	Image img;
 	std::string error;
-	LoadSplit& split = g_loadSplit;
+	LoadSplit& split = loadSplit();
 	const u64 at0 = sysTick();
 	if (!Vfs::read(key, file))
 		return false;

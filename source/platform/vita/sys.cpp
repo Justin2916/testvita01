@@ -6,6 +6,7 @@
 #include <psp2/rtc.h>
 #include <psp2/io/dirent.h>
 #include <psp2/io/stat.h>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -193,11 +194,43 @@ u64 runTime(SceUID id)
 }
 }
 
+// The threads' own slots (sys.hpp's ThreadSlot): claimed by a thread's id the first time it asks, given back when a
+// sysThreadCreate thread ends. Looked up without a lock: an id is written once by the thread that claims the slot
+namespace
+{
+const int kSlots = 32;
+std::atomic<int> s_slotId[kSlots];
+ThreadSlot s_slot[kSlots + 1];      // (the last: the spare for any past the table)
+
+int claimSlot(SceUID me)
+{
+	for (int i = 0; i < kSlots; i++)
+		if (s_slotId[i].load(std::memory_order_acquire) == me)
+			return i;
+	for (int i = 0; i < kSlots; i++)
+	{
+		int free = 0;
+		if (s_slotId[i].compare_exchange_strong(free, me, std::memory_order_acq_rel))
+		{
+			s_slot[i] = ThreadSlot();      // (only its owner touches a slot: cleared once it's ours)
+			return i;
+		}
+	}
+	return kSlots;
+}
+}
+
+ThreadSlot& sysThreadSlot()
+{
+	return s_slot[claimSlot(sceKernelGetThreadId())];
+}
+
 static int threadEntry(SceSize, void* argp)
 {
 	SysThread* t = *(SysThread**)argp;
-	g_threadName = t->name;
 	const SceUID me = sceKernelGetThreadId();
+	const int slot = claimSlot(me);
+	s_slot[slot].name = t->name;
 	const char* name = t->name ? t->name : "mwthread";
 	{
 		SysLockGuard<SysLock> g(&s_busyLock);
@@ -220,6 +253,8 @@ static int threadEntry(SceSize, void* argp)
 					id = -1;
 				}
 	}
+	if (slot < kSlots)
+		s_slotId[slot].store(0, std::memory_order_release);
 	return 0;
 }
 

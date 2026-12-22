@@ -45,9 +45,19 @@ struct LoadSplit
 	u64 ioWait = 0, ioSeek = 0, ioRead = 0, ioOpen = 0, ioBytes = 0;
 	int ioReads = 0, ioOverlapped = 0;
 };
-inline thread_local LoadSplit g_loadSplit;
-// The thread's name as sysThreadCreate was given it (null on the main thread and in the PC build)
-inline thread_local const char* g_threadName = nullptr;
+// What each thread keeps for itself: its cell's load split, its name, its row of card reads (iostats.cpp). Not
+// thread_local: the Vita's threads made by sceKernelCreateThread share one copy of a thread_local (#29's logs: every
+// card read filed under main, a distant build's card time counting the stream thread's reads), so a small table by
+// thread id instead (platform/vita/sys.cpp). A thread past the table gets a shared spare (its figures mixed, no harm)
+struct ThreadSlot
+{
+	LoadSplit split;
+	const char* name = nullptr;      // as sysThreadCreate was given it (null on the main thread and in the PC build)
+	void* ioRow = nullptr;           // (iostats.cpp's)
+	u64 ioTicks = 0;                 // all its card reads' time (ioThreadTicks)
+};
+ThreadSlot& sysThreadSlot();
+inline LoadSplit& loadSplit() { return sysThreadSlot().split; }
 
 // The wall clock, local time, in milliseconds since 1 January 1900 (a save's date is made from it). Also used for
 // durations a millisecond is fine enough for

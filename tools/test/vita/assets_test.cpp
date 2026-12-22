@@ -22,6 +22,10 @@ void sysLock(SysLock*) {}
 void sysUnlock(SysLock*) {}
 u64 sysTick() { return (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool sysIsMainThread() { return true; }
+SysThread* sysThreadCreate(void (*)(void*), void*, size_t, int, SysCore, const char*) { return nullptr; }
+bool sysThreadJoin(SysThread*, s64) { return true; }
+void sysThreadFree(SysThread*) {}
+ThreadSlot& sysThreadSlot() { static thread_local ThreadSlot s; return s; }
 int sysThreadBusy(SysThreadBusy*, int) { return 0; }
 bool sysListDir(const char* path, const std::function<void(const char*, bool)>& fn)
 {

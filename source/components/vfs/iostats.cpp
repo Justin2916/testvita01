@@ -23,24 +23,28 @@ std::atomic<int> s_rowCount{ 0 };
 SysLock s_rowLock = {};
 std::atomic<int> s_inFlight{ 0 };
 
-thread_local Row* t_row = nullptr;
-thread_local u64 t_ticks = 0;
-
 Row* rowOf()
 {
-	if (t_row)
-		return t_row;
-	const char* name = sysIsMainThread() ? "main" : g_threadName ? g_threadName : "other";
+	ThreadSlot& slot = sysThreadSlot();
+	if (slot.ioRow)
+		return (Row*)slot.ioRow;
+	const char* name = sysIsMainThread() ? "main" : slot.name ? slot.name : "other";
 	SysLockGuard<SysLock> g(&s_rowLock);
 	int n = s_rowCount.load();
-	for (int i = 0; i < n; i++)
+	Row* row = nullptr;
+	for (int i = 0; i < n && !row; i++)
 		if (strcmp(s_rows[i].name, name) == 0)
-			return t_row = &s_rows[i];
-	if (n >= kRows)
-		return t_row = &s_rows[kRows - 1];      // (the last row takes any past the table)
-	s_rows[n].name = name;
-	s_rowCount.store(n + 1);
-	return t_row = &s_rows[n];
+			row = &s_rows[i];
+	if (!row && n >= kRows)
+		row = &s_rows[kRows - 1];      // (the last row takes any past the table)
+	if (!row)
+	{
+		s_rows[n].name = name;
+		s_rowCount.store(n + 1);
+		row = &s_rows[n];
+	}
+	slot.ioRow = row;
+	return row;
 }
 
 u32 us(u64 ticks)
@@ -78,8 +82,9 @@ void ioEnd(IoKind kind, u32 bytes, const IoCost& c, bool overlapped)
 	while (all > was && !r->slowestUs.compare_exchange_weak(was, all))
 	{
 	}
-	t_ticks += c.wait + c.seek + c.read + c.open;
-	LoadSplit& s = g_loadSplit;
+	ThreadSlot& slot = sysThreadSlot();
+	slot.ioTicks += c.wait + c.seek + c.read + c.open;
+	LoadSplit& s = slot.split;
 	s.ioWait += c.wait;
 	s.ioSeek += c.seek;
 	s.ioRead += c.read;
@@ -91,7 +96,7 @@ void ioEnd(IoKind kind, u32 bytes, const IoCost& c, bool overlapped)
 
 u64 ioThreadTicks()
 {
-	return t_ticks;
+	return sysThreadSlot().ioTicks;
 }
 
 void ioLogSummary()

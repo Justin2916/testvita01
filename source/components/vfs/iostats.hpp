@@ -6,7 +6,7 @@
 // arrived at 0.3-1.8 MB/s against the card's ~11.8): the wait for an archive's lock (another thread reading it), the
 // seek, the read itself, opening a loose file, and whether another read was under way at the same moment (the card
 // serves one at a time). Counted by thread (its sysThreadCreate name: mw-stream, mw-sounds ...; "main"), summed into the
-// reading thread's g_loadSplit (a cell's read line), and logged every 10 s for the threads that read anything.
+// reading thread's load split (sys.hpp's ThreadSlot) (a cell's read line), and logged every 10 s for the threads that read anything.
 
 enum IoKind
 {

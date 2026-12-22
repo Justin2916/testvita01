@@ -83,6 +83,7 @@ bool sysListDir(const char* path, const std::function<void(const char*, bool)>& 
 	return true;
 }
 bool sysIsMainThread() { return true; }
+ThreadSlot& sysThreadSlot() { static thread_local ThreadSlot s; return s; }
 int sysThreadBusy(SysThreadBusy*, int) { return 0; }
 void gpuPrewarmShaders() {}
 float displayPacedDt(float measured) { return measured; }
