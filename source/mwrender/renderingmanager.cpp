@@ -13,6 +13,10 @@ float g_profWorldMs = 0.0f;
 float g_profDraw[DRAWP_COUNT];
 float g_detailScale = 1.0f, g_actorDetailScale = 1.0f;
 int g_drawnBatches = 0, g_culledBatches = 0;
+// #31's flicker count (engine.cpp's 10 s line): a far cell's square of the distant land swapped for the cell's own drawing
+// or back, and the frames a far cell stood in for its square while part of it was past the near view's end (fogEnd:
+// its batches cut there, its square left out to the horizon)
+int g_distantSwaps = 0, g_distantPartFrames = 0, g_distantFrames = 0;
 // The frame's drawing work as sent to the GPU, both eyes (an eye replayed from the other's record counts the record's):
 // draw calls and triangles. Logged each second with the console's own GPU time (engine.cpp), and priced by gpuModelMs
 u32 g_frameDraws = 0, g_frameTris = 0;
@@ -1288,13 +1292,37 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 		// A cell only to be seen (World::scenery) takes its distant land's place only where it is drawn: past the near view
 		// it isn't (the frustum ends at the fog), and its square of the distant land was left out all the same, a hole
 		// the fog's colour showed through, white over the far sea, that moved as the cells came and went
-		static std::vector<int> sceneryShown;
+		static std::vector<int> sceneryShown, shownBefore;
 		if (!secondEye)
 		{
+			sceneryShown.swap(shownBefore);
 			sceneryShown.clear();
+			bool partPast = false;
 			for (size_t k = numLoaded; k < drawn.size() && k < visible.size(); k++)
 				if (std::any_of(visible[k].begin(), visible[k].end(), [](u8 v) { return v != 0; }))
+				{
 					sceneryShown.push_back(drawn[k]->index);
+					// (its batches' box: the corner farthest from the eye past fogEnd, a part of it isn't drawn)
+					const Cell& c = drawn[k]->cell;
+					float d2 = 0.0f;
+					for (int a = 0; a < 3; a++)
+					{
+						const float e = fmaxf(fabsf(c.batchMin[a] - cam.pos[a]), fabsf(c.batchMax[a] - cam.pos[a]));
+						d2 += e * e;
+					}
+					partPast |= d2 > fogEnd * fogEnd;
+				}
+			// (a far cell let go of, or gone live, is no swap of its square; one first in sight counts once, a few a minute
+			// against a flicker's several a second)
+			for (int ci : sceneryShown)
+				if (std::find(shownBefore.begin(), shownBefore.end(), ci) == shownBefore.end())
+					g_distantSwaps++;
+			for (int ci : shownBefore)
+				if (ci < (int)w.cells.size() && w.cells[ci].far && !w.cells[ci].live
+					&& std::find(sceneryShown.begin(), sceneryShown.end(), ci) == sceneryShown.end())
+					g_distantSwaps++;
+			g_distantPartFrames += partPast;
+			g_distantFrames++;
 		}
 		for (auto& d : distantCells())
 		{

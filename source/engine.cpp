@@ -1011,6 +1011,13 @@ bool Engine::frame()
 				sixty ? "60, view adapts" : forty ? "40, full view" : "custom", session->workCost, secDraws / (frames ? frames : 1),
 				secTris / (frames ? frames : 1));
 		}
+		{
+			extern int g_distantSwaps, g_distantPartFrames, g_distantFrames;
+			if (g_distantFrames)         // (outdoors, the distant land drawn: zeros too, so a log without the line is older)
+				logf("distant: far cells swapped for their square %d times; a far cell drawn past the near view's end in %d of "
+					"%d frames", g_distantSwaps, g_distantPartFrames, g_distantFrames);
+			g_distantSwaps = g_distantPartFrames = g_distantFrames = 0;
+		}
 		secDraws = secTris = 0;
 		g_profActorsMs = g_profWorldMs = 0.0f;
 		for (auto& p : g_profParts)
