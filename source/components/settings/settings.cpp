@@ -75,6 +75,9 @@ void Session::loadSettings()
 		else if (strncmp(line, "combat=gbac", 11) == 0) combatMode = COMBAT_GBAC;
 		else if (strncmp(line, "numbers=on", 10) == 0) hitIndicators = true;
 		else if (strncmp(line, "numbers=off", 11) == 0) hitIndicators = false;
+		else if (strncmp(line, "autosavedoor=", 13) == 0) autosaveDoor = std::max(0, std::min(60, atoi(line + 13)));
+		else if (strncmp(line, "autosavetravel=", 15) == 0) autosaveTravel = strncmp(line + 15, "off", 3) != 0;
+		else if (strncmp(line, "autosaverest=", 13) == 0) autosaveRest = strncmp(line + 13, "off", 3) != 0;
 		else if (strncmp(line, "bestattack=", 11) == 0) bestAttack = strncmp(line + 11, "on", 2) == 0;
 		else if (strncmp(line, "combat=vanilla", 14) == 0) combatMode = COMBAT_VANILLA;
 		else if (strncmp(line, "controls=xbox", 13) == 0) g_controlLayout = CONTROLS_SKYRIM;
@@ -93,6 +96,7 @@ void Session::loadSettings()
 		else if (strncmp(line, "fardetail=", 10) == 0) g_picture.scenery = atoi(line + 10);
 		else if (strncmp(line, "hud=", 4) == 0) g_picture.hud = atoi(line + 4);
 		else if (strncmp(line, "minimap=", 8) == 0) g_picture.minimap = strncmp(line + 8, "off", 3) != 0;
+		else if (strncmp(line, "fpscap=", 7) == 0) g_picture.fpsCap = atoi(line + 7) == 30 ? 30 : 60;
 		else if (strncmp(line, "aimfps=", 7) == 0) g_picture.aim = atoi(line + 7) == 30 ? 30 : 60;
 		else if (strncmp(line, "antialias=", 10) == 0) g_picture.antialias = atoi(line + 10);
 		else if (strncmp(line, "gamma=", 6) == 0)
@@ -159,6 +163,8 @@ void Session::saveSettings()
 	fprintf(f, "combat=%s\n", combatMode == COMBAT_GBAC ? "gbac" : "vanilla");
 	fprintf(f, "numbers=%s\n", hitIndicators ? "on" : "off");
 	fprintf(f, "bestattack=%s\n", bestAttack ? "on" : "off");
+	fprintf(f, "autosavedoor=%d\nautosavetravel=%s\nautosaverest=%s\n", autosaveDoor, autosaveTravel ? "on" : "off",
+		autosaveRest ? "on" : "off");
 	fprintf(f, "gamma=%d\n", g_gammaPct);
 	if (g_autoGamma >= 0)                // (not chosen: the console's default, on with QTM)
 		fprintf(f, "autogamma=%s\n", g_autoGamma ? "on" : "off");
@@ -173,7 +179,7 @@ void Session::saveSettings()
 	fprintf(f, "view=%s\n", viewMode == VIEW_MIN ? "min" : viewMode == VIEW_MAX ? "max" : viewMode == VIEW_MID ? "mid" : "auto");
 	fprintf(f, "viewpct=%d\ndetail=%d\npeople=%d\nmotion=%d\naimfps=%d\nantialias=%d\n", g_picture.view, g_picture.detail,
 		g_picture.people, g_picture.motion, g_picture.aim, g_picture.antialias);
-	fprintf(f, "fardetail=%d\n", g_picture.scenery);
+	fprintf(f, "fardetail=%d\nfpscap=%d\n", g_picture.scenery, g_picture.fpsCap);
 	if (g_picture.stats >= 0)
 		fprintf(f, "stats=%s\n", g_picture.stats ? "on" : "off");
 	fprintf(f, "hud=%d\nminimap=%s\n", g_picture.hud, g_picture.minimap ? "on" : "off");

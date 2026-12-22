@@ -134,6 +134,18 @@ void Session::drawWideOptions()
 		number("Text size", std::to_string(g_textSizePct) + "%", "What people say, the subtitles and the message boxes.", g_textSizePct,
 			kTextSizeMinPct, kTextSizeMaxPct, kTextSizeStepPct);
 		flag("Minimap", g_picture.minimap, "The map in the corner while you play.");
+		options.push_back({ "Autosave at doors", autosaveDoor == 0 ? "Never" : autosaveDoor == 1 ? "Every door"
+			: "Every " + std::to_string(autosaveDoor) + " minutes", autosaveDoor == 0 ? "Doors never save the game."
+			: autosaveDoor == 1 ? "Every door saves the game." : "A door saves the game once this long has passed since the last save.",
+			[this](int by) {
+				static const int kSteps[5] = { 0, 1, 5, 10, 15 };
+				int at = 0;
+				while (at < 4 && kSteps[at] != autosaveDoor)
+					at++;
+				autosaveDoor = kSteps[(at + by + 5) % 5];
+			} });
+		flag("Autosave after travel", autosaveTravel, "Silt striders, boats and guild guides save the game when you arrive.");
+		flag("Autosave before rest", autosaveRest, "Resting or waiting saves the game first.");
 		options.push_back({ "Performance", onOff(g_picture.stats > 0), "The frame rate and the memory left, along the top.", [](int) { g_picture.stats = g_picture.stats <= 0; } });
 	}
 	else if (screen == SCR_AUDIO)
@@ -172,6 +184,9 @@ void Session::drawWideOptions()
 				viewMode = at ? VIEW_AUTO : VIEW_MAX;
 				d.aim = at == 1 ? 30 : 60;
 			} });
+		options.push_back({ "Frame rate limit", d.fpsCap == 30 ? "30 a second" : "None",
+			d.fpsCap == 30 ? "Held to an even 30: steadier, without the jumps from 50 down to 30." : "As fast as it goes, up to 60.",
+			[&d](int) { d.fpsCap = d.fpsCap == 30 ? 60 : 30; } });
 		options.push_back({ "Antialiasing", d.antialias == 4 ? "4x" : d.antialias == 2 ? "2x" : "Off", "Smooths edges. Changes when Vita-Wind next starts.",
 			[&d](int by) { const int at = ((d.antialias == 4 ? 2 : d.antialias == 2 ? 1 : 0) + by + 3) % 3; d.antialias = at * 2; } });
 		snprintf(buf, sizeof(buf), "%.2f", g_gammaPct / 100.0f);
@@ -281,7 +296,7 @@ void Session::drawWideOptions()
 	if (in.down & KEY_Y)
 	{
 		if (screen == SCR_OPTIONS)
-			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, g_subtitles = true, g_textSizePct = kTextSizeDefaultPct, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
+			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, autosaveDoor = 5, autosaveTravel = autosaveRest = true, g_subtitles = true, g_textSizePct = kTextSizeDefaultPct, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
 		else if (screen == SCR_AUDIO)
 			effectsVolume = musicVolume = 100;
 		else if (screen == SCR_DISPLAY)

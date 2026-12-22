@@ -275,20 +275,23 @@ void Session::drawJournal()
 		closeScreen();
 }
 
-// The Vita's (a tab of mwgui/menus.cpp): the questlines, or the topics, at the left, what they say at the right. Right goes
-// into the page, whose topics are links; left or Circle back to the list
+// The Vita's (a tab of mwgui/menus.cpp), as OpenMW's journal in our style. Quests: the lists at the left (Active, All,
+// the whole journal by date, the questlines); one chosen, its quests by title (how each began under it), the page at
+// the right the highlighted quest's whole history. Topics: the letters, then a letter's topics. Right or Cross goes into
+// the page, whose topics are links; Circle back a step
 void Session::wideJournal()
 {
 	namespace B = Brand;
 	const UiInput& in = uiIn();
 	const std::string find = lower(journalSearch);
-	const int tab = B::filters({ "Entries", w.game.gmst("stopics", "Topics") }, journalTab, 24, B::kTop, 272, menuAbove);
+	const int tab = B::filters({ "Quests", w.game.gmst("stopics", "Topics") }, journalTab, 24, B::kTop, 272, menuAbove);
 	if (tab != journalTab)
 	{
 		journalTab = tab;
 		journalTopic.clear();
+		journalQuest.clear();
 		list2 = journalCatList = UiList();
-		journalPicking = false;
+		journalPicking = journalInCat = false;
 		journalLetter = 0;
 		playSound(-1, "Menu Click");
 	}
@@ -309,28 +312,49 @@ void Session::wideJournal()
 		const std::string title = j != w.game.journals.end() ? j->second.title : "";
 		return (title.empty() ? "" : title + "\n") + dialogueSubstitute(w, l.text, -1);
 	};
-	// (journalCat kActive: the quests not finished yet, every questline's)
-	const int kActive = kQuestLineCount + 1;
-	const long key = (long)(std::hash<std::string>()("wide|" + std::to_string(journalCat) + "|" + find + "|" + std::to_string(w.journal.size())
-		+ "|" + std::to_string(w.questFinished.size())) & 0x7fffffff);
+	// The quests by title, worked out again when the journal or what's finished changes
+	const long qkey = (long)(std::hash<std::string>()(std::to_string(w.journal.size()) + "|" + std::to_string(w.questFinished.size())) & 0x7fffffff);
+	if (qkey != journalQuestsKey)
+	{
+		journalQuestsKey = qkey;
+		journalQuests.clear();
+		std::unordered_map<std::string, int> at;
+		for (int i = 0; i < (int)w.journal.size(); i++)
+		{
+			const std::string quest = lower(w.journal[i].quest);
+			auto j = w.game.journals.find(quest);
+			if (j == w.game.journals.end() || j->second.title.empty())
+				continue;                          // (untitled: OpenMW doesn't list them either)
+			const std::string key = lower(j->second.title);
+			auto it = at.find(key);
+			if (it == at.end())
+			{
+				it = at.emplace(key, (int)journalQuests.size()).first;
+				JournalQuest q;
+				q.title = j->second.title;
+				q.first = dialogueSubstitute(w, w.journal[i].text, -1);
+				q.line = questLine(quest);
+				journalQuests.push_back(q);
+			}
+			JournalQuest& q = journalQuests[it->second];
+			q.lines.push_back(i);
+			q.done = q.done || w.questFinished.count(quest);
+		}
+		std::sort(journalQuests.begin(), journalQuests.end(), [](const JournalQuest& a, const JournalQuest& b) { return lower(a.title) < lower(b.title); });
+	}
+	// The lists: kActive the quests not done, 0 all of them, kByDate every entry newest first, 1 + a questline's index
+	const int kActive = kQuestLineCount + 1, kByDate = kQuestLineCount + 2;
+	auto inList = [&](const JournalQuest& q, int cat) {
+		return cat == kActive ? !q.done : cat == 0 || q.line == cat - 1;
+	};
+	const long key = (long)(std::hash<std::string>()("wide|" + find + "|" + std::to_string(w.journal.size())) & 0x7fffffff);
 	if (key != journalShownKey)
 	{
 		journalShownKey = key;
 		journalShown.clear();
-		journalCatCount.assign(kQuestLineCount + 2, 0);
 		for (int i = (int)w.journal.size() - 1; i >= 0; i--)
-		{
-			const std::string quest = lower(w.journal[i].quest);
-			const int line = questLine(quest);
-			if (!find.empty() && lower(entryText(w.journal[i])).find(find) == std::string::npos)
-				continue;
-			const bool active = !w.questFinished.count(quest);
-			journalCatCount[0]++;
-			journalCatCount[line + 1]++;
-			journalCatCount[kActive] += active;
-			if (journalCat == 0 || journalCat == line + 1 || (journalCat == kActive && active))
+			if (find.empty() || lower(entryText(w.journal[i])).find(find) != std::string::npos)
 				journalShown.push_back(i);
-		}
 	}
 	// The topics by their first letter (anything else: #)
 	auto letterOf = [](const std::string& t) {
@@ -344,27 +368,67 @@ void Session::wideJournal()
 	bool above = false;
 	int pages = 1;
 	std::string letterPage;           // the letters shown: the lit one's topics
-	if (journalTab == 0)
+	std::string listPage;             // a list lit, not chosen: its quests' titles
+	if (journalTab == 0 && !journalInCat)
 	{
-		std::vector<int> cats;
-		for (int k = 0; k <= kQuestLineCount + 1; k++)
+		std::vector<int> cats = { kActive, 0, kByDate };
+		std::vector<int> count(kQuestLineCount + 3, 0);
+		for (auto& q : journalQuests)
 		{
-			const int c = k == 0 ? 0 : k == 1 ? kActive : k - 1;      // All, Active, then the questlines
-			if (c == 0 || c == kActive || journalCatCount[c] > 0)
-			{
-				rows.push_back({ c == 0 ? "All quests" : c == kActive ? "Active quests" : kQuestLines[c - 1].name, std::to_string(journalCatCount[c]) });
-				cats.push_back(c);
-			}
+			count[0]++;
+			count[kActive] += !q.done;
+			count[q.line + 1]++;
 		}
-		B::rows(journalCatList, 24, ly, 272, lh, 38, rows, !inPage && !menuAbove, &above);
+		count[kByDate] = (int)journalShown.size();
+		for (int c = 1; c <= kQuestLineCount; c++)
+			if (count[c] > 0)
+				cats.push_back(c);
+		for (int c : cats)
+			rows.push_back({ c == kActive ? "Active quests" : c == 0 ? "All quests" : c == kByDate ? "The whole journal, by date"
+				: kQuestLines[c - 1].name, c == kByDate ? "" : std::to_string(count[c]) });
+		const int pick = B::rows(journalCatList, 24, ly, 272, lh, 38, rows, !inPage && !menuAbove, &above);
 		const int cat = cats[std::max(0, std::min(journalCatList.selected, (int)cats.size() - 1))];
 		if (cat != journalCat)
 		{
 			journalCat = cat;
 			journalPage = 0;
 		}
-		pages = std::max(1, ((int)journalShown.size() + kJournalPageEntries - 1) / kJournalPageEntries);
-		journalPage = std::max(0, std::min(journalPage, pages - 1));
+		if (cat == kByDate)
+		{
+			pages = std::max(1, ((int)journalShown.size() + kJournalPageEntries - 1) / kJournalPageEntries);
+			journalPage = std::max(0, std::min(journalPage, pages - 1));
+		}
+		else
+		{
+			for (auto& q : journalQuests)
+				if (inList(q, cat))
+					listPage += q.title + (q.done ? "  (done)\n" : "\n");
+			if (listPage.empty())
+				listPage = cat == kActive ? "No quests under way." : "No quests yet.";
+		}
+		if (pick >= 0 && cat != kByDate)
+		{
+			journalInCat = true;
+			journalQuest.clear();
+			list2 = UiList();
+			uiConsume(KEY_A);
+			playSound(-1, "Menu Click");
+		}
+	}
+	else if (journalTab == 0)
+	{
+		std::vector<const JournalQuest*> shown;
+		for (auto& q : journalQuests)
+			if (inList(q, journalCat))
+			{
+				shown.push_back(&q);
+				B::Row r = { q.title };
+				r.sub = q.first;
+				r.dim = q.done;
+				rows.push_back(r);
+			}
+		B::rows(list2, 24, ly, 272, lh, 50, rows, !inPage && !menuAbove, &above);
+		journalQuest = shown.empty() ? "" : shown[std::max(0, std::min(list2.selected, (int)shown.size() - 1))]->title;
 	}
 	else if (journalLetter == 0 && !journalTopicWanted)
 	{
@@ -423,17 +487,36 @@ void Session::wideJournal()
 	const float px = 322, py = B::kTop, pw = B::kW - 24 - px, ph = B::kFoot - py;
 	B::plate(px, py, pw, ph, 0.62f);
 	uiRect(px, py, pw, 1, B::fade(inPage ? B::kGold : B::kBronze, 0.9f));
-	const std::string what = journalTab == 0 ? "wide|" + std::to_string(journalCat) + "|" + std::to_string(journalPage) + "|" + find
-		: !letterPage.empty() ? "wide letter|" + letterPage : "wide topic|" + journalTopic;
-	const long rev = (long)(std::hash<std::string>()(what + "|" + std::to_string(w.journal.size()) + "|" + std::to_string(w.topicLog.size())) & 0x7fffffff);
+	const bool byDate = journalTab == 0 && !journalInCat && journalCat == kByDate;
+	const std::string what = journalTab == 1 ? (!letterPage.empty() ? "wide letter|" + letterPage : "wide topic|" + journalTopic)
+		: byDate ? "wide date|" + std::to_string(journalPage) + "|" + find
+		: journalInCat ? "wide quest|" + journalQuest : "wide list|" + listPage;
+	const long rev = (long)(std::hash<std::string>()(what + "|" + std::to_string(w.journal.size()) + "|" + std::to_string(w.topicLog.size())
+		+ "|" + std::to_string(journalQuestsKey)) & 0x7fffffff);
 	std::string text;
 	std::vector<UiLink> links;
 	if (rev != journalText.revision)
 	{
 		size_t skip = 0;
-		if (journalTab == 0)
+		if (byDate)
 			for (int k = journalPage * kJournalPageEntries; k < (int)journalShown.size() && k < (journalPage + 1) * kJournalPageEntries; k++)
 				text += entryText(w.journal[journalShown[k]]) + "\n\n";
+		else if (journalTab == 0 && !journalInCat)
+		{
+			text = listPage;
+			skip = text.size();           // (the titles no links)
+		}
+		else if (journalTab == 0)
+		{
+			for (auto& q : journalQuests)
+				if (q.title == journalQuest)
+				{
+					text = q.title + (q.done ? "  (done)" : "") + "\n\n";
+					skip = text.size();
+					for (int i : q.lines)
+						text += dialogueSubstitute(w, w.journal[i].text, -1) + "\n\n";
+				}
+		}
 		else if (!letterPage.empty())
 		{
 			text = letterPage;
@@ -455,24 +538,32 @@ void Session::wideJournal()
 				links.push_back({ m.begin, m.end, m.keyword });
 	}
 	const int hit = uiLinkTextBox(journalText, rev, px + 14, py + 10, pw - 28, ph - 20, text, links, 0.76f, inPage);
-	const bool letters = !letterPage.empty();
-	B::hints({ { B::CROSS, inPage ? "Open the topic" : letters ? "Choose" : "Read" }, { B::SQUARE, journalTab == 0 && journalPage < pages - 1 ? "Older" : "" },
-		{ B::TRIANGLE, journalTab == 0 && journalPage > 0 ? "Newer" : "" }, { B::CIRCLE, inPage ? w.game.gmst("sback", "Back")
-		: journalTab == 1 && journalLetter ? "Letters" : w.game.gmst("sclose", "Close") } },
-		journalTab == 0 && pages > 1 ? std::to_string(journalPage + 1) + " / " + std::to_string(pages) : dateText());
+	const bool letters = !letterPage.empty(), lists = journalTab == 0 && !journalInCat && !byDate;
+	const bool back = journalTab == 0 ? journalInCat : journalLetter != 0;
+	B::hints({ { B::CROSS, inPage ? "Open the topic" : letters || lists ? "Choose" : "Read" },
+		{ B::SQUARE, byDate && journalPage < pages - 1 ? "Older" : "" }, { B::TRIANGLE, byDate && journalPage > 0 ? "Newer" : "" },
+		{ B::CIRCLE, inPage || back ? w.game.gmst("sback", "Back") : w.game.gmst("sclose", "Close") } },
+		byDate && pages > 1 ? std::to_string(journalPage + 1) + " / " + std::to_string(pages) : dateText());
 	if (hit >= 0 && hit < (int)topics.size())
 	{
 		playSound(-1, "Menu Click");
 		journalTab = 1;
 		journalTopic = topics[hit];
 		journalTopicWanted = true;
+		journalPicking = false;
 	}
-	else if (journalTab == 0 && (in.down & KEY_Y) && journalPage < pages - 1)
+	else if (byDate && (in.down & KEY_Y) && journalPage < pages - 1)
 		journalPage++;
-	else if (journalTab == 0 && (in.down & KEY_X) && journalPage > 0)
+	else if (byDate && (in.down & KEY_X) && journalPage > 0)
 		journalPage--;
 	else if (inPage && (in.down & KEY_B))
 		journalPicking = false;
+	else if (journalTab == 0 && journalInCat && (in.down & KEY_B))
+	{
+		journalInCat = false;             // back to the lists, on the one left
+		journalQuest.clear();
+		playSound(-1, "Menu Click");
+	}
 	else if (journalTab == 1 && journalLetter && (in.down & KEY_B))
 	{
 		// back to the letters, on the one left
@@ -484,6 +575,6 @@ void Session::wideJournal()
 	}
 	else if (in.down & KEY_B)
 		closeScreen();
-	else if (!inPage && !menuAbove && !letters && (in.down & (KEY_A | KEY_RIGHT)))
+	else if (!inPage && !menuAbove && !letters && !lists && (in.down & (KEY_A | KEY_RIGHT)))
 		journalPicking = true;
 }

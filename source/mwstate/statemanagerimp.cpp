@@ -2059,6 +2059,7 @@ bool Session::save()
 	if (!savePath)
 		return false;
 	bool ok = w.saveGame(savePath) == SAVE_WRITTEN;
+	lastSaveMs = sysTimeMs();
 	notify(ok ? "Game saved." : "Saving failed.");
 	return ok;
 }
@@ -2087,6 +2088,7 @@ void Session::autosave()
 	if (!savePath)
 		return;
 	SaveOutcome out = w.saveGame(savePath, false, true);
+	lastSaveMs = sysTimeMs();
 	if (out == SAVE_WRITTEN)
 		notify("Game saved.");
 	else if (out == SAVE_FAILED)

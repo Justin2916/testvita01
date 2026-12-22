@@ -97,6 +97,13 @@ struct WindowManagerState
 	bool journalPicking = false;      // the questline list is open over the page (on the Vita: the D-pad is in the page)
 	bool journalTopicWanted = false;  // a link was followed: the list of topics goes to journalTopic
 	UiList journalCatList;
+	// The quests by their titles (OpenMW's journal: quests of one title are one, untitled ones aren't listed, done when
+	// any of its ids is finished): their journal lines oldest first
+	struct JournalQuest { std::string title, first; std::vector<int> lines; int line = 0; bool done = false; };
+	std::vector<JournalQuest> journalQuests;
+	long journalQuestsKey = -1;
+	bool journalInCat = false;        // the quests of the chosen list (journalCat) are listed, not the lists
+	std::string journalQuest;         // the quest shown (its title)
 	char journalLetter = 0;           // the topics shown: those starting with it (0: the letters to choose from)
 	UiGrid journalLetters;
 	std::vector<int> journalShown;    // w.journal's entries in the questline and the search, newest first
@@ -162,6 +169,12 @@ struct WindowManagerState
 	std::vector<Indicator> indicators;
 	// Options (settings.txt): difficulty -100..100 (Morrowind's slider), effects / music volume 0..100
 	int difficulty = 0, effectsVolume = 100, musicVolume = 100;
+	// Autosaves (Options): at a door every time (1), once N minutes have passed since the last save (N), or never (0);
+	// after a trip (silt strider, boat, guild guide) and before a rest, on or off. lastSaveMs: the last save of any kind
+	// (0: none yet this session, the first door counts from then)
+	int autosaveDoor = 5;
+	bool autosaveTravel = true, autosaveRest = true;
+	u64 lastSaveMs = 0;
 	float consoleBack = 0.0f;         // its output scrolled back by this many lines
 	bool consolePicking = false;      // the console's list of what is near, to choose the object its lines act on
 	std::string consoleDraft;         // what its keyboard opens with (Edit last: the line typed last)

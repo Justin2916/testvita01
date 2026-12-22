@@ -280,7 +280,18 @@ int rows(UiList& list, float x, float y, float w, float h, float rowH, const std
 		std::string t = r.text;
 		while (t.size() > 4 && uiTextWidth(t, scale) > x + w - 14 - nw - tx)
 			t = t.substr(0, t.size() - 4) + "...";
-		text(tx, ry + (rowH - 2 - lh) / 2, scale, r.dim ? fade(kAsh, 0.6f) : on ? kBone : kGold, t);
+		if (r.sub.empty())
+			text(tx, ry + (rowH - 2 - lh) / 2, scale, r.dim ? fade(kAsh, 0.6f) : on ? kBone : kGold, t);
+		else
+		{
+			// two lines: the text, and under it the sub, smaller and dim (a quest's title and how it began)
+			const float ss = scale * 0.78f, sl = uiLineHeight(ss), top = ry + (rowH - 2 - lh - sl) / 2;
+			text(tx, top, scale, r.dim ? fade(kAsh, 0.6f) : on ? kBone : kGold, t);
+			std::string u = r.sub;
+			while (u.size() > 4 && uiTextWidth(u, ss) > x + w - 14 - tx)
+				u = u.substr(0, u.size() - 4) + "...";
+			text(tx, top + lh, ss, fade(kAsh, r.dim ? 0.5f : 0.85f), u);
+		}
 		if (!r.note.empty())
 			text(x + w - 14, ry + (rowH - 2 - uiLineHeight(ns)) / 2, ns, on ? kBone : kAsh, r.note, 1);
 		if (uiHit(x, std::max(ry, y), w, std::min(ry + rowH, y + h) - std::max(ry, y)))

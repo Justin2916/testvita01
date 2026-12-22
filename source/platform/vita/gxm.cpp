@@ -101,7 +101,12 @@ void displayCallback(const void* data)
 	fb.width = Gxm::kScreenW;
 	fb.height = Gxm::kScreenH;
 	sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
-	sceDisplayWaitVblankStart();
+	// (capped: the frame stays up for that many refreshes, so a capped 30 is an even 30, not 40 to 60 and back)
+	const int every = g_frameVblanks;
+	if (every > 1)
+		sceDisplayWaitVblankStartMulti((unsigned)every);
+	else
+		sceDisplayWaitVblankStart();
 }
 
 void* patcherHostAlloc(void*, SceSize size)

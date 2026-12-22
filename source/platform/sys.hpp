@@ -24,6 +24,9 @@ typedef volatile u32 vu32;
 u64 sysTick();
 static const u64 kSysTickHz = 1000000ULL;
 inline float sysTicksToMs(u64 ticks) { return (float)ticks * 1000.0f / (float)kSysTickHz; }
+// The Vita's frame rate limit: each frame shown for this many of the screen's 60 refreshes (2: 30 a second), as the
+// display queue's callback waits them out (platform/vita/gxm.cpp; set by C3D_FrameRate)
+inline volatile int g_frameVblanks = 1;
 
 // The wall clock, local time, in milliseconds since 1 January 1900 (a save's date is made from it). Also used for
 // durations a millisecond is fine enough for

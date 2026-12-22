@@ -486,6 +486,10 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 {
 	// Index loop: StartScript / AddItem can append instances while we run. The local scripts run first,
 	// then the global ones (OpenMW's frame)
+	// (the slowest scripts of a frame they took over 8 ms, told once a second at most: Vivec's once-a-second 12-14 ms)
+	struct Slow { u64 ticks; int inst; };
+	Slow slow[3] = { { 0, -1 }, { 0, -1 }, { 0, -1 } };
+	const u64 runStart = sysTick();
 	for (int pass = globalOnly ? 1 : 0; pass < 2; pass++)
 	{
 		for (size_t i = 0; i < w.scripts.size(); i++)
@@ -508,12 +512,36 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 				w.scripts[i].targetCell.clear();
 			}
 			Ctx c{ w, host, (int)i, ref >= 0 || !w.scripts[i].item.empty() ? ref : w.scripts[i].target, dt };
+			const u64 at = sysTick();
 			exec(c, scriptBody(*w.scripts[i].script));       // (read back from the card if it isn't in)
+			const u64 took = sysTick() - at;
+			if (took > slow[2].ticks)
+			{
+				slow[2] = { took, (int)i };
+				std::sort(slow, slow + 3, [](const Slow& x, const Slow& y) { return x.ticks > y.ticks; });
+			}
 			// OnActivate lasts one frame; OnPCAdd / OnPCEquip stay set until the script clears them
 			w.scripts[i].activated = false;
 		}
 	}
 	w.scriptCell = w.current;
+	static u64 toldAt = 0;
+	const u64 now = sysTick(), all = now - runStart;
+	if (all > kSysTickHz * 8 / 1000 && now - toldAt > kSysTickHz)
+	{
+		toldAt = now;
+		std::string what;
+		for (const Slow& x : slow)
+			if (x.inst >= 0 && x.inst < (int)w.scripts.size() && w.scripts[x.inst].script)
+			{
+				const ScriptInstance& si = w.scripts[x.inst];
+				char part[160];
+				snprintf(part, sizeof(part), "%s%s %.1f ms%s%s", what.empty() ? "" : ", ", si.script->name.c_str(),
+					x.ticks * 1000.0f / kSysTickHz, si.ref >= 0 ? " on " : "", si.ref >= 0 ? w.refs[si.ref].id.c_str() : "");
+				what += part;
+			}
+		logf("scripts: %.1f ms this frame (%d running); slowest: %s", all * 1000.0f / kSysTickHz, (int)w.scripts.size(), what.c_str());
+	}
 }
 
 void scriptRunSnippet(World& w, ScriptHost& host, const Node& block, int speakerRef)

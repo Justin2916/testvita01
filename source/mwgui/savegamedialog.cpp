@@ -529,6 +529,7 @@ bool Session::makeSave()
 	std::string path = saveNewPath();
 	if (!w.saveGame(path.c_str()))
 		return false;
+	lastSaveMs = sysTimeMs();
 	notify("Game saved.");
 	addSaveToList(saveList);
 	// (the list shows the save just made: on another character's saves it goes to this one's)

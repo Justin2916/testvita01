@@ -249,11 +249,21 @@ void Session::adaptView(float workMs, float frameMs)
 	// (Mournhold's big areas under the sky adapt as outdoors: case perf-mournhold-sky-interiors)
 	if (w.current < 0 || !w.cells[w.current].underSky())
 	{
-		// (indoors the view is whole whatever this says: the Old 3DS keeps its outdoor view for the way out)
+		// (indoors the view is whole whatever this says: the Old 3DS keeps its outdoor view for the way out; the eased
+		// view is kept aside for it, or out in Vivec it crept back from 100% over twenty seconds, the fog drifting out)
 		if (!g_profile.keepViewIndoors)
+		{
+			if (viewOutside < 0.0f)
+				viewOutside = viewDrawn;
 			viewScale = viewDrawn = 1.0f;
+		}
 		viewWindowMs = 0.0f, viewWindowFrames = 0;
 		return;
+	}
+	if (viewOutside > 0.0f)
+	{
+		viewScale = viewDrawn = viewOutside;
+		viewOutside = -1.0f;
 	}
 	// Far detail goes before the view closes in, and comes back for another try after 20 seconds, then 40 ... 320
 	if (viewMode != VIEW_AUTO || g_profile.sceneryCells < 2 || w.scenery.empty())

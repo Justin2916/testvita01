@@ -878,7 +878,7 @@ bool Engine::frame()
 		logf("frame %d: submitted", traced++);
 	// The frame rate the session asks for (an Old 3DS: 30 or 20, Session::adaptView)
 	static int capNow = 60;
-	int capWant = session->autotest && !g_testFrameCap ? 60 : pausedBoost ? 60 : session->frameCap;
+	int capWant = session->autotest && !g_testFrameCap ? 60 : pausedBoost ? 60 : std::min(session->frameCap, g_picture.fpsCap);
 	if (loaded && capWant != capNow)
 	{
 		capNow = capWant;

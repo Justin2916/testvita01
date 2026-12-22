@@ -55,7 +55,7 @@ struct Hint { Button b; std::string what; };
 void hints(const std::vector<Hint>& list, const std::string& right = "");
 
 // A list. mark: a gold dot before the row (the spell that is ready); note: smaller, at the right
-struct Row { std::string text, note; int icon = -1; bool mark = false, dim = false; };
+struct Row { std::string text, note; int icon = -1; bool mark = false, dim = false; std::string sub; };   // sub: a dim line under the text
 // Both: the D-pad moves while keys is set; up from the first row sets *above (the filters take the focus). Returns the one
 // chosen: Cross on it, or a touch on the one already selected (a first touch selects)
 int rows(UiList& list, float x, float y, float w, float h, float rowH, const std::vector<Row>& items, bool keys, bool* above = nullptr);
