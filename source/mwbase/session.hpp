@@ -17,6 +17,8 @@ float npcClimbSlope(const World& w, const Ref& r);   // the steepest land an act
 // The save writer thread (mwstate/statemanagerimp.cpp): drain waits out a background autosave still on its way to
 // the card (before anything opens the file); stop also drops one between blocks (quitting)
 void saveWriterDrain();
+// True while the writer thread has a save waiting or being written to path (a New save's number stays taken)
+bool saveWriterHolds(const std::string& path);
 void saveWriterStop();
 
 static const float kPlaceTilt = -1.5707963f;      // a placed item set against a wall: on its back, against it

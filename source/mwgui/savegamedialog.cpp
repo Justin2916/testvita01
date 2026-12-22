@@ -360,6 +360,8 @@ std::string saveNewPath()
 		snprintf(path, sizeof(path), "%s/save_%03d.json", kSaveDir, i);
 		if (s_saveCacheOk && std::any_of(s_saveCache.begin(), s_saveCache.end(), [&](const SaveInfo& s) { return s.path == path; }))
 			continue;
+		if (saveWriterHolds(path))
+			continue;                      // (a New save still on its way to the card: its number is taken)
 		struct stat st;
 		if (stat(path, &st) != 0)
 			return path;

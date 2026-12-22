@@ -499,6 +499,7 @@ static volatile bool s_saveRunning = false;      // the thread has an image, or 
 static SaveImage* s_savePending = nullptr;
 static std::vector<SaveReport> s_saveReports;    // finished writes, for the main thread (meta, notify)
 static volatile bool s_keepWriting = false;      // the writer has a player's save (SaveImage::keep)
+static std::string s_writingPath;                // where the image the writer has goes (under s_saveLock)
 
 static void saveWriteWorker(void*)
 {
@@ -511,10 +512,12 @@ static void saveWriteWorker(void*)
 		{
 			s_saveRunning = false;
 			s_keepWriting = false;
+			s_writingPath.clear();
 			sysUnlock(&s_saveLock);
 			return;
 		}
 		s_keepWriting = img->keep;
+		s_writingPath = img->path;
 		sysUnlock(&s_saveLock);
 		u64 t0 = sysTimeMs();
 		bool ok = !s_saveAbort && packSaveImage(img);
@@ -573,6 +576,12 @@ static bool saveWriterEnqueue(SaveImage* img)
 		return false;
 	}
 	return true;
+}
+
+bool saveWriterHolds(const std::string& path)
+{
+	SysLockGuard<SysLock> g(&s_saveLock);
+	return (s_savePending && s_savePending->path == path) || (s_saveRunning && s_writingPath == path);
 }
 
 void saveWriterDrain()
