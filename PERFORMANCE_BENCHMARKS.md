@@ -67,7 +67,28 @@ Details, and what each comparison is worth, are in BUILD_PERFORMANCE_HISTORY.md.
    couple of full circles.
 5. Make one New save on the Saves screen, then quit through the menu.
 
-Run it once on "40, full view" and once on "60, view adapts". Send both logs.
+Run it once on "40, full view" and once on "60, view adapts". Send both logs. For #30, start the game twice before the
+first run: the first start writes the kept file list, so the second start's startup time is the one to compare.
+
+## Build #30 (waiting for a log)
+
+**Expected (Unverified):**
+- No distant build over ~20 ms once `distant: big objects kept in memory` is logged.
+- The loose files from the kept list in well under a second, against 4.8–14.1 s.
+- The quit's long frame shown as "save", not as the HUD.
+- `textures:` and `ai parts` lines to decide the next steps.
+
+**What to watch (asked for #30's tests):**
+- Memory through the whole session: the `heap:` line, now once a minute on the Vita, with `distant block <KB>`. That
+  shows whether the block is held and when it is given back. A give-back under pressure logs
+  `distant: big objects' block (N KB) given back for the heap`. The report sums this as "heap over the session".
+- First start against second start: the `vfs: ... loose files ...` line. The first launch lists the card; later launches
+  use the kept list. The background check logs when it starts and when it ends. The report gives how long it took and
+  the slow frames meanwhile.
+- Distant land while the read is still going, and after a give-back: it must look the same. Cells whose bytes haven't
+  arrived yet are read from the card, as before. The finish line counts cells built each way.
+- The overhead of the instruments. The AI parts are timed 1 frame in 8 (a clock read per part). The texture counters
+  are a few adds under the lock the cache already takes. Neither should show in the frame times.
 
 ## Build #29 (tested: results in BUILD_PERFORMANCE_HISTORY.md)
 

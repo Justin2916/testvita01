@@ -208,3 +208,22 @@ Each part is a commit of its own (BUILD_PERFORMANCE_HISTORY.md lists them with t
 
 **Next, from #29's log:** which of seek, queue and read dominates cell reading; the HUD part; core 1's idle share. Then
 the choice between 1(c), 2 and 5.
+
+## Build #30: what went in, and what waits
+
+**In:**
+- The distant big objects kept in memory (read once in the background).
+- The Data Files list kept between starts (checked in the background every start).
+- The measurement fixes listed in BUILD_PERFORMANCE_HISTORY.md's #30 entry.
+
+**Waiting for #30's logs:**
+- **A kept-textures cache:** decided by the `textures: ... read again` counts, sized from the heap and linear memory the
+  logs show free, not a fixed number.
+- **The second core:** SECOND_CORE_PLAN.md, a design and synchronization plan for review. It is decided by `ai parts` and
+  a proposed physical-idle probe.
+- **The quit save's 1.6 s** (put together 274 ms, packed 926, card 413). The new `zlib N of it` says which half of
+  "packed" to work on. Options, none of them changing what is written or how (to a .tmp, renamed over the last good
+  save):
+  - zlib on core 2 fed by the main thread's printing, in a bounded pipeline: the same bytes, the two halves overlapped.
+  - A direct writer for the biggest sections in place of cJSON's printing.
+  - More sections kept as text between saves when unchanged, as the journal and the talk already are.

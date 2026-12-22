@@ -13,6 +13,48 @@ Labels: **Confirmed** (shown by a Vita log), **Code-verified** (read in the sour
 
 ---
 
+## #30: distant objects kept, the file list kept, measurement fixed (waiting for a log)
+
+Each change is its own commit and its own log line, so each is measured apart.
+
+| Commit | Change | What should move | Measured by (log line) |
+|---|---|---|---|
+| measurement | Per-thread counters by thread id: `thread_local` is shared by the Vita's threads (Confirmed in #29) | `io:` rows per thread; AI and distant "the card N ms" no longer counting other threads' reads | `io: <thread>` |
+| measurement | A save made from a menu booked as "save", not as the HUD | The quit's 1.6 s "draw hud" shown as "save" | `slow frame: ... save N` |
+| measurement | The save's packing split: zlib against the JSON's printing | Says which half of the quit save's 926 ms to work on | `save: ... packed N, zlib M of it` |
+| measurement | The view as drawn and the Frame rate setting in the 10 s line | "40, full view" shows drawn 100% | `view distance N% (drawn M%, ...)` |
+| measurement | Textures read again after being let go: count, KB, how long gone, reload cost | Decides whether a kept-textures cache is worth it | `textures: ... read again ...` |
+| measurement | AI's "rest" in parts, timed one frame in eight; the per-person card check reads the main thread's slot once a frame, not twice a person | AI per person back toward #28's 46 µs (Suspected: #29's checks cost ~20 µs a person) | `ai parts a frame` |
+| distant | The big objects' section read once by a thread on core 2 into one block, in 128 KB `sceIoPread` pieces; a cell is built from memory once its bytes are in, else from the card as before | Distant builds' 64–633 ms reads gone after the first second or two of a session | `distant: big objects kept in memory` and `distant: N cells built` |
+| file list | The loose files' list kept beside Data Files and used while the root's entries match; every start checks it again in the background and puts any change in use | Startup's loose-file listing (4.8–14.1 s) down to the list's read | `vfs: ... loose files N ms (the kept list ...)` and `vfs: the kept list ... checked` |
+| title Options | Options on the title screen: the game's own Options screen (all five tabs, the console shortcut left out), on the saved settings | Not performance: settings changed before a game loads | by hand |
+| save over | On the Saves screen, △ saves over the selected save after a Yes/No; written to a .tmp and renamed over the old only once whole (as every save) | Not performance | `saves: saving over <path>`, then `save: ... written` |
+
+**Memory (to be measured, Unverified until the log):**
+- Distant objects: one heap block the size of the section. The log gives the size and the heap used before and after.
+  Built cells' GPU buffers are the same as before, built from memory instead of the card, so the runtime cost is the
+  block alone.
+- The block isn't taken if it would leave under 48 MB of the heap free or take over a third of what's free.
+- It is the first thing given back when the heap runs out (`Session::relieveMemory`). After that, builds read the card
+  again for the rest of the session.
+- One early block of fixed size, never resized, so it adds no fragmentation in play.
+- The file list: the text of 9,568 paths on the card (~0.5 MB). In memory it's freed after use, except the list kept for
+  the background check.
+
+**Startup (to be measured):** the first start after #30 lists the card as before and writes the list. From the second
+start the loose files come from the list. The background check then lists the card again on core 2 at low priority
+while the title screen is up.
+
+**Regressions to watch:**
+- Cell streaming slowed during the first seconds while the distant objects and the file check read the card. Both run
+  at low priority on core 2, and the stream thread is on core 1.
+- A file added or removed in Data Files: the background check finds it and logs it. Until the check ends, the old list
+  is in use.
+- Heap: the block's size against free memory in a long session.
+- `memory: the heap ran out` lines: now they say whether the distant block was given back.
+
+---
+
 ## #29: results (logs 42eedad1 "40, full view" and 64f80504 "60, view adapts")
 
 The ring route: Balmora, Barilzar's Mazed Band to the Vivec Temple, outdoors in Vivec, a New save, quit. Both runs took the
