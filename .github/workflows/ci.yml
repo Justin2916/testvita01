@@ -5,7 +5,12 @@ name: CI
 # by hand: a green check here does not mean a change is verified.
 #
 # The run's page (Actions tab) has the two downloads a player needs: Vita-Wind-Converter (the converter zip) and
-# vitawind-vpk (the game). A tag v* also makes a release with both.
+# vitawind-vpk (the game). A tag v* also makes a release with both. vitawind-elf is the same game with its symbols, for
+# reading a crash dump (ux0:data/psp2core-*.psp2dmp) back to functions and lines.
+#
+# Run by hand (Actions, CI, Run workflow), with source_ref: an earlier commit's game built again, with its symbols, and
+# compare_run: the run whose vitawind-vpk it is checked against (the code must be byte for byte the build that crashed);
+# decode: crash dump offsets (seg1, hex, spaces between) looked up in it. The answer is a notice on the run (annotations)
 
 on:
   pull_request:
@@ -13,17 +18,33 @@ on:
     branches: [main, "claude/**"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "An earlier commit to build again (empty: this branch)"
+        required: false
+        default: ""
+      compare_run:
+        description: "The run id whose vitawind-vpk the rebuilt game is checked against"
+        required: false
+        default: ""
+      decode:
+        description: "Crash dump offsets into the game's code (seg1), hex, separated by spaces"
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  actions: read          # (a rebuild's check downloads an earlier run's vitawind-vpk)
 
-# A newer push to the same branch cancels the run still going for the older one
+# A newer push to the same branch cancels the run still going for the older one (a rebuild of an earlier commit is its
+# own group: it neither cancels the branch's build nor is cancelled by it)
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.source_ref || 'tip' }}
   cancel-in-progress: true
 
 jobs:
   tools:
+    if: ${{ !inputs.source_ref }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +64,7 @@ jobs:
           path: release/Vita-Wind-Converter.zip
 
   native-build:
+    if: ${{ !inputs.source_ref }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +80,13 @@ jobs:
       VITASDK: /home/runner/vitasdk
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+      # (the helpers from this branch, whichever commit is built: an earlier one may not have them)
+      - uses: actions/checkout@v4
+        with:
+          path: ci-tools
+          sparse-checkout: tools/ci
       - name: VitaSDK
         run: |
           git clone --depth 1 https://github.com/vitasdk/vdpm "$RUNNER_TEMP/vdpm"
@@ -72,6 +101,44 @@ jobs:
         with:
           name: vitawind-vpk
           path: build-vita/vitawind.vpk
+      # The game with its symbols (the VPK's eboot.bin is made from it): a crash dump's addresses read back to lines
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vitawind-elf
+          path: build-vita/vitawind
+          retention-days: 30
+      # A rebuild checked against the build that was played: the code byte for byte, or the dump's addresses mean nothing
+      - name: The earlier run's game
+        if: ${{ inputs.compare_run }}
+        uses: actions/download-artifact@v4
+        with:
+          name: vitawind-vpk
+          path: earlier
+          run-id: ${{ inputs.compare_run }}
+          github-token: ${{ github.token }}
+      - name: Compare with it, and decode the crash addresses
+        if: ${{ inputs.compare_run || inputs.decode }}
+        env:
+          DECODE: ${{ inputs.decode }}
+          COMPARE: ${{ inputs.compare_run }}
+        run: |
+          set +e
+          {
+            if [ -n "$COMPARE" ]; then
+              unzip -o -q build-vita/vitawind.vpk eboot.bin -d rebuilt
+              unzip -o -q earlier/vitawind.vpk eboot.bin -d earlier
+              python3 ci-tools/tools/ci/self_compare.py rebuilt/eboot.bin earlier/eboot.bin build-vita/vitawind.velf
+              echo "compare exit $?"
+            fi
+            if [ -n "$DECODE" ]; then
+              python3 ci-tools/tools/ci/decode_addrs.py build-vita/vitawind "$VITASDK/bin/arm-vita-eabi-addr2line" \
+                "$VITASDK/bin/arm-vita-eabi-objdump" $DECODE
+            fi
+          } > decoded.txt 2>&1
+          cat decoded.txt
+          # (one notice, its lines joined: what the API gives back of a run is its annotations)
+          body=$(sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' decoded.txt)
+          echo "::notice title=Rebuild check and crash addresses::${body}"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
