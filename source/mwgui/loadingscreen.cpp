@@ -345,6 +345,8 @@ void startupMovie(C3D_RenderTarget* top, C3D_RenderTarget* bottom, const char* d
 
 // Title screen: new game or any save. Returns the save path, "" for a new game, "quit" on START. notice: shown under
 // the title (a save that wouldn't read). showFrames > 0: shown that many frames whatever the saves, then "" (VITAWIND_INTRO)
+std::function<bool(bool first)> g_titleOptions;
+
 static std::string titleScreenWide(const char* dataDir, const char* notice)
 {
 	using namespace Brand;
@@ -358,16 +360,18 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 		if (!saves[i].bundled && (newest < 0 || (saves[i].order != saves[newest].order ? saves[i].order > saves[newest].order
 			: saves[i].time > saves[newest].time)))
 			newest = (int)i;
-	enum { CONTINUE, NEW_GAME, LOAD, QUIT };
+	enum { CONTINUE, NEW_GAME, LOAD, OPTIONS, QUIT };
 	std::vector<int> items;
 	if (newest >= 0)
 		items.push_back(CONTINUE);
 	items.push_back(NEW_GAME);
 	if (!saves.empty())
 		items.push_back(LOAD);
+	if (g_titleOptions)
+		items.push_back(OPTIONS);
 	items.push_back(QUIT);
 	int focus = 0, row = 0;
-	bool loading = false, was = false, dragged = false;
+	bool loading = false, was = false, dragged = false, options = false, optionsFirst = false;
 	float scroll = 0.0f, shown = 0.0f;
 	int lastX = 0, lastY = 0, pressX = 0, pressY = 0;
 	u64 lastTick = sysTick();
@@ -408,10 +412,20 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 		linearRetire(true);
 		C3D_RenderTargetClear(C2D_Canvas(), C3D_CLEAR_ALL, 0x000000FF, 0);
 		C2D_SceneBegin(C2D_Canvas());
+		// (Options: the game's own Options screen over the title's picture, until it's closed)
+		if (options)
+		{
+			backdrop(0.55f);
+			options = g_titleOptions(optionsFirst);
+			optionsFirst = false;
+			C3D_FrameEnd(0);
+			continue;
+		}
 		shown = fminf(1.0f, fmaxf(0.0f, shown + (loading ? ui.dt : -ui.dt) * 6.0f));
 		backdrop(0.10f + 0.45f * shown);
-		// the menu, a row under the title
-		const float mh = 58, mw = 212, my = 406, left = (kW - items.size() * mw) / 2;
+		// the menu, a row under the title (five choices narrower, to fit the screen)
+		const float mh = 58, mw = fminf(212.0f, (kW - 2 * kMargin) / (float)items.size()), my = 406,
+			left = (kW - items.size() * mw) / 2;
 		plate(0, my - 12, kW, mh + 24, 0.72f);
 		uiRect(0, my - 12, kW, 2, fade(kBronze, 0.6f));
 		if (!loading)
@@ -423,7 +437,7 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 		int chosen = -1;
 		for (size_t i = 0; i < items.size(); i++)
 		{
-			static const char* const kWords[] = { "Continue", "New game", "Load game", "Quit" };
+			static const char* const kWords[] = { "Continue", "New game", "Load game", "Options", "Quit" };
 			const bool on = (int)i == focus;
 			std::string note;
 			if (items[i] == CONTINUE)
@@ -472,6 +486,8 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 			result = "";
 		else if (chosen == LOAD)
 			loading = !loading;
+		else if (chosen == OPTIONS)
+			options = optionsFirst = true, loading = false;
 		else if (chosen == QUIT)
 			result = "quit";
 		if (notice)

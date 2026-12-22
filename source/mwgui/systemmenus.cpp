@@ -330,7 +330,7 @@ void Session::drawWideOptions()
 			const int c = (int)(powf(i / 15.0f, 1.0f / gammaValue()) * 255.0f + 0.5f);
 			uiRect(x + 20 + i * (w0 - 40) / 16, ny + 28, (w0 - 40) / 16 + 1, 18, C2D_Color32(c, c, c, 255));
 		}
-	B::hints({ { B::SQUARE, "Defaults" }, { B::TRIANGLE, screen == SCR_OPTIONS ? "Console" : screen == SCR_LOOK && g_gyroAim > 0 ? "Calibrate" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } });
+	B::hints({ { B::SQUARE, "Defaults" }, { B::TRIANGLE, screen == SCR_OPTIONS && !atTitle ? "Console" : screen == SCR_LOOK && g_gyroAim > 0 ? "Calibrate" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } });
 	if (in.down & KEY_Y)
 	{
 		if (screen == SCR_OPTIONS)
@@ -361,7 +361,7 @@ void Session::drawWideOptions()
 	}
 	if (screen == SCR_LOOK && g_gyroAim > 0 && (in.down & KEY_X))
 		g_gyroCalibrate = true;
-	else if (screen == SCR_OPTIONS && (in.down & KEY_X))
+	else if (screen == SCR_OPTIONS && !atTitle && (in.down & KEY_X))
 	{
 		if (target >= 0)
 			console.selected = target;

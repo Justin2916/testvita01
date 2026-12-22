@@ -172,6 +172,22 @@ bool Engine::prepare()
 	session = new Session();
 	autoinput = loadAutoinput();
 	session->autotest = !autoinput.empty();
+	// The title's Options: the game's own Options screen, on the settings as saved (Session::start reads them again).
+	// Each change is saved as it's made, as in play. ([this]: the session in use, also after a save that wouldn't load)
+	g_titleOptions = [this](bool first) {
+		if (first)
+		{
+			session->loadSettings();
+			audioSetScales(session->effectsVolume / 100.0f, session->musicVolume / 100.0f);
+			session->atTitle = true;
+			session->openScreen(SCR_OPTIONS);
+		}
+		session->drawWideOptions();
+		if (session->screen != SCR_NONE)
+			return true;
+		session->atTitle = false;
+		return false;
+	};
 	// (a scripted run makes each crosshair pick the long way too, and the two must agree: worldPick)
 	g_pickCheck = session->autotest;
 	logBuffered(!session->autotest);          // play: the log written every 2 s, tests every line
