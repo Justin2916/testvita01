@@ -695,6 +695,11 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 	}
 	else
 		uiTextCentered(x + vw / 2, y + vh / 2 - 8, 0.45f, col::textDim, outside && !local ? "No map" : "...");
+	if (!full)
+	{
+		extern void hudNoteMarkers(u32 n);
+		hudNoteMarkers((u32)markers.size());
+	}
 	// A marker's name on the map screen: tap it, and it stays until the next tap (a finger dragged on the map pans it)
 	int& pinned = local ? mapDoorTip : mapPlaceTip;
 	auto markerAt = [&](float px, float py, float slack) {

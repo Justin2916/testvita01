@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <citro2d.h>
 #include <cmath>
+#include <cstdio>
+#include <string>
 
+#include "components/debug/debuglog.hpp"
 #include "mwbase/session.hpp"
 #include "mwgui/brand.hpp"
 #include "mwgui/windowmanagerimp.hpp"
@@ -15,6 +18,8 @@
 using namespace Brand;
 
 static u32 tone(u32 c, float a) { return Brand::fade(c, a); }
+
+extern int g_uiDraws;
 
 namespace
 {
@@ -31,6 +36,94 @@ float shownFor(Called& c, const std::string& now, float time)
 	}
 	return std::clamp((c.until - time) / 0.6f, 0.0f, 1.0f);
 }
+
+// Where the HUD's time goes, by part (#28: ~9 ms a frame at ~900 pieces, ~1 ms at ~120, and which part not known): each
+// part's CPU time and pieces (text glyphs, rectangles, pictures: g_uiDraws), summed over a second for the log's
+// "hud parts:" line (hudPartsLog), and a line at once when a frame's pieces jump to twice the last second's peak
+enum HudPart { HP_OVER, HP_AIM, HP_ABOVE, HP_BARS, HP_SLOTS, HP_MAP, HP_EFFECTS, HP_SAID, HP_WHEEL, HP_COUNT };
+const char* const kHudPartNames[HP_COUNT] = { "over", "aim", "notes", "bars", "slots", "map", "effects", "subtitles", "wheel" };
+struct HudParts
+{
+	u64 ticks[HP_COUNT] = {};
+	u32 pieces[HP_COUNT] = {}, peak[HP_COUNT] = {}, frames = 0, framePeak = 0, lastPeak = 0;
+	u32 markers = 0, markersPeak = 0;
+};
+HudParts s_hud;
+
+// Times a part from here to the next mark (or finish)
+struct HudClock
+{
+	int part = -1;
+	u64 at = 0;
+	int draws = 0;
+	u32 frame[HP_COUNT] = {};
+	void mark(int next)
+	{
+		const u64 now = sysTick();
+		if (part >= 0)
+		{
+			s_hud.ticks[part] += now - at;
+			const u32 n = (u32)(g_uiDraws - draws);
+			s_hud.pieces[part] += n;
+			frame[part] += n;
+		}
+		part = next;
+		at = now;
+		draws = g_uiDraws;
+	}
+	void finish()
+	{
+		mark(-1);
+		u32 all = 0;
+		for (int i = 0; i < HP_COUNT; i++)
+		{
+			all += frame[i];
+			s_hud.peak[i] = std::max(s_hud.peak[i], frame[i]);
+		}
+		s_hud.frames++;
+		// (a jump: the frame that brought it says what did)
+		if (s_hud.lastPeak >= 50 && all >= 2 * s_hud.lastPeak && all > s_hud.framePeak && all >= 300)
+		{
+			std::string line;
+			for (int i = 0; i < HP_COUNT; i++)
+				if (frame[i])
+					line += std::string(line.empty() ? "" : ", ") + kHudPartNames[i] + " " + std::to_string(frame[i]);
+			logf("hud: %u pieces this frame (the last second's most %u): %s", all, s_hud.lastPeak, line.c_str());
+		}
+		s_hud.framePeak = std::max(s_hud.framePeak, all);
+	}
+};
+}
+
+// Once a second from the main loop's stats: the parts when the HUD was costly (3 ms a frame or more) or drew many pieces
+void hudPartsLog(float hudMs)
+{
+	HudParts& h = s_hud;
+	if (h.frames && (hudMs >= 3.0f || h.framePeak >= 400))
+	{
+		std::string line;
+		for (int i = 0; i < HP_COUNT; i++)
+		{
+			const float ms = sysTicksToMs(h.ticks[i]) / h.frames;
+			if (ms < 0.05f && !h.pieces[i])
+				continue;
+			char part[96];
+			snprintf(part, sizeof(part), "%s%s %.2f ms %u pieces (most %u)", line.empty() ? "" : ", ", kHudPartNames[i], ms,
+				h.pieces[i] / h.frames, h.peak[i]);
+			line += part;
+		}
+		logf("hud parts a frame: %s; map markers %u (most %u)", line.c_str(), h.markers / h.frames, h.markersPeak);
+	}
+	h.lastPeak = h.framePeak;
+	const u32 keep = h.lastPeak;
+	h = HudParts();
+	h.lastPeak = keep;
+}
+
+void hudNoteMarkers(u32 n)
+{
+	s_hud.markers += n;
+	s_hud.markersPeak = std::max(s_hud.markersPeak, n);
 }
 
 void Session::drawPlayHud()
@@ -42,6 +135,8 @@ void Session::drawPlayHud()
 	UiTextSize hudWords(words);
 	const float edge = roundf(8.0f + 16.0f * size), kSlot = roundf(60.0f * size), kBarW = roundf(210.0f * size), kMapSize = roundf(164.0f * size);
 	const float kTiny = 0.5f, kSmall = 0.62f, kNote = 0.68f;
+	HudClock clock;
+	clock.mark(HP_OVER);
 	// ---- over the whole view, under everything else
 	if (w.stats.werewolf && !thirdPerson)
 	{
@@ -88,6 +183,7 @@ void Session::drawPlayHud()
 	}
 
 	// ---- the middle: where one aims, and at what
+	clock.mark(HP_AIM);
 	if (!orbiting)
 	{
 		const u32 shade = C2D_Color32(0, 0, 0, 110), mark = C2D_Color32(255, 255, 255, 200);
@@ -149,6 +245,7 @@ void Session::drawPlayHud()
 	}
 
 	// ---- above: who one fights, the breath under water, what has just happened
+	clock.mark(HP_ABOVE);
 	float above = 20;
 	if (enemyRef >= 0 && w.time < enemyUntil && w.active(enemyRef))
 	{
@@ -185,6 +282,7 @@ void Session::drawPlayHud()
 	}
 
 	// ---- low on the left: the bars, the weapon, the spell
+	clock.mark(HP_BARS);
 	const PlayerStats& s = w.stats;
 	const float foot = kH - edge;
 	{
@@ -203,6 +301,7 @@ void Session::drawPlayHud()
 		if (uiHit(edge, top, kBarW, foot - top) && (w.menusEnabled & MENU_STATS))
 			openScreen(SCR_STATS);
 	}
+	clock.mark(HP_SLOTS);
 	const InventoryItem* weapon = nullptr;
 	for (auto& it : w.inventory)
 		if (it.equipped)
@@ -255,6 +354,7 @@ void Session::drawPlayHud()
 		x += kSlot + 16;
 	}
 	// ---- low on the right: the map, where one is, the magic at work
+	clock.mark(HP_MAP);
 	const bool mapOn = g_picture.minimap;
 	if (mapOn)
 		ensureMapTexture(false);             // (started indoors too: in by the time the player steps out)
@@ -274,6 +374,7 @@ void Session::drawPlayHud()
 		if (uiHit(mx, my, kMapSize, kMapSize) && !w.game.map.file.empty() && ((w.menusEnabled & MENU_MAP) || !w.game.chargen))
 			openScreen(SCR_MAP);
 	}
+	clock.mark(HP_EFFECTS);
 	std::vector<ActiveEffect> magic = hudEffects();
 	hudEffectIcons = 0;
 	for (size_t k = 0; k < magic.size() && k < 12; k++)
@@ -309,6 +410,7 @@ void Session::drawPlayHud()
 	}
 
 	// ---- what is being said, over the bars' height
+	clock.mark(HP_SAID);
 	if (w.time < subtitleUntil && !subtitle.empty())
 	{
 		UiTextSize reading(uiReadingSize());
@@ -326,8 +428,10 @@ void Session::drawPlayHud()
 	if (fade > 0.0f)
 		uiRect(0, 0, kW, kH, C2D_Color32(0, 0, 0, (u8)(fminf(fade, 1.0f) * 255)));
 	uiSetTextMult(hudWords.was);                 // (the wheel at its own size)
+	clock.mark(HP_WHEEL);
 	drawPlayWheel();
 	drawPlacingHints();
+	clock.finish();
 	tip.clear();
 	topModal = TopModal();
 }

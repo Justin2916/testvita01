@@ -963,6 +963,8 @@ bool Engine::frame()
 			g_profCalls[PCALL_FLOORS] / frames, g_profCalls[PCALL_STEPS] / frames, g_profCalls[PCALL_OBJECTS] / frames,
 			g_replayCount, g_replayMissed);
 		g_replayCount = g_replayMissed = 0;
+		extern void hudPartsLog(float hudMs);
+		hudPartsLog(pd[DRAWP_HUD] / frames);      // (the HUD's parts, when it was costly: mwgui/playhud.cpp)
 		logf("view distance %d%%, frame work %.2fms, gpu work %u draws %u triangles a frame", (int)(session->viewScale * 100.0f),
 			session->workCost, secDraws / (frames ? frames : 1), secTris / (frames ? frames : 1));
 		secDraws = secTris = 0;
