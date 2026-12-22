@@ -39,6 +39,10 @@ def report(path):
     card_probe, cell_card, io_threads, busy = [], [], defaultdict(lambda: [0] * 8), defaultdict(list)
     hud_parts, hud_jumps, shaders, play_shaders, paced, sync_saves = defaultdict(list), [], [], [], [0] * 6, []
     distant_card = []
+    # (#30's: the view drawn and the Frame rate setting, textures read again, the kept distant objects, the kept file list,
+    # the AI's parts)
+    view_drawn, view_setting, tex_lines, distant_keep, vfs_list, ai_parts = [], Counter(), [], [], [], defaultdict(list)
+    heap_lines, check_from, check_to, slow_at = [], None, None, []      # (heap over the session; the file check's window)
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -68,6 +72,10 @@ def report(path):
             for k, v in re.findall(r"(\w+) ([\d.]+)", s[len("profile other:"):]):
                 other[k].append(float(v))
         elif s.startswith("view distance"):
+            mv = re.match(r"view distance \d+% \(drawn (\d+)%, \w+, limit \d+, ([^)]*)\)", s)
+            if mv:
+                view_drawn.append(int(mv[1]))
+                view_setting[mv[2]] += 1
             mm = re.search(r"(\d+) draws (\d+) triangles", s)
             if mm and int(mm[1]) > 150:          # (outdoors and in towns: menus and interiors have fewer)
                 draws.append(int(mm[1]))
@@ -76,6 +84,7 @@ def report(path):
             mm = re.match(r"slow frame: ([\d.]+) ms \(update ([\d.]+)", s)
             if mm:
                 slow.append(float(mm[1]))
+                slow_at.append((t, float(mm[1])))
                 rest = s.split("):", 1)[1] if "):" in s else ""
                 parts = [(float(v), k.strip()) for k, v in re.findall(r"([a-z ]+?) ([\d.]+)", rest)]
                 if parts:
@@ -144,6 +153,24 @@ def report(path):
                 distant_card.append(int(mm[1]))
         elif re.match(r"ai: \S+ took", s):
             ai_slow.append(s)
+        elif s.startswith("heap: ") and "biggest free block" in s:
+            mm = re.match(r"heap: (\d+)KB used, \d+KB peak, (\d+)KB in the biggest free block.*?(?:distant block (\d+)KB)?$", s)
+            if mm:
+                heap_lines.append((t, int(mm[1]), int(mm[2]), int(mm[3]) if mm[3] is not None else None))
+        elif s.startswith("vfs: checking the kept list"):
+            check_from = t
+        elif s.startswith("vfs: the kept list") or s.startswith("vfs: Data Files changed"):
+            check_to = t
+            vfs_list.append(s)
+        elif s.startswith("textures: ") and "Session:" in s:
+            tex_lines.append(s)
+        elif s.startswith("distant: big objects"):
+            distant_keep.append(s)
+        elif s.startswith("vfs: ") and ("loose files" in s or "kept list" in s or "Data Files changed" in s):
+            vfs_list.append(s)
+        elif s.startswith("ai parts a frame"):
+            for k, v in re.findall(r"([a-z ]+?) ([\d.]+)(?:,|;)", s.split("):", 1)[-1]):
+                ai_parts[k.strip()].append(float(v))
     out.append(f"frame rate a second (play only): {summary(fps, ' fps', 1)}; under 20 fps {sum(f < 20 for f in fps)} s, "
                f"under 30 {sum(f < 30 for f in fps)} s of {len(fps)}")
     out.append("update ms: " + ", ".join(f"{k} {st.mean(v):.2f}" for k, v in upd.items() if v) if upd else "update: missing")
@@ -196,6 +223,43 @@ def report(path):
         n = sum(paced[:4]) or 1
         out.append(f"paced display: held 1 refresh {100 * paced[0] / n:.1f}%, 2 {100 * paced[1] / n:.1f}%, 3 {100 * paced[2] / n:.1f}%, "
                    f"4+ {100 * paced[3] / n:.1f}% of {n} frames; late {paced[4]}, clock reset {paced[5]}")
+    # #30's
+    if view_drawn:
+        out.append(f"view drawn (10 s lines): {summary(view_drawn, '%', 0)}; setting: "
+                   + ", ".join(f"{k} {n}" for k, n in view_setting.most_common()))
+    else:
+        out.append("view drawn: missing (before #30)")
+    if tex_lines:
+        mm = re.search(r"Session: (\d+) loaded \((\d+) KB\), (\d+) again \((\d+) KB, (\d+) ms\)", tex_lines[-1])
+        within = [0, 0, 0, 0]
+        for ln in tex_lines:
+            w = re.search(r"within 10 s (\d+), a minute (\d+), 5 minutes (\d+), later (\d+)", ln)
+            if w:
+                within = [a + int(b) for a, b in zip(within, w.groups())]
+        if mm:
+            out.append(f"textures read again after being let go: {mm[3]} of {mm[1]} loads ({int(mm[4]) / 1024:.1f} of "
+                       f"{int(mm[2]) / 1024:.1f} MB, {int(mm[5])} ms of loading); gone under 10 s {within[0]}, under a minute "
+                       f"{within[1]}, under 5 minutes {within[2]}, longer {within[3]}")
+    else:
+        out.append("textures read again: missing (before #30)")
+    out.append("distant objects kept: " + ("\n  " + "\n  ".join(distant_keep) if distant_keep else "missing (before #30)"))
+    out.append("file list: " + ("\n  " + "\n  ".join(vfs_list) if vfs_list else "missing (before #30)"))
+    if heap_lines:
+        used = [h[1] for h in heap_lines]
+        big = [h[2] for h in heap_lines]
+        held = [h[3] for h in heap_lines if h[3] is not None]
+        span = (heap_lines[-1][0] - heap_lines[0][0]) / 1e6
+        out.append(f"heap over the session ({len(heap_lines)} lines, {span / 60:.1f} min): used {min(used) / 1024:.0f}-"
+                   f"{max(used) / 1024:.0f} MB (last {used[-1] / 1024:.0f}), biggest free block min {min(big) / 1024:.0f} MB"
+                   + (f", distant block held {held[0] // 1024} MB at first, {held[-1] // 1024} MB at the end" if held else ""))
+    if check_from is not None:
+        end = check_to if check_to is not None else (slow_at[-1][0] if slow_at else check_from)
+        during = [ms for at, ms in slow_at if check_from <= at <= end]
+        out.append(f"file check in the background: {(end - check_from) / 1e6:.1f} s"
+                   + ("" if check_to is not None else " (no end logged)")
+                   + f"; slow frames meanwhile {len(during)}" + (f", worst {max(during):.0f} ms" if during else ""))
+    out.append("ai parts ms a frame: " + (", ".join(f"{k} {st.mean(v):.2f}" for k, v in ai_parts.items()) if ai_parts
+                                          else "missing (before #30)"))
     out.append(f"linear free MB: min {min(linfree):.0f}" if linfree else "linear free: missing")
     out.append(f"heap used MB: max {max(heap):.0f}" if heap else "heap: missing")
     return "\n".join(out)
