@@ -1038,17 +1038,30 @@ bool Engine::frame()
 		// a spurious out-of-memory that purged far cells and churned the heap it was watching
 		if (walkHeap)
 			heapNote(heapInUse());      // (the arenas' spare room counted free, as the room checks count it)
-		static int heapSecs = 0;
-		// (the Vita: each minute's walk, to follow memory through a long session, the distant block with it; the PC and
-		// tests, which walk every second: every 5 s)
-		if (walkHeap && ++heapSecs >= (kOneScreen ? 1 : 5) && !session->w.streamJob)
+		// The heap line at every walk (the Vita: once a minute, to follow memory through a long session, the distant block
+		// with it); the biggest-block probe only every fifth, as before #30 (every 5 minutes on the Vita, 5 s on the PC):
+		// it holds nearly all the free heap for a moment, and #30 had made it five times as often. Between probes the line
+		// gives the last probe's answer and its age
+		static int heapSecs = 4;         // (the first walk probes: a line from the first minute on)
+		static size_t biggest = 0;
+		static u64 biggestAt = 0;
+		if (walkHeap && ++heapSecs >= 5 && !session->w.streamJob)
 		{
 			heapSecs = 0;
+			biggest = heapLargestBlock();
+			biggestAt = sysTimeMs();
+		}
+		if (walkHeap && (kOneScreen || heapSecs == 0) && biggestAt)
+		{
 			const auto mi = mallinfo();
-			logf("heap: %dKB used, %uKB peak, %uKB in the biggest free block, %dKB in holes, %d objects in memory (%d slots), "
-				"distant block %uKB", mi.uordblks / 1024, (unsigned)(heapHighWater() / 1024),
-				(unsigned)(heapLargestBlock() / 1024), mi.fordblks / 1024, session->w.refsInMemory(),
-				(int)session->w.refs.size(), (unsigned)(distantKeptBytes() / 1024));
+			const unsigned ageS = (unsigned)((sysTimeMs() - biggestAt) / 1000);
+			char age[32] = "";
+			if (ageS > 1)
+				snprintf(age, sizeof(age), " (probed %u s ago)", ageS);
+			logf("heap: %dKB used, %uKB peak, %uKB in the biggest free block%s, %dKB in holes, %d objects in memory "
+				"(%d slots), distant block %uKB", mi.uordblks / 1024, (unsigned)(heapHighWater() / 1024),
+				(unsigned)(biggest / 1024), age, mi.fordblks / 1024, session->w.refsInMemory(), (int)session->w.refs.size(),
+				(unsigned)(distantKeptBytes() / 1024));
 		}
 		static int ioSecs = 0;
 		if (++ioSecs >= 10)
