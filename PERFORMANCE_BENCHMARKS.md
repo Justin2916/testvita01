@@ -70,6 +70,33 @@ Details, and what each comparison is worth, are in BUILD_PERFORMANCE_HISTORY.md.
 Run it once on "40, full view" and once on "60, view adapts". Send both logs. For #30, start the game twice before the
 first run: the first start writes the kept file list, so the second start's startup time is the one to compare.
 
+## Comparing builds (from #31 on)
+
+The same route, the same save and both settings for every build, so one build's logs can be set against another's:
+
+    python3 tools/perf/vita_log_report.py --compare <#29 40> <#30 40> <#31 40>
+    python3 tools/perf/vita_log_report.py --compare <#29 60> <#30 60> <#31 60>
+
+The table's first rows are the run's conditions: the save loaded, the Frame rate setting, the places travelled to. A
+comparison is only fair where those match. Every number is read from what the log states. A row a build doesn't log
+shows "-" (the parsers read #29's and #30's logs as before).
+
+## Build #31 (waiting for a log)
+
+**Changes:**
+- The title's Quit, and every other way out, stops the background Data Files check and waits until the thread has
+  ended before anything it reads is torn down (#30's title Quit crashed in `mw-vfscheck`). A quit during the check
+  logs `vfs: the background check stopped before its end, in N ms`.
+- The biggest-free-block probe is back to once every 5 minutes on the Vita. The `heap:` line stays once a minute and
+  gives the last probe's value, with `(probed N s ago)` when that probe is older.
+- The flicker count, measurement only: `distant: far cells swapped for their square N times; a far cell drawn past the
+  near view's end in M of F frames`, every 10 s outdoors.
+- CI keeps `vitawind-elf` (the game with its symbols) for crash dumps. It can also rebuild an earlier commit, by hand,
+  and check it against the build that was played.
+
+**What to watch:** the title Quit while the check runs (right after the title appears on a second start). The flicker
+count in Sadrith Mora and along the route, on both settings.
+
 ## Build #30 (waiting for a log)
 
 **Expected (Unverified):**
