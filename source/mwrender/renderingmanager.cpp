@@ -1425,7 +1425,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 					reach = fmaxf(reach, x * x + y * y + z * z);
 				}
 				const float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
-				reach = reach > 0.0f ? sqrtf(reach) * scale + 60.0f : 0.0f;
+				reach = reach > 0.0f ? fminf(2048.0f, sqrtf(reach) * scale + 60.0f) : 0.0f;     // (a stray bone can't make it huge)
 				const float side = fmaxf(80.0f, reach);
 				float bmin[3] = { a.place[3] - side, a.place[7] - side, a.place[11] - fmaxf(10.0f, reach) };
 				float bmax[3] = { a.place[3] + side, a.place[7] + side, a.place[11] + fmaxf(150.0f, reach) };
