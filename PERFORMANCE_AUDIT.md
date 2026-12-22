@@ -197,3 +197,117 @@ largest batch a reader is working on (tens to a few hundred KB), freed when the 
 - Linear and heap fragmentation over hours. The log's `cellmem` lines per visit track it.
 - No leak has been found so far. The texture cache's bytes can go "negative" when the main thread frees textures during a
   stream read. That is only a counter, but worth watching.
+
+---
+
+# Part 2: investigation after #28 (log 03f33ef4)
+
+What limits the engine once #27 and #28 work, mapped from the code and from the #28 log. The measurements and
+build-to-build comparisons are in BUILD_PERFORMANCE_HISTORY.md. Labels: **Confirmed** (a Vita log shows it),
+**Code-verified** (read in the source, not measured), **Suspected**, **Unverified** (a proposal's effect).
+
+## 4. The performance chain now
+
+| Stage | Cost in #28 | Label |
+|---|---|---|
+| Main thread, update | 9.9 ms a frame: AI 3.0, scripts 1.9, sound 1.3, viewmodel 1.3, world 0.9 | Confirmed |
+| Main thread, draw | 9.8 ms a frame: HUD 3.6 (9 ms at ~900 UI draws), opaque 1.4, blend 1.1, cull 0.9, distant 0.8, layers 0.7, actors 0.6 | Confirmed |
+| GPU | waits 0.3 ms a frame: not the limit | Confirmed |
+| Frame | ~20 ms of CPU work. At aim 60 that is over budget, so the view distance sits at its 60% floor | Confirmed |
+| Loading | cell reads limited by the card, 0.3–1.8 MB/s for textures against ~11.8 MB/s possible | Confirmed |
+| Hitches | first-use shader compiles, main-thread saves (1.7 s), distant builds and AI turns waiting on the card | Confirmed |
+| Startup | ~50 s: Data Files index 4.8 s, file count 7.4 s, game.json 18 s | Confirmed |
+
+**Where #28 moved the bottleneck:** draw submission is no longer the largest draw cost. The HUD is. Frames are now
+limited by update and draw about equally, and loading is limited by the card, not by decoding.
+
+## 5. Terrain and streaming, as they work
+
+- **Near terrain is part of each cell's .cel** (Code-verified, `convert_cell.py terrain_shapes`): full-detail chunks of
+  2048 units in walkable cells, coarse chunks with skirts in horizon cells. A cell's terrain, objects and textures
+  arrive together, as one stream job on core 1.
+- **Order inside a job** (Code-verified, `objects.cpp cellLoad`, the log's split): every texture of the cell is read and
+  made first, then the .cel's geometry, then its people. The cell is drawn once all of it is in, so the ground waits on
+  the last texture.
+- **Distant land** (Code-verified, `objectpaging.cpp`): a pre-lit height grid of the whole island, 8 samples a cell
+  side, kept in memory, plus simplified big objects read from the card. It's built on the main thread, up to 4 cells a
+  frame and 1 card read a frame, in grid order (not by view or distance). It fills the place of neighbours not loaded
+  yet (the #26 fix). It's already a cheap, instant placeholder for terrain: the pop-in when a cell arrives is the switch
+  from this grid to the textured cell.
+- **Which cell streams next** (Code-verified, `scene.cpp`): the 3 × 3 first, the nearest edge first, biased by the
+  direction of movement once moving, not by where the camera looks. Then the scenery rings by the same score. One job at
+  a time.
+- **Nothing is kept** (Code-verified): a texture is freed when no loaded cell uses it (`TextureCache::release`), and a
+  cell's geometry when the cell leaves. Going indoors and back out reads the outdoor 3 × 3 again from the card, though
+  the log shows 65–120 MB of linear memory free.
+- **The view distance controller** (Code-verified, `camera.cpp`, `console.cpp`). At aim 60 it closes the view while a
+  frame takes over 19 ms and opens it under 13.5 ms of work. In #28 it held the 60% floor for 59% of play and jumped
+  20 points or more 23 times (Confirmed). The fog and detail distances move with it. **Suspected:** this is the pop-in
+  "when changing view direction". Turning toward a town raises the frame cost, the view closes in, and turning away
+  opens it out again.
+
+## 6. The card
+
+- **Confirmed:** texture reads run at 0.34 MB/s (Raven Rock: 6535 KB in 18935 ms) to 1.8 MB/s (#25).
+  - At startup, with nothing else streaming, they ran at 0.3 MB/s: about 90 ms a texture of 28 KB on average.
+  - A 1 KB distant-land read took 67 ms while the stream thread was reading.
+- **Code-verified:** every archive read goes through one `FILE*` per archive under one lock (`vfs/manager.cpp`): a seek
+  and a read. The main thread, the stream thread and the sound loader queue on that lock for Morrowind.bsa.
+- **Code-verified (vitasdk newlib, 2026-12-13):** stdio now buffers card files in 64 KB. Before that it used 1 KB, which
+  the newlib authors measured at 2.6 MB/s against an 11.8 MB/s ceiling for sceIoRead. Even the old path doesn't explain
+  0.3 MB/s.
+- **Suspected, not yet distinguishable:**
+  - (a) the cost of seeking deep into 300 MB+ archives on the card's file system;
+  - (b) a seek discarding the 64 KB buffer, so a 28 KB texture reads 64 KB;
+  - (c) waiting on the lock or the card behind another thread.
+  The log has no split. Section 9's instrumentation separates them.
+
+## 7. Rendering after #28
+
+- **Confirmed:** 396 draws a frame on average outdoors, 3.9 µs of CPU each. Opaque costs 1.4 ms.
+- **Code-verified:** culling tests every batch box every frame (339 drawn, 1677 culled in Balmora: 0.9 ms). A cell
+  level test exists, but there is nothing between cell and batch, and no reuse while the camera stands still.
+- **The HUD** (Confirmed): about 9 ms a frame at ~900 UI draws, 1 ms at ~150. The kept-HUD path (`drawHudKept`)
+  redraws the minimap part (`HUD_MAP`) every frame. **Suspected:** the minimap's markers or labels, drawn a piece at a
+  time with texture changes between them. **Missing:** draws by HUD part.
+- **Creature culling** (Code-verified): a fixed 160 × 160 box around the placement for every creature
+  (`renderingmanager.cpp`). It's too small for large or flying creatures (the cliff racer report).
+- **Shaders** (Confirmed): a combiner state seen for the first time compiles on the main thread, about 300 ms each.
+  They are kept on the card afterwards.
+
+## 8. The cores
+
+- **Core 0:** all game logic and all GPU submission.
+- **Core 1:** stream jobs (cells, people, dress, map, sky) and distant land's scenery cells. **Suspected:** mostly idle
+  or waiting on the card between jobs. **Missing:** busy time per thread.
+- **Core 2:** the audio mixer, the sound loader, icons, and the save writer (#26).
+- **What could move off core 0 without touching graphics state** (immutable work packets in, results out by a queue the
+  main thread drains once a frame):
+
+| Work | Main-thread cost now | Data it reads | Result | Label |
+|---|---|---|---|---|
+| Card reads still on the main thread (distant big objects, creature libraries while a cell joins, first-use animation files) | 67–455 ms hitches | files | bytes | Confirmed cost, cause Suspected |
+| Save packing and writing for all saves | 1.3 s of a 1.7 s freeze | the save image (already a packet) | a file | Confirmed, Code-verified |
+| Distant cell builds and the horizon table | 0.8 ms a frame plus 140 ms builds | the in-memory grid | a vertex block (written to GPU memory, drawn by core 0) | Code-verified |
+| Path searches | part of AI's 3.0 ms | the path grid (read-only once loaded) | a path, a frame later | Suspected share |
+| CPU skinning of the few meshes skinned on the CPU | part of "actors" and "viewmodel" | the pose and the bind mesh | vertices, double-buffered | Suspected share |
+| Shader compiles of new combiner states | ~300 ms once each | source text | a program binary (registered by core 0) | Confirmed |
+
+Graphics state stays on core 0: core 1 writes plain memory (vertex blocks, buffers) behind a frame fence, and core 0
+makes every GXM call.
+
+## 9. Instrumentation that would settle the open questions
+
+All of it is counters read once a second or a line per event, well under 0.1 ms a frame:
+
+1. **Card:** each read's lock wait, seek, read time and bytes, by archive or loose and by thread. Summed per cell
+   ("pictures read" split) and every 10 s per thread.
+2. **A one-off card measurement at startup:** 4 MB read sequentially from Morrowind.bsa, then 32 reads of 64 KB at spread
+   offsets. Two MB/s figures that separate the card's speed from seek cost. About 1 s, once a session.
+3. **Card time inside an AI turn and a distant build:** the thread's read counter before and after, added to the existing
+   "ai: … took" and "distant: …" lines.
+4. **HUD:** draws and ms by part (bars, map, aim, notices, rest) whenever the HUD takes over 4 ms.
+5. **Threads:** busy ms a second for the main, stream, audio, sound-loader and writer threads.
+6. **View distance:** a line each time the drawn step changes, with the frame cost that moved it, at most one a second.
+7. **A fixed benchmark route for every build:** load one save in Balmora, walk a set path out of the town, then the silt
+   strider to Vivec and the Foreign Quarter. The report tool reads it the same way every time.

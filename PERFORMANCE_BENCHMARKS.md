@@ -50,4 +50,10 @@ Expected:
 - The converter's own log (beside the made folder) gives each step's time on the user's PC. The world step's end should
   no longer wait on a single process, and "Copying Morrowind's own sounds and pictures" should take next to nothing.
 
-To be filled in from the next log.
+**Measured (log 03f33ef4, uncapped):**
+- Draws 819 → 396 (−55% at matched view distance), each 6.15 → 3.87 µs, opaque 4.29 → 1.40 ms.
+- The rest of the .cel 541 → 283 ms.
+- Saves on the writer 7.9 → 1.9 s.
+- The HUD rose to 3.63 ms. Cell reads became card-bound.
+
+Details, and what each comparison is worth, are in BUILD_PERFORMANCE_HISTORY.md.

@@ -60,3 +60,127 @@ than about 4 ms of submission in Vivec, item 12 is next, starting with the flat 
 The PC build (`tools/test/native/build.py`) compiles everything but the Vita-only files, and its scripted cases need
 converted data. Every change is compile-checked here. Its effect is measured from the console's log after a CI build,
 compared with the baseline in PERFORMANCE_BENCHMARKS.md.
+
+---
+
+## After #28: the five highest-value improvements (ranked by impact)
+
+From PERFORMANCE_AUDIT.md Part 2 and BUILD_PERFORMANCE_HISTORY.md. The expected gains are **Unverified** estimates
+until a log shows them. Nothing here is started; each is to be agreed first.
+
+### 1. Card reads: find the cause, then read each cell's textures in one pass
+
+- **What limits it now (Confirmed):** textures arrive at 0.3–1.8 MB/s against ~11.8 MB/s the card can do. Raven Rock's
+  first cell took 22 s, 19 of them reading 6.5 MB of textures. Background cells take 1.6–6 s. The same card waits show
+  up as 67–455 ms hitches when the main thread reads anything while streaming runs.
+- **What I'd change, in order:**
+  - (a) The card instrumentation (audit section 9, items 1–3). It decides between the fixes below. Lightweight.
+  - (b) Archive reads by `sceIoPread`: a positional read on its own file handle, with no shared seek state and no lock,
+    and nothing buffered in between. A cell's texture requests sorted by archive and offset, so the card reads forward.
+    The main thread's remaining card reads (distant big objects, creature libraries while a cell joins) handed to the
+    stream thread.
+  - (c) Only if (a) shows that seeks dominate: the converter writes each region's textures into a pack in the order a
+    cell asks for them (Morrowind's own DDS bytes, unchanged), so a cell's textures are one sequential read. This
+    needs a reconversion and more space on the card.
+- **Why it's better:** it removes waiting rather than making the waiting faster. Today the reads are slower than the
+  card by 7–35 times.
+- **Expected:** cell arrival from 8–22 s to 1–3 s; background streams from 1–6 s to under 1 s; the distant and AI
+  hitches gone, since the main thread stops reading the card.
+- **Complexity:** (a) and (b) small, (c) medium. **Risk:** low. Reads either return the same bytes or the read fails,
+  as now.
+- **How to verify:** the new split lines, the `cell: … read in` and `world: streamed … in` times, and travel times on
+  the benchmark route.
+
+### 2. Keep what was loaded, and fetch what's about to be needed
+
+- **What limits it now (Code-verified):** a texture is freed the moment no loaded cell uses it, and a cell's geometry
+  the moment it leaves. Going indoors and back out, or doubling back, reads everything again from the card, while
+  65–120 MB of linear memory stands free (Confirmed).
+- **What I'd change:**
+  - A texture cache that keeps unused textures up to a budget (24–32 MB to start) and lets the oldest go first, or all
+    of them when memory runs low (the existing memory-low hook).
+  - The outdoor 3 × 3 kept, geometry and textures, through a visit indoors when memory allows.
+  - Prefetching file bytes on core 1 for what's likely next: the outdoor cells behind the exit door while indoors, and
+    the cells in the direction of movement and of the camera outdoors. Plain memory only, no graphics state.
+- **Why it's better:** it removes repeated work instead of speeding it up.
+- **Expected:** coming back outside right after going in: near-instant instead of seconds. Turning toward a direction
+  that's still loading: its bytes already in memory.
+- **Complexity:** medium. **Risk:** memory. It's bounded by a budget and gives way to the memory-low hook. To be watched
+  through the `cellmem:` and linear-free lines.
+- **Depends on 1:** prefetching only pays once reads are efficient. The cache pays without it.
+- **How to verify:** a new "texture cache: N kept, N reused, N KB" line, and the time from an exit door to the cells
+  being whole.
+
+### 3. Cells drawn before their textures are in, and a steady view distance
+
+- **What limits it now (Code-verified):** a cell is drawn only once every texture it uses has been read, so its ground
+  waits on its last texture. At aim 60 the view distance swings between 60% and its maximum as the frame cost changes
+  (Confirmed: 23 jumps of 20 points or more), which is the likely pop-in when turning.
+- **What I'd change:**
+  - Join a cell's geometry as soon as it's decoded, with each texture standing in as a flat colour (its average,
+    computed by the converter into a small table) until the real one arrives. Terrain textures first, then buildings,
+    then the rest.
+  - Keep distant land and the horizon fixed whatever the frame cost (0.8 ms a frame), and let the controller trim only
+    object detail and the scenery rings, in slower steps.
+- **Why it's better:** the ground and the buildings are there within the decode time, and the horizon stops moving with
+  the frame cost.
+- **Expected:** a newly needed cell's ground in about 0.3 s instead of 1–19 s. No horizon pop when turning. Visible
+  flat colours for a moment while textures arrive.
+- **Complexity:** medium (a texture slot a batch points at, filled in later; the renderer already binds by pointer).
+  **Risk:** low–medium, mostly visual.
+- **Pairs with 2:** the cache's entries are those slots.
+- **Your decision needed:** at aim 60, should a steady full view count for more than holding 60 fps? (Alternatively, an
+  aim of 40 with the full view.)
+
+### 4. The main thread's frame: HUD, saves, first-use shaders
+
+- **What limits it now (Confirmed):**
+  - The HUD averages 3.6 ms a frame, and 9 ms in the 187 seconds it drew ~900 pieces.
+  - Menu, rest and timed saves freeze for 1.7 s.
+  - New shaders compile on the main thread (~300 ms each).
+- **What I'd change:**
+  - Draws by HUD part logged, then the heavy part batched: quads that share a texture in one draw, laid-out text kept
+    between frames. The minimap is the suspect.
+  - Every save but the one on quit handed to the writer thread, as the door autosave already is.
+  - Every known combiner shader compiled during the first loading screen.
+- **Expected:** HUD 3.6 → ~1.5 ms on average, and 9 → ~1.5 ms in the heavy seconds. The save freeze from 1.7 s to
+  ~0.3 s. No 1–2 s arrival frames from shaders.
+- **Complexity:** small–medium. **Risk:** low. A save written later is still atomic: the .tmp and rename are unchanged.
+- **How to verify:** `profile draw: hud`, `slow frame` causes, and the "save: … written … on the writer thread" lines.
+
+### 5. Core 1 as a producer: immutable work packets, core 0 consumes
+
+- **What limits it now (Suspected):** core 0 does about 20 ms of work a frame. Core 1 runs only stream jobs, and is
+  probably idle or waiting on the card much of the time. **Missing:** thread busy time.
+- **What I'd change:** after measuring thread busy time, move work that reads only immutable data and returns plain
+  results through a queue core 0 drains once a frame:
+  - distant cell builds and the horizon table;
+  - path searches (the answer used a frame later);
+  - CPU skinning of the meshes still skinned on the CPU (double-buffered);
+  - shader compiles.
+  No graphics state from core 1: it writes plain memory behind a frame fence, and core 0 makes every GXM call.
+- **Expected:** 1–3 ms a frame off core 0 in towns, and no 140–250 ms distant-build frames. To be measured. Some
+  candidates may prove too small to justify the queue.
+- **Complexity:** medium for each candidate. **Risk:** races. Avoided by giving each packet the data it needs and no
+  shared mutable state. A result arriving a frame late is acceptable for all four.
+- **How to verify:** thread busy lines, `profile per frame` AI and draw parts, and `distant:` lines.
+
+### What goes together
+
+- 1 before 2's prefetching. 2 and 3 share the texture slots.
+- 4 and the instrumentation (audit section 9) don't depend on anything, and suit the next build along with 1(a) and
+  1(b).
+- 5 needs the thread busy measurement first.
+
+### Smaller items noted
+
+- **Startup, ~50 s:**
+  - game.json written by the converter in a form read without parsing (18 s → a few s);
+  - the converted-file count cached against the data's stamp (7.4 s);
+  - the Data Files index cached likewise (4.8 s).
+- **Creature culling boxes sized by the creature's own bounds:** the cliff racer report. A bug fix, small.
+- **Culling reuse:** the visible lists kept while the camera and the cells stand still (0.9 ms a frame).
+- **Converter:**
+  - serial steps of 185 s could run beside the world step where they don't depend on it (effects, map, distant land);
+  - packing at zlib level 6;
+  - files left unpacked when unchanged since the last conversion.
