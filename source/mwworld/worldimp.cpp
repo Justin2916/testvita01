@@ -965,14 +965,23 @@ static void moverBoxes(const Ref& ref, const DoorMesh& mesh, std::vector<Collisi
 	{
 		if (!b.verts || !b.indices)
 			continue;
-		const u8* base = (const u8*)b.verts;
+		// (copied out of GPU memory first, in one pass each: read a vertex at a time there, each read a trip to RAM)
+		GpuStage stage;
+		u8* staged = stage.get((size_t)b.numVerts * b.stride + b.numIndices * 2);
+		if (staged)
+		{
+			memcpy(staged, b.verts, (size_t)b.numVerts * b.stride);
+			memcpy(staged + (size_t)b.numVerts * b.stride, b.indices, b.numIndices * 2);
+		}
+		const u8* base = staged ? staged : (const u8*)b.verts;
+		const u16* idx = staged ? (const u16*)(staged + (size_t)b.numVerts * b.stride) : b.indices;
 		for (u32 t = 0; t + 2 < b.numIndices; t += 3)
 		{
 			float tri[9];
 			bool ok = true;
 			for (int k = 0; k < 3 && ok; k++)
 			{
-				u32 vi = b.indices[t + k];
+				u32 vi = idx[t + k];
 				ok = vi < b.numVerts;
 				if (!ok)
 					break;

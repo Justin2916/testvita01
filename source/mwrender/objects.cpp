@@ -116,6 +116,7 @@ static bool readBatches(FILE* f, std::vector<CellBatch>& out, Cell& cell, u32 ve
 	// (a big interior's are one 160 KB block: if the heap has none, the load fails and waits, rather than `new` stopping the game)
 	if (!tryReserve(out, out.size() + count))
 		return false;
+	GpuStage stage;
 	for (u32 i = 0; i < count; i++)
 	{
 		BatchHeader bh;
@@ -189,15 +190,24 @@ static bool readBatches(FILE* f, std::vector<CellBatch>& out, Cell& cell, u32 ve
 			lockedLinearFree(b.indices);
 			return false;
 		}
-		fread(b.verts, vbytes, 1, f);
-		fread(b.indices, ibytes, 1, f);
+		// (read and decoded in cached memory, then copied to the GPU's in one pass: GpuStage)
+		u8* sv = stage.get(vbytes + ibytes);
+		u8* vd = sv ? sv : (u8*)b.verts;
+		u8* id = sv ? sv + vbytes : (u8*)b.indices;
+		fread(vd, vbytes, 1, f);
+		fread(id, ibytes, 1, f);
 		if (version >= 7)
 		{
 			// Planes, positions and indices as differences (components/misc/planes.hpp)
-			unplane((u8*)b.verts, bh.numVerts, b.stride);
+			unplane(vd, bh.numVerts, b.stride);
 			for (int k = 0; k < 3; k++)
-				undelta16((u8*)b.verts, bh.numVerts, b.stride, k * 2);
-			unpackInts((u8*)b.indices, bh.numIndices, 2);
+				undelta16(vd, bh.numVerts, b.stride, k * 2);
+			unpackInts(id, bh.numIndices, 2);
+		}
+		if (sv)
+		{
+			memcpy(b.verts, vd, vbytes);
+			memcpy(b.indices, id, ibytes);
 		}
 		// The CPU wrote them through its data cache: the GPU reads memory, so write it back first
 		// (without this a real 3DS draws from stale memory and can hang; emulators have no cache)
@@ -264,8 +274,12 @@ static bool readShared(FILE* f, Cell& cell, u32 version)
 				logf("cell: out of linear memory at shared model %lu (%lu KB free)", k, gpuMemAvail() / 1024);
 				return false;
 			}
-			fread(sm.colors, bytes, 1, f);
-			unplane(sm.colors, sm.sets * sm.numVerts, 4);
+			GpuStage stage;
+			u8* sc = stage.get(bytes);
+			fread(sc ? sc : sm.colors, bytes, 1, f);
+			unplane(sc ? sc : sm.colors, sm.sets * sm.numVerts, 4);
+			if (sc)
+				memcpy(sm.colors, sc, bytes);
 			gpuMemFlush(sm.colors, bytes);
 			cell.geometryBytes += bytes;
 		}
@@ -621,12 +635,17 @@ void cellMerge(Cell& cell, float from, float detailScale, std::vector<MergedAt>&
 				}
 				continue;
 			}
+			// (merged in cached memory, GpuStage: the batches copied out of GPU memory in one pass each, the texture
+			// coordinates rescaled and the indices moved there, the result copied back in one)
+			GpuStage stageV, stageI, stageB;
+			u8* sv = stageV.get((size_t)verts[g] * CELL_VERTEX_SIZE_PACKED);
+			u16* si = (u16*)stageI.get((size_t)ni * 2);
 			u32 nv = 0;
 			ni = 0;
 			for (size_t i : from_)
 			{
 				const CellBatch& b = in[i];
-				u8* to = (u8*)m.verts + nv * CELL_VERTEX_SIZE_PACKED;
+				u8* to = (sv ? sv : (u8*)m.verts) + nv * CELL_VERTEX_SIZE_PACKED;
 				memcpy(to, b.verts, b.numVerts * CELL_VERTEX_SIZE_PACKED);
 				// (each batch has its texture coordinates in a scale of its own: all in the coarsest)
 				const float k0 = b.uvScale[0] / m.uvScale[0], k1 = b.uvScale[1] / m.uvScale[1];
@@ -639,11 +658,19 @@ void cellMerge(Cell& cell, float from, float detailScale, std::vector<MergedAt>&
 						memcpy(to + v * CELL_VERTEX_SIZE_PACKED + 8, uv, 4);
 					}
 				where[i] = { (int)out.size(), ni };
+				const u16* bi = b.indices;
+				if (u16* got = (u16*)stageB.get(b.numIndices * 2))
+					memcpy(got, b.indices, b.numIndices * 2), bi = got;
+				u16* io = si ? si : m.indices;
 				for (u32 n = 0; n < b.numIndices; n++)
-					m.indices[ni + n] = (u16)(b.indices[n] + nv);
+					io[ni + n] = (u16)(bi[n] + nv);
 				nv += b.numVerts;
 				ni += b.numIndices;
 			}
+			if (sv)
+				memcpy(m.verts, sv, nv * CELL_VERTEX_SIZE_PACKED);
+			if (si)
+				memcpy(m.indices, si, ni * 2);
 			m.numVerts = nv;
 			m.numIndices = ni;
 			gpuMemFlush(m.verts, nv * CELL_VERTEX_SIZE_PACKED);

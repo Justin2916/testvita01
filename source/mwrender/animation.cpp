@@ -49,19 +49,28 @@ static bool readBatchBuffers(FILE* f, ActorMesh& m, ActorSet& set, const u8* tin
 	m.indices = (u16*)lockedLinearAlloc(ibytes);
 	if (!m.verts || !m.indices)
 		return false;
-	fread(m.verts, vbytes, 1, f);
-	fread(m.indices, ibytes, 1, f);
+	// (read and tinted in cached memory, then copied over: GPU memory is uncached for the CPU, platform/gpumem.hpp GpuStage)
+	GpuStage stage;
+	u8* sv = stage.get(vbytes + ibytes);
+	u8* vd = sv ? sv : (u8*)m.verts;
+	fread(vd, vbytes, 1, f);
+	fread(sv ? sv + vbytes : (u8*)m.indices, ibytes, 1, f);
 	// Library meshes are lit evenly: the placement's tint (x 64) brings the light where it stands
 	if (tint)
 		for (u32 i = 0; i < m.numVerts; i++)
 		{
-			u8* c = (u8*)m.verts + i * 24 + 20;
+			u8* c = vd + i * 24 + 20;
 			for (int k = 0; k < 3; k++)
 			{
 				u32 v = c[k] * tint[k] / 64;
 				c[k] = v > 255 ? 255 : v;
 			}
 		}
+	if (sv)
+	{
+		memcpy(m.verts, sv, vbytes);
+		memcpy(m.indices, sv + vbytes, ibytes);
+	}
 	// Out of the CPU's data cache before the GPU reads them (rigid meshes are never re-written)
 	gpuMemFlush(m.verts, vbytes);
 	gpuMemFlush(m.indices, ibytes);
@@ -72,7 +81,7 @@ static bool readBatchBuffers(FILE* f, ActorMesh& m, ActorSet& set, const u8* tin
 	if (!tryResize(m.src, m.numVerts * 3))
 		return false;
 	for (u32 i = 0; i < m.numVerts; i++)
-		memcpy(&m.src[i * 3], (u8*)m.verts + i * 24, 12);
+		memcpy(&m.src[i * 3], vd + i * 24, 12);
 	return true;
 }
 
@@ -274,7 +283,12 @@ static bool gpuSkinMesh(ActorMesh& m, const std::vector<u8>& inf)
 {
 	struct __attribute__((packed)) PackedSkinVertex { s16 x, y, z, w; s16 u, v; u8 c[4]; u8 idx[4]; u8 wt[4]; };
 	static_assert(sizeof(PackedSkinVertex) == 24, "skin vertex layout");
-	const u8* in = (const u8*)m.verts;
+	// (the vertices copied out of GPU memory in one pass first: read a field at a time there, each a trip to RAM)
+	GpuStage stage;
+	u8* staged = stage.get(m.numVerts * 24);
+	if (staged)
+		memcpy(staged, m.verts, m.numVerts * 24);
+	const u8* in = staged ? staged : (const u8*)m.verts;
 	float maxP = 1e-3f, maxUV = 1e-3f;
 	for (u32 v = 0; v < m.numVerts; v++)
 	{

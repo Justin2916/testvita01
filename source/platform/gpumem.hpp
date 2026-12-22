@@ -8,6 +8,7 @@
 //   textures kept for long (the 3DS's VRAM)
 // The PC test build has plain memory for both (tools/test/native/native_stubs.cpp).
 #include <cstddef>
+#include <cstdlib>
 
 // Takes the two blocks (sizes chosen from what the system will give; logged). False: none could be had
 bool gpuMemInit();
@@ -22,6 +23,30 @@ unsigned long gpuMemAvail();             // bytes free in the main pool (unsigne
 unsigned long gpuMemTotal();
 // CPU writes to GPU memory are visible to the GPU from here on (a barrier: the memory is uncached)
 void gpuMemFlush(const void* p, size_t n);
+
+// A buffer on its way to GPU memory, in the CPU's own cached memory: read and decoded here, then copied over once. The
+// Vita's GPU memory is uncached for the CPU (main memory USER_RW_UNCACHE, CDRAM): every read of it is a trip to RAM, and
+// a cell's batches decoded in place there (planes, three delta passes, indices) took ~540 ms a cell of the ~730 its read
+// took. malloc, not new: outside any cell's arena. get() is nullptr when there's no room (then in place, as before)
+struct GpuStage
+{
+	unsigned char* p = nullptr;
+	size_t cap = 0;
+	unsigned char* get(size_t n)
+	{
+		if (n > cap)
+		{
+			std::free(p);
+			p = (unsigned char*)std::malloc(n);
+			cap = p ? n : 0;
+		}
+		return p;
+	}
+	GpuStage() = default;
+	GpuStage(const GpuStage&) = delete;
+	GpuStage& operator=(const GpuStage&) = delete;
+	~GpuStage() { std::free(p); }
+};
 
 // From the CDRAM pool
 void* cdramAlloc(size_t size, size_t align = 256);
