@@ -321,7 +321,8 @@ bool Engine::frame()
 		return false;
 
 	u64 now = sysTick();
-	float dt = fminf((float)(now - lastTick) / kSysTickHz, 0.1f);
+	// (capped, the step the frame's refreshes take, so motion is even on the screen: platform/vita/gxm.cpp paceDt)
+	float dt = fminf(displayPacedDt((float)(now - lastTick) / kSysTickHz), 0.1f);
 	lastTick = now;
 	t += dt;
 

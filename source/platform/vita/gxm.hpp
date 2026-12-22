@@ -36,6 +36,10 @@ SceGxmContext* context();
 SceGxmShaderPatcher* patcher();
 // Programs compiled this session (none read from the VPK or the card)
 int compiledCount();
+// Capped frame pacing: how many refreshes frame number `frame` stays up at `cap` frames a second (40: 1 and 2 by turns),
+// and the game's time step for the frame about to be built, matched to when it will be seen (measured: the wall clock's)
+u32 paceHold(u32 frame, int cap);
+float paceDt(float measured);
 
 // A shader by its file's name (draw2d_v for shaders/draw2d_v.cg), registered with the patcher. nullptr: it neither
 // loaded nor compiled (the log says why)

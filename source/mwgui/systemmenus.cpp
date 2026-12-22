@@ -177,6 +177,22 @@ void Session::drawWideOptions()
 		// (of its own, not one of Quality's: what it costs is out of proportion to the rest)
 		options.push_back({ "Far detail", d.scenery == 0 ? "Off" : d.scenery == 1 ? "One cell further" : "Two cells further",
 			"Far land and buildings in full, not simplified. Costs a lot of speed.", [&d](int by) { d.scenery = (d.scenery + by + kSceneryMax + 1) % (kSceneryMax + 1); } });
+		// The two ways to play (and Custom: the two below set otherwise): 60 frames a second with the view closing in to
+		// hold them, or 40 with the view always as far as set, its frames paced to the screen's refreshes (gxm.cpp)
+		{
+			const bool sixty = viewMode == VIEW_AUTO && d.aim >= 60 && d.fpsCap >= 60;
+			const bool forty = viewMode != VIEW_AUTO && d.fpsCap == 40;
+			options.push_back({ "Frame rate", sixty ? "60, view adapts" : forty ? "40, full view" : "Custom",
+				sixty ? "As smooth as it goes: the view closes in where the game would run slower than 60."
+				: forty ? "The view always as far as set, at a steady 40 a second paced to the screen."
+				: "Set by the two below.",
+				[this, &d, sixty](int) {
+					if (sixty)
+						viewMode = VIEW_MAX, d.fpsCap = 40;
+					else
+						viewMode = VIEW_AUTO, d.aim = 60, d.fpsCap = 60;
+				} });
+		}
 		options.push_back({ "Keep it smooth", viewMode != VIEW_AUTO ? "Off" : d.aim >= 60 ? "60 a second" : "30 a second",
 			viewMode == VIEW_AUTO ? d.scenery ? "Far detail goes first while the game runs slower than this, then the view closes in."
 				: "The view closes in while the game runs slower than this." : "The view stays as set, however slow.", [this, &d](int by) {
@@ -187,7 +203,7 @@ void Session::drawWideOptions()
 		options.push_back({ "Frame rate limit", d.fpsCap >= 60 ? "None" : std::to_string(d.fpsCap) + " a second",
 			d.fpsCap >= 60 ? "As fast as it goes, up to 60."
 			: d.fpsCap == 20 || d.fpsCap == 30 ? "Held to an even rate: steadier, without the jumps from 50 down to 30."
-			: "Held to this rate, but frames take one refresh and two by turns: a slight judder. 30 is the smoothest.",
+			: "Held to this rate, a frame up for one refresh and two by turns, the game's clock stepping with them.",
 			[&d](int by) {
 				static const int kCaps[6] = { 20, 30, 40, 45, 50, 60 };
 				int at = 5;

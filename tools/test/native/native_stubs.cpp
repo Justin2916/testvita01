@@ -85,6 +85,7 @@ bool sysListDir(const char* path, const std::function<void(const char*, bool)>& 
 bool sysIsMainThread() { return true; }
 int sysThreadBusy(SysThreadBusy*, int) { return 0; }
 void gpuPrewarmShaders() {}
+float displayPacedDt(float measured) { return measured; }
 uintptr_t sysThreadSelf() { return 1; }
 // (as the Vita counts: microseconds)
 u64 sysTick()

@@ -27,6 +27,12 @@ inline float sysTicksToMs(u64 ticks) { return (float)ticks * 1000.0f / (float)kS
 // The Vita's frame rate limit, frames a second (60: none past the screen's): the display queue's callback keeps each
 // frame up for the refreshes its share comes to (platform/vita/gxm.cpp; set by C3D_FrameRate)
 inline volatile int g_frameCapFps = 60;
+// How capped frames went up (gxm.cpp's display callback, read by the display's line a second): the refreshes each stayed
+// up (1, 2, 3, 4 and more), those that missed their refresh, and the times the game's clock was set back to the wall's
+struct PaceCounts { volatile u32 held[4]; volatile u32 late; volatile u32 resynced; };
+inline PaceCounts g_pace = {};
+// The game's time step (engine.cpp): capped, matched to the refreshes the frame will be up for; else as measured
+float displayPacedDt(float measured);
 
 // Where a cell's load went, on the thread loading it (readLevelCell logs it): its pictures read from the data
 // files, decoded, made into textures for the GPU, how many and their bytes

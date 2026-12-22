@@ -33,7 +33,9 @@ const size_t kPatcherBufferBytes = 256 * 1024, kPatcherVertexBytes = 128 * 1024,
 struct DisplayData
 {
 	void* address;
+	u32 frame;                        // its number (paceHold: how many refreshes it stays up when capped)
 };
+u32 s_framesQueued = 0;
 
 struct Program
 {
@@ -101,23 +103,36 @@ void displayCallback(const void* data)
 	fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
 	fb.width = Gxm::kScreenW;
 	fb.height = Gxm::kScreenH;
-	sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
-	// Capped: the frame stays up for its share of the 60 refreshes, so a capped 30 is an even 30, not 40 to 60 and back.
-	// 20 and 30 divide 60 evenly; 40, 45 and 50 take one refresh and two by turns (the share carried in s_owed)
-	static float s_owed = 0.0f;
+	// Capped: each frame goes up on the refresh its place in the cap's pattern names, counted from the refresh the last
+	// one went up on, not from whenever it arrived (paceHold: 30 holds each two refreshes, 40 one and two by turns). The
+	// game's clock steps by the same pattern (paceDt), so what a frame shows is where things are when it is seen. Late
+	// (the frame came after its refresh) it goes up on the next one, and the pattern starts again from there
+	static u32 s_upAt = 0, s_hold = 0;
+	static bool s_had = false;
 	const int cap = g_frameCapFps;
 	if (cap <= 0 || cap >= 60)
 	{
-		s_owed = 0.0f;
+		s_had = false;
+		sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
 		sceDisplayWaitVblankStart();
 		return;
 	}
-	s_owed += 60.0f / (float)cap;
-	int every = (int)(s_owed + 0.001f);
-	if (every < 1)
-		every = 1;
-	s_owed = fmaxf(0.0f, s_owed - (float)every);
-	sceDisplayWaitVblankStartMulti((unsigned)every);
+	const u32 now = (u32)sceDisplayGetVcount(), target = s_upAt + s_hold;
+	if (s_had && (int)(target - now) > 1)
+		sceDisplayWaitVblankStartMulti(target - now - 1);       // (to the refresh before its own)
+	sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
+	sceDisplayWaitVblankStart();
+	const u32 up = (u32)sceDisplayGetVcount();
+	if (s_had)
+	{
+		const u32 held = up - s_upAt;               // (the last frame's time up, in refreshes)
+		g_pace.held[held <= 1 ? 0 : held >= 4 ? 3 : held - 1]++;     // (1, 2, 3, 4 and more)
+		if ((int)(up - target) > 0)
+			g_pace.late++;
+	}
+	s_upAt = up;
+	s_hold = Gxm::paceHold(d->frame, cap);
+	s_had = true;
 }
 
 void* patcherHostAlloc(void*, SceSize size)
@@ -527,6 +542,39 @@ int compiledCount()
 	return s_compiled;
 }
 
+u32 paceHold(u32 frame, int cap)
+{
+	if (cap <= 0 || cap >= 60)
+		return 1;
+	const u32 k = frame % (u32)cap;
+	return ((k + 1) * 60u) / (u32)cap - (k * 60u) / (u32)cap;
+}
+
+float paceDt(float measured)
+{
+	// The frame about to be built goes up a hold of the last one after it (gxm.cpp's displayCallback): the clock steps
+	// by that, a refresh 1/59.94 s, with what the wall clock says it is off by eased in (2 ms a frame at most) and taken
+	// whole when it is far off (a frame missed its refresh: a load, a hitch)
+	static float s_off = 0.0f;
+	const int cap = g_frameCapFps;
+	if (cap <= 0 || cap >= 60 || !s_ready || s_framesQueued == 0)
+	{
+		s_off = 0.0f;
+		return measured;
+	}
+	const float step = (float)paceHold(s_framesQueued - 1, cap) / 59.94f;
+	s_off += measured - step;
+	if (fabsf(s_off) > 0.05f)
+	{
+		s_off = 0.0f;
+		g_pace.resynced++;
+		return measured;
+	}
+	const float take = fmaxf(-0.002f, fminf(0.002f, s_off * 0.25f));
+	s_off -= take;
+	return step + take;
+}
+
 SceGxmShaderPatcher* patcher()
 {
 	return s_patcher;
@@ -679,7 +727,7 @@ void present()
 			monitorOnce("gxm-dialog", "gxm: sceCommonDialogUpdate failed (%08x)", (unsigned)r);
 	}
 	sceGxmPadHeartbeat(&s_surface[s_back], s_sync[s_back]);
-	DisplayData d = { s_fb[s_back] };
+	DisplayData d = { s_fb[s_back], s_framesQueued++ };
 	sceGxmDisplayQueueAddEntry(s_sync[s_front], s_sync[s_back], &d);
 	s_front = s_back;
 	s_back = (s_back + 1) % kBuffers;
