@@ -13,7 +13,72 @@ Labels: **Confirmed** (shown by a Vita log), **Code-verified** (read in the sour
 
 ---
 
-## #29: measurement, card reads, saves, shaders, cliff racers, paced 40 fps (waiting for a log)
+## #29: results (logs 42eedad1 "40, full view" and 64f80504 "60, view adapts")
+
+The ring route: Balmora, Barilzar's Mazed Band to the Vivec Temple, outdoors in Vivec, a New save, quit. Both runs took the
+same route on the same save (save_009), so #29's two logs compare with each other directly. Against #28 only per-unit
+figures (per KB, per person, per save) compare, because #28 went elsewhere.
+
+**Measurement problems found in #29's own lines (Confirmed), to fix before relying on them:**
+- `thread_local` is not per-thread for the game's threads on the Vita. Every `io:` line is filed under "main", and a
+  distant build of 611 ms reported 1386 ms of card time: the counters collect other threads' reads. The per-read
+  timings and the totals are right; the split by thread, the "card N ms of it" in AI and distant lines, and the per-cell
+  split are mixed with other threads' reads. The per-cell split (`g_loadSplit`) has used `thread_local` since before #25,
+  so earlier per-cell figures may hold some of other threads' reads too. Nothing but measurement uses `thread_local`.
+- The `view distance N%` line logs the controller's value, which keeps moving with "40, full view" too. What is drawn
+  is the full setting (`Session::viewNow`); the draw counts show it (607 draws, 305k triangles a frame at 40, against
+  269 and 102k at 60). The Frame rate choice isn't logged.
+- The `threads busy:` lines (from the kernel) are not affected.
+
+| Measurement | #28 | #29 at 40, full view | #29 at 60, view adapts | Verdict |
+|---|---|---|---|---|
+| Pictures read, ms per KB | 0.97 (433 ms for 448 KB a cell) | 0.25 (187 for 746) | 0.39 (297 for 754) | **Better, 2.5–3.9×** (`sceIoPread`, chosen by the probe) |
+| Card probe: 32 KB scattered | — | stdio 11.2 ms, `sceIoPread` 4.8 ms | 10.4 / 4.7 | `sceIoPread` 2.3× faster |
+| Card probe: 1 MB in 64 KB reads | — | stdio 3.4 MB/s, `sceIoPread` 11.7 MB/s | 3.7 / 11.8 | `sceIoPread` 3.2× faster, at the card's ceiling |
+| Opening a loose file | — | 13.5 ms | 12.1 ms | New finding: opens are 14–19% of all card time |
+| Card time split (all threads) | — | read 81%, open 14%, seek 5%, queue 0% | 78 / 19 / 3 / 0 | No lock queue with `sceIoPread`; the reads themselves dominate |
+| The rest of a .cel, mean ms | 283 | 276 | 315 | Same |
+| Arrival at the Vivec Temple by the ring | 4770 ms (by other means) | 3416 ms | 7382 ms | Not comparable (a different way there in #28, and 60's run varied) |
+| New save, the frame held | 1665 ms | 412 ms | similar | **Better** (the writer thread). Written in 1.9–2.0 s behind play |
+| Save on quit | 1701 ms | 1613 ms | 1610 ms | As designed (synchronous) |
+| Combiner shaders | 3 compiles of ~300 ms in play | 9 of 9 ready at the start in 35 ms; none met in play | 38 ms; none | **Better**, and the startup cost is negligible |
+| Distant builds on the main thread | mean 139 ms, max 251 | mean 286, max 633 (9) | mean 304, max 663 (3) | **The worst hitches in play now.** Tiny reads (1–10 KB) waiting 64–633 ms, mostly in the seek, behind the stream thread |
+| AI, µs per person a frame, Balmora | 51 | 62 | 61 | Slightly up (Suspected: #29's timing in the AI loop) |
+| AI, µs per person, Vivec cantons | 72–106 | 68–96 | 53–94 | Same: the cantons cost more |
+| CPU a frame in play | ~20 ms | 25.6 ms (full view) | 13.6 update + ~7 draw | Full view's drawing costs ~4 ms more |
+| Threads busy | missing | main 91% (max 99), stream 22% (max 29), audio 3, sounds 2, writer 15 while saving | main 96%, stream 17% | **Main is saturated; cores 1 and 2 mostly idle** |
+| Linear free, min | 65 MB | 82 MB | 86 MB | Room to keep more |
+| Heap used, max | 103 MB | 86 MB | 87 MB | of 196 MB |
+| Cliff racers up close | vanished | stayed visible (user) | — | **Fixed** |
+
+**The 40 fps experience (Confirmed by the user and the log):**
+- The user found "40, full view" clearly better than 60 for steadiness and view distance.
+- 90 of 168 play seconds held 39–41 fps; 52% of seconds had no late frame.
+- 11% of frames missed their refresh, 685 of 6305. In 76 seconds the CPU averaged over 25 ms a frame.
+- Frames held: 1 refresh 41%, 2 refreshes 57%, 3 refreshes 1.6%, 4 or more 0.9%.
+- The pacing works when the frame is ready in time. A steady 40 now needs the main thread under ~24 ms in the busiest
+  places.
+- At 60 the view sat at its 60% floor for a third of play, far detail was turned off three times, and the view jumped
+  by 20 points or more 7 times.
+
+**The quit's 1.6 s "draw hud" was the save (Code-verified):** "Save and quit" saves from inside the menu's drawing
+(`Session::drawWideGameMenu`, which runs in the HUD's draw step), so the HUD's timer held the whole save. The New save's
+394 ms "draw hud" is the same: its 380 ms of putting the save together runs from the Saves screen's drawing. No HUD work
+there to optimize. #30 books a save as "save".
+
+**The HUD (Confirmed):** the ~900-piece seconds of #28 didn't come back on this route. HUD mean 1.6–1.85 ms. Its one costly
+second was the minimap's first frame on arrival (37 ms: the map picture made). Nothing to fix there now.
+
+**Re-reading what was let go (the user's priority):** 5 of 40 slow cell reads were cells read before. No cell was streamed
+twice in the background. How many textures were freed and read again is **missing**: nothing logs it yet. Memory stood
+80+ MB free in linear memory and 100+ MB in the heap all along.
+
+**Startup:** the Data Files index took 4.8 s in #28, 14.4 s and 8.5 s in #29, for the same 23,302 files, 9,568 of them
+loose. #29 doesn't touch that step, so it varies with the card. #29 adds 0.69 s of card measurement and 35 ms of shaders.
+
+---
+
+## #29: measurement, card reads, saves, shaders, cliff racers, paced 40 fps (the build)
 
 Each change is its own commit and can be measured apart. No reconversion needed. Nothing below is measured yet.
 

@@ -58,15 +58,20 @@ Expected:
 
 Details, and what each comparison is worth, are in BUILD_PERFORMANCE_HISTORY.md.
 
-## Build #29 (waiting for a log)
+## The route (from #29's tests on)
 
-**The route, the same for every build from #29 on:**
-1. Start the game, load one fixed save in Balmora (the same file each time), and wait 30 s standing still.
-2. Walk out of the town by the silt strider and back. Turn the camera a full circle twice on the way.
-3. Take the silt strider to Vivec, the Foreign Quarter, and walk across the canton's top.
-4. Make one New save on the Saves screen, then quit through the menu.
+1. Start the game, load the same save in Balmora each time, and stand still ~30 s.
+2. Walk around the town outdoors for a minute, turning the camera in a couple of full circles.
+3. Use Barilzar's Mazed Band to teleport to the Vivec Temple, then stand still ~30 s while it loads.
+4. Walk outside for a minute or two (the Temple plaza, or toward the Palace or the next canton), turning the camera in a
+   couple of full circles.
+5. Make one New save on the Saves screen, then quit through the menu.
 
-Run it once on "60, view adapts" and once on "40, full view". Send both logs. `tools/perf/vita_log_report.py` reads them
+Run it once on "40, full view" and once on "60, view adapts". Send both logs.
+
+## Build #29 (tested: results in BUILD_PERFORMANCE_HISTORY.md)
+
+The route above. #29's tests were the first on it. `tools/perf/vita_log_report.py` reads them
 the same way every time.
 
 **Expected (Unverified):** no 1.7 s freeze after the New save. Fewer combiner states first met in play from the second
