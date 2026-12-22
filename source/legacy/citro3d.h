@@ -198,7 +198,7 @@ s8 shaderInstanceGetUniformLocation(shaderInstance_s* si, const char* name);
 bool C3D_Init(size_t);
 void C3D_Fini();
 bool C3D_FrameBegin(u8 flags);
-inline float C3D_FrameRate(float fps) { g_frameVblanks = fps <= 20.5f ? 3 : fps <= 30.5f ? 2 : 1; return fps; }
+inline float C3D_FrameRate(float fps) { g_frameCapFps = (int)(fps + 0.5f); return fps; }
 void C3D_FrameEnd(u8 flags);
 void C3D_FrameDrawOn(C3D_RenderTarget* t);
 inline float C3D_GetCmdBufUsage() { return 0; }

@@ -96,7 +96,11 @@ void Session::loadSettings()
 		else if (strncmp(line, "fardetail=", 10) == 0) g_picture.scenery = atoi(line + 10);
 		else if (strncmp(line, "hud=", 4) == 0) g_picture.hud = atoi(line + 4);
 		else if (strncmp(line, "minimap=", 8) == 0) g_picture.minimap = strncmp(line + 8, "off", 3) != 0;
-		else if (strncmp(line, "fpscap=", 7) == 0) g_picture.fpsCap = atoi(line + 7) == 30 ? 30 : 60;
+		else if (strncmp(line, "fpscap=", 7) == 0)
+		{
+			const int c = atoi(line + 7);
+			g_picture.fpsCap = c == 20 || c == 30 || c == 40 || c == 45 || c == 50 ? c : 60;
+		}
 		else if (strncmp(line, "aimfps=", 7) == 0) g_picture.aim = atoi(line + 7) == 30 ? 30 : 60;
 		else if (strncmp(line, "antialias=", 10) == 0) g_picture.antialias = atoi(line + 10);
 		else if (strncmp(line, "gamma=", 6) == 0)

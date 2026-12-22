@@ -184,9 +184,18 @@ void Session::drawWideOptions()
 				viewMode = at ? VIEW_AUTO : VIEW_MAX;
 				d.aim = at == 1 ? 30 : 60;
 			} });
-		options.push_back({ "Frame rate limit", d.fpsCap == 30 ? "30 a second" : "None",
-			d.fpsCap == 30 ? "Held to an even 30: steadier, without the jumps from 50 down to 30." : "As fast as it goes, up to 60.",
-			[&d](int) { d.fpsCap = d.fpsCap == 30 ? 60 : 30; } });
+		options.push_back({ "Frame rate limit", d.fpsCap >= 60 ? "None" : std::to_string(d.fpsCap) + " a second",
+			d.fpsCap >= 60 ? "As fast as it goes, up to 60."
+			: d.fpsCap == 20 || d.fpsCap == 30 ? "Held to an even rate: steadier, without the jumps from 50 down to 30."
+			: "Held to this rate, but frames take one refresh and two by turns: a slight judder. 30 is the smoothest.",
+			[&d](int by) {
+				static const int kCaps[6] = { 20, 30, 40, 45, 50, 60 };
+				int at = 5;
+				for (int i = 0; i < 6; i++)
+					if (kCaps[i] == d.fpsCap)
+						at = i;
+				d.fpsCap = kCaps[(at + by + 6) % 6];
+			} });
 		options.push_back({ "Antialiasing", d.antialias == 4 ? "4x" : d.antialias == 2 ? "2x" : "Off", "Smooths edges. Changes when Vita-Wind next starts.",
 			[&d](int by) { const int at = ((d.antialias == 4 ? 2 : d.antialias == 2 ? 1 : 0) + by + 3) % 3; d.antialias = at * 2; } });
 		snprintf(buf, sizeof(buf), "%.2f", g_gammaPct / 100.0f);

@@ -7,6 +7,7 @@
 #include <psp2/display.h>
 #include <psp2/kernel/sysmem.h>
 #include <vitashark.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -101,12 +102,22 @@ void displayCallback(const void* data)
 	fb.width = Gxm::kScreenW;
 	fb.height = Gxm::kScreenH;
 	sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
-	// (capped: the frame stays up for that many refreshes, so a capped 30 is an even 30, not 40 to 60 and back)
-	const int every = g_frameVblanks;
-	if (every > 1)
-		sceDisplayWaitVblankStartMulti((unsigned)every);
-	else
+	// Capped: the frame stays up for its share of the 60 refreshes, so a capped 30 is an even 30, not 40 to 60 and back.
+	// 20 and 30 divide 60 evenly; 40, 45 and 50 take one refresh and two by turns (the share carried in s_owed)
+	static float s_owed = 0.0f;
+	const int cap = g_frameCapFps;
+	if (cap <= 0 || cap >= 60)
+	{
+		s_owed = 0.0f;
 		sceDisplayWaitVblankStart();
+		return;
+	}
+	s_owed += 60.0f / (float)cap;
+	int every = (int)(s_owed + 0.001f);
+	if (every < 1)
+		every = 1;
+	s_owed = fmaxf(0.0f, s_owed - (float)every);
+	sceDisplayWaitVblankStartMulti((unsigned)every);
 }
 
 void* patcherHostAlloc(void*, SceSize size)
