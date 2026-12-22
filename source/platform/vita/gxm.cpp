@@ -225,13 +225,16 @@ bool compilerReady()
 	return s_compilerOk;
 }
 
-SceGxmProgram* compileProgram(const char* name, const char* source, bool fragment, const char* cachePath)
+SceGxmProgram* compileProgram(const char* name, const char* source, bool fragment, const char* cachePath, bool fast)
 {
 	if (!compilerReady())
 		return nullptr;
 	u32 size = (u32)strlen(source);                    // (in: the source's length; out: the program's)
+	// fast (pixel shaders): the compiler's boldest optimising, with its quicker maths and whole numbers, as GTA San Andreas's
+	// Vita port has them. Not its lower precision: the texture coordinates stay full floats (the land's textures repeat
+	// across thousands of units, and at half precision they'd crawl); the colour maths is half precision already
 	SceGxmProgram* out = shark_compile_shader_extended(source, &size, fragment ? SHARK_FRAGMENT_SHADER : SHARK_VERTEX_SHADER,
-		SHARK_OPT_DEFAULT, SHARK_DISABLE, SHARK_DISABLE, SHARK_DISABLE);
+		fast ? SHARK_OPT_UNSAFE : SHARK_OPT_DEFAULT, fast ? SHARK_ENABLE : SHARK_DISABLE, SHARK_DISABLE, fast ? SHARK_ENABLE : SHARK_DISABLE);
 	SceGxmProgram* copy = nullptr;
 	if (out && size)
 	{
@@ -547,13 +550,27 @@ const SceGxmProgram* programFrom(const char* name, const char* source, SceGxmSha
 			bool fragment = len >= 2 && strcmp(name + len - 2, "_f") == 0;     // (names end _v or _f)
 			u32 hash = fnv1a(source);
 			char shipped[96], cached[96];
+			// A pixel shader compiled the fast way (compileProgram) is filed under another hash: until those files are
+			// shipped too, a console with the compiler makes them once, and one without uses the plain ones shipped
+			if (fragment)
+			{
+				const u32 fastHash = hash ^ 0x5ad0f457u;
+				snprintf(shipped, sizeof(shipped), "app0:shaders/%s-%08x.gxp", name, (unsigned)fastHash);
+				snprintf(cached, sizeof(cached), "ux0:data/vitawind/shaders/%s-%08x.gxp", name, (unsigned)fastHash);
+				p.program = readProgram(shipped);
+				if (!p.program)
+					p.program = readProgram(cached);
+				if (!p.program)
+					p.program = compileProgram(name, source, fragment, cached, true);
+			}
 			snprintf(shipped, sizeof(shipped), "app0:shaders/%s-%08x.gxp", name, (unsigned)hash);
 			snprintf(cached, sizeof(cached), "ux0:data/vitawind/shaders/%s-%08x.gxp", name, (unsigned)hash);
-			p.program = readProgram(shipped);
+			if (!p.program)
+				p.program = readProgram(shipped);
 			if (!p.program)
 				p.program = readProgram(cached);
 			if (!p.program)
-				p.program = compileProgram(name, source, fragment, cached);
+				p.program = compileProgram(name, source, fragment, cached, false);
 			if (p.program && sceGxmShaderPatcherRegisterProgram(s_patcher, p.program, &p.id) < 0)
 			{
 				logf("gxm: %s wouldn't register", name);

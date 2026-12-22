@@ -323,7 +323,21 @@ struct World
 	// changed id (refsChanged)
 	mutable std::vector<std::pair<const char*, int>> refIndex;
 	mutable bool refIndexStale = true;
-	void refsChanged() { refIndexStale = true; }
+	// Slots filled since it was built (a cell's objects read, one spawned or placed): looked through by findRef rather
+	// than the index sorted again at once (each cell streamed in Vivec sorted all 100,000 again, 10-16 ms); rebuilt once
+	// they add up
+	mutable std::vector<std::pair<int, int>> refIndexAdded;
+	mutable int refIndexAddedSlots = 0;
+	void refsChanged(int first = -1, int count = 0)
+	{
+		if (first < 0)
+			refIndexStale = true;
+		else if (count > 0)
+		{
+			refIndexAdded.push_back({ first, count });
+			refIndexAddedSlots += count;
+		}
+	}
 	u32 useTick = 0;
 	bool heapShort = false;              // the cells near the player wait for room in the heap (scene.cpp)
 	// References placed while playing (PlaceAtPC / PlaceAtMe): outside any cell's range, drawn while

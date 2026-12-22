@@ -53,7 +53,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool ensureMapTile(int i);
 	void freeMapTiles();
 	void updateLocalMap();            // inside a frame, before the screens are drawn
-	bool ensureMapTexture();
+	bool ensureMapTexture(bool wait = true);   // wait: read it now; else on a thread, false until it's in
 	void drawMapView(float x, float y, float vw, float vh, float zoom, bool full, bool local);
 	bool ended = false;
 	bool autotest = false;

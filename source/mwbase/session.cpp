@@ -52,6 +52,17 @@ void Session::shutdown()
 	w.keepGame();
 	u64 t4 = sysTimeMs();
 	MARK("shutdown: map");
+	if (mapThread)
+	{
+		sysThreadJoin(mapThread, -1);
+		sysThreadFree(mapThread);
+		mapThread = nullptr;
+		if (mapReadOk)
+		{
+			LinearGuard guard;
+			C3D_TexDelete(&mapTex);
+		}
+	}
 	if (mapLoaded)
 	{
 		LinearGuard guard;

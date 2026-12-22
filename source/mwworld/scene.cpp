@@ -684,7 +684,32 @@ static bool readLevelCell(const char* dataDir, const std::string& file, TextureC
 {
 	g_heapProbeFailed = false;
 	CellScope scope;                  // (all it builds goes with the cell: the cells' arena, platform/cellarena.hpp)
-	if (!cellLoad(l->cell, dataDir, (file + ".cel").c_str(), cache) || (g_streamCancel && !sysIsMainThread()))
+	// (a slow one says where its time went: its pictures read, decoded and made textures, the rest of its .cel, its people)
+	g_loadSplit = LoadSplit();
+	const u64 at0 = sysTick();
+	u64 at1 = 0, celTex = 0;
+	struct Said
+	{
+		const std::string& file;
+		const u64& at0;
+		const u64& at1;
+		const u64& celTex;
+		~Said()
+		{
+			const u64 end = sysTick(), cel = (at1 ? at1 : end) - at0;
+			const LoadSplit& s = g_loadSplit;
+			if (end - at0 < 300 * kSysTickHz / 1000)
+				return;
+			logf("cell: %s read in %.0f ms: pictures %d (%llu KB) read %.0f, decoded %.0f, made %.0f; the rest of the .cel %.0f; "
+				"people %.0f", file.c_str(), sysTicksToMs(end - at0), s.textures, (unsigned long long)(s.texBytes >> 10),
+				sysTicksToMs(s.texRead), sysTicksToMs(s.texDecode), sysTicksToMs(s.texMake),
+				sysTicksToMs(cel) - sysTicksToMs(at1 ? celTex : s.texRead + s.texDecode + s.texMake), at1 ? sysTicksToMs(end - at1) : 0.0f);
+		}
+	} said{ file, at0, at1, celTex };
+	const bool celOk = cellLoad(l->cell, dataDir, (file + ".cel").c_str(), cache);
+	at1 = sysTick();
+	celTex = g_loadSplit.texRead + g_loadSplit.texDecode + g_loadSplit.texMake;
+	if (!celOk || (g_streamCancel && !sysIsMainThread()))
 	{
 		cellFree(l->cell, cache);
 		return false;

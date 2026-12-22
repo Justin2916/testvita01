@@ -37,6 +37,9 @@ struct WindowManagerState
 	// map
 	C3D_Tex mapTex;                   // world map (stays loaded: the HUD shows it)
 	bool mapLoaded = false, mapFailed = false;
+	SysThread* mapThread = nullptr;   // the world map's picture being read (ensureMapTexture without wait)
+	volatile bool mapReadDone = false;
+	bool mapReadOk = false;
 	// The map screen: zoom step (kMapZooms), the view's centre in map pixels, panned by D-pad or finger
 	static constexpr int kMapZoomSteps = 5;
 	int mapZoomIdx = 0;

@@ -226,10 +226,23 @@ void Session::drawWideOptions()
 	if (in.down & KEY_UP)
 		focus = (focus + n - 1) % n;
 	const float x = 130, w0 = B::kW - 2 * x, rh = n > 6 ? 42 : 52, y = B::kTop + (n > 6 ? 2 : 14);
-	for (int i = 0; i < n; i++)
+	// More than fit above the note (Options with the autosaves): a window of them that follows the one chosen
+	static int s_first = 0;
+	const int fit = std::max(1, (int)((B::kFoot - y - 2 * uiLineHeight(0.68f) - 12) / rh));
+	const int shown = std::min(n, fit);
+	if (n <= fit)
+		s_first = 0;
+	s_first = std::max(0, std::min(s_first, n - shown));
+	if (focus < s_first)
+		s_first = focus;
+	if (focus >= s_first + shown)
+		s_first = focus - shown + 1;
+	if (n > fit)
+		B::scrollbar(x + w0 + 6, y, shown * rh - 6, s_first * rh, n * rh);
+	for (int i = s_first; i < s_first + shown; i++)
 	{
 		Option& o = options[i];
-		const float ry = y + i * rh;
+		const float ry = y + (i - s_first) * rh;
 		const bool on = i == focus;
 		if (B::choice(x, ry, w0, rh - 6, o.name, "", on))
 			focus = i;
@@ -267,7 +280,7 @@ void Session::drawWideOptions()
 			playSound(-1, "Menu Click");
 		}
 	}
-	const float ny = y + n * rh + (n > 6 ? 8 : 18);
+	const float ny = y + shown * rh + (n > 6 ? 8 : 18);
 	const bool rearShown = rearFirst >= 0 && (focus == rearFirst || focus == rearFirst + 1);
 	if (rearShown)
 	{

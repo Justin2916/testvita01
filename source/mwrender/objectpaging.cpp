@@ -578,6 +578,11 @@ bool horizonHides(const float bmin[3], const float bmax[3])
 {
 	if (!s_looked)
 		return false;
+	// The seafloor (all of it under the sea's level, 0) is seen through the water, and the grid's straight lines between
+	// its samples a kilometre apart ride over the channels and trenches: Vivec's canals were taken as hidden, and the
+	// water over them showed the sky's colour through it, a white square that moved as the player did
+	if (bmax[2] < 0.0f)
+		return false;
 	const float* e = s_lookAt;
 	const float nx = fmaxf(fmaxf(bmin[0] - e[0], e[0] - bmax[0]), 0.0f), ny = fmaxf(fmaxf(bmin[1] - e[1], e[1] - bmax[1]), 0.0f);
 	const float near = sqrtf(nx * nx + ny * ny) - 136.0f;      // (the eye may have moved that much since)

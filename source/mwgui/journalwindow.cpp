@@ -369,8 +369,9 @@ void Session::wideJournal()
 	int pages = 1;
 	std::string letterPage;           // the letters shown: the lit one's topics
 	std::string listPage;             // a list lit, not chosen: its quests' titles
-	if (journalTab == 0 && !journalInCat)
+	if (journalTab == 0)
 	{
+		// The lists stay at the left throughout; one chosen, the right side has its quests, then a quest's history
 		std::vector<int> cats = { kActive, 0, kByDate };
 		std::vector<int> count(kQuestLineCount + 3, 0);
 		for (auto& q : journalQuests)
@@ -384,14 +385,16 @@ void Session::wideJournal()
 			if (count[c] > 0)
 				cats.push_back(c);
 		for (int c : cats)
-			rows.push_back({ c == kActive ? "Active quests" : c == 0 ? "All quests" : c == kByDate ? "The whole journal, by date"
+			rows.push_back({ c == kActive ? "Active quests" : c == 0 ? "All quests" : c == kByDate ? "By date"
 				: kQuestLines[c - 1].name, c == kByDate ? "" : std::to_string(count[c]) });
-		const int pick = B::rows(journalCatList, 24, ly, 272, lh, 38, rows, !inPage && !menuAbove, &above);
+		const int pick = B::rows(journalCatList, 24, ly, 272, lh, 38, rows, !journalInCat && !inPage && !menuAbove, &above);
 		const int cat = cats[std::max(0, std::min(journalCatList.selected, (int)cats.size() - 1))];
 		if (cat != journalCat)
 		{
 			journalCat = cat;
 			journalPage = 0;
+			journalInCat = journalPicking = false;   // (another list touched: back to it)
+			list2 = UiList();
 		}
 		if (cat == kByDate)
 		{
@@ -406,29 +409,20 @@ void Session::wideJournal()
 			if (listPage.empty())
 				listPage = cat == kActive ? "No quests under way." : "No quests yet.";
 		}
-		if (pick >= 0 && cat != kByDate)
+		// Cross (or Right) on a list: its quests at the right; on the whole journal, into its pages
+		if (!journalInCat && !inPage && !menuAbove && (pick >= 0 || ((in.down & KEY_RIGHT) && cat != kByDate)))
 		{
-			journalInCat = true;
-			journalQuest.clear();
-			list2 = UiList();
-			uiConsume(KEY_A);
+			if (cat == kByDate)
+				journalPicking = true;
+			else
+			{
+				journalInCat = true;
+				journalQuest.clear();
+				list2 = UiList();
+			}
+			uiConsume(KEY_A | KEY_RIGHT);
 			playSound(-1, "Menu Click");
 		}
-	}
-	else if (journalTab == 0)
-	{
-		std::vector<const JournalQuest*> shown;
-		for (auto& q : journalQuests)
-			if (inList(q, journalCat))
-			{
-				shown.push_back(&q);
-				B::Row r = { q.title };
-				r.sub = q.first;
-				r.dim = q.done;
-				rows.push_back(r);
-			}
-		B::rows(list2, 24, ly, 272, lh, 50, rows, !inPage && !menuAbove, &above);
-		journalQuest = shown.empty() ? "" : shown[std::max(0, std::min(list2.selected, (int)shown.size() - 1))]->title;
 	}
 	else if (journalLetter == 0 && !journalTopicWanted)
 	{
@@ -487,7 +481,32 @@ void Session::wideJournal()
 	const float px = 322, py = B::kTop, pw = B::kW - 24 - px, ph = B::kFoot - py;
 	B::plate(px, py, pw, ph, 0.62f);
 	uiRect(px, py, pw, 1, B::fade(inPage ? B::kGold : B::kBronze, 0.9f));
-	const bool byDate = journalTab == 0 && !journalInCat && journalCat == kByDate;
+	const bool byDate = journalTab == 0 && journalCat == kByDate;
+	const bool questRows = journalTab == 0 && journalInCat && !journalPicking;    // the chosen list's quests, at the right
+	if (questRows)
+	{
+		std::vector<const JournalQuest*> shown;
+		std::vector<B::Row> qrows;
+		for (auto& q : journalQuests)
+			if (inList(q, journalCat))
+			{
+				shown.push_back(&q);
+				B::Row r = { q.title };
+				r.sub = q.first;
+				r.dim = q.done;
+				qrows.push_back(r);
+			}
+		if (qrows.empty())
+			B::text(px + pw / 2, py + 30, 0.76f, B::kAsh, journalCat == kActive ? "No quests under way." : "No quests yet.", 0);
+		const int qp = B::rows(list2, px + 8, py + 8, pw - 24, ph - 16, 54, qrows, !menuAbove);
+		journalQuest = shown.empty() ? "" : shown[std::max(0, std::min(list2.selected, (int)shown.size() - 1))]->title;
+		if (qp >= 0 && !journalQuest.empty())
+		{
+			journalPicking = true;            // its history, in the page
+			uiConsume(KEY_A);
+			playSound(-1, "Menu Click");
+		}
+	}
 	const std::string what = journalTab == 1 ? (!letterPage.empty() ? "wide letter|" + letterPage : "wide topic|" + journalTopic)
 		: byDate ? "wide date|" + std::to_string(journalPage) + "|" + find
 		: journalInCat ? "wide quest|" + journalQuest : "wide list|" + listPage;
@@ -537,7 +556,7 @@ void Session::wideJournal()
 			if (m.begin >= skip)
 				links.push_back({ m.begin, m.end, m.keyword });
 	}
-	const int hit = uiLinkTextBox(journalText, rev, px + 14, py + 10, pw - 28, ph - 20, text, links, 0.76f, inPage);
+	const int hit = questRows ? -1 : uiLinkTextBox(journalText, rev, px + 14, py + 10, pw - 28, ph - 20, text, links, 0.76f, inPage);
 	const bool letters = !letterPage.empty(), lists = journalTab == 0 && !journalInCat && !byDate;
 	const bool back = journalTab == 0 ? journalInCat : journalLetter != 0;
 	B::hints({ { B::CROSS, inPage ? "Open the topic" : letters || lists ? "Choose" : "Read" },
@@ -558,7 +577,7 @@ void Session::wideJournal()
 		journalPage--;
 	else if (inPage && (in.down & KEY_B))
 		journalPicking = false;
-	else if (journalTab == 0 && journalInCat && (in.down & KEY_B))
+	else if (journalTab == 0 && journalInCat && !inPage && (in.down & (KEY_B | KEY_LEFT)))
 	{
 		journalInCat = false;             // back to the lists, on the one left
 		journalQuest.clear();
@@ -575,6 +594,6 @@ void Session::wideJournal()
 	}
 	else if (in.down & KEY_B)
 		closeScreen();
-	else if (!inPage && !menuAbove && !letters && !lists && (in.down & (KEY_A | KEY_RIGHT)))
+	else if (!inPage && !menuAbove && !letters && !lists && !questRows && (in.down & (KEY_A | KEY_RIGHT)))
 		journalPicking = true;
 }

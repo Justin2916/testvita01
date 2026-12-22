@@ -28,6 +28,11 @@ inline float sysTicksToMs(u64 ticks) { return (float)ticks * 1000.0f / (float)kS
 // frame up for the refreshes its share comes to (platform/vita/gxm.cpp; set by C3D_FrameRate)
 inline volatile int g_frameCapFps = 60;
 
+// Where a cell's load went, on the thread loading it (readLevelCell logs it): its pictures read from the data
+// files, decoded, made into textures for the GPU, how many and their bytes
+struct LoadSplit { u64 texRead = 0, texDecode = 0, texMake = 0; int textures = 0; u64 texBytes = 0; };
+inline thread_local LoadSplit g_loadSplit;
+
 // The wall clock, local time, in milliseconds since 1 January 1900 (a save's date is made from it). Also used for
 // durations a millisecond is fine enough for
 u64 sysTimeMs();

@@ -256,6 +256,8 @@ void Session::drawPlayHud()
 	}
 	// ---- low on the right: the map, where one is, the magic at work
 	const bool mapOn = g_picture.minimap;
+	if (mapOn)
+		ensureMapTexture(false);             // (started indoors too: in by the time the player steps out)
 	const float mx = kW - edge - (mapOn ? kMapSize : -10), my = foot - (mapOn ? kMapSize : 0);
 	if (mapOn)
 	{

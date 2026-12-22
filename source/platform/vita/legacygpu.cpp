@@ -1021,16 +1021,26 @@ bool C3D_TexFromPicture(C3D_Tex* tex, const char* key)
 	std::vector<u8> file;
 	Image img;
 	std::string error;
+	LoadSplit& split = g_loadSplit;
+	const u64 at0 = sysTick();
 	if (!Vfs::read(key, file))
 		return false;
+	const u64 at1 = sysTick();
+	split.texRead += at1 - at0;
+	split.texBytes += file.size();
+	split.textures++;
 	if (!imageDecode(file.data(), file.size(), key, img, &error))
 	{
 		logf("gpu: %s: %s", key, error.c_str());
 		return false;
 	}
 	std::vector<u8>().swap(file);
+	const u64 at2 = sysTick();
+	split.texDecode += at2 - at1;
 	auto* g = new (std::nothrow) Gxm::Texture();
-	if (!g || !Gxm::textureCreate(*g, img, key))
+	const bool made = g && Gxm::textureCreate(*g, img, key);
+	split.texMake += sysTick() - at2;
+	if (!made)
 	{
 		delete g;
 		return false;

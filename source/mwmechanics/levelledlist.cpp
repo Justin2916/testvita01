@@ -25,7 +25,7 @@ bool World::applyLevPick(int ri, const std::string& pick)
 		detachActor(ri);
 	r.id = game.actors[sp->second.actor].id;
 	r.idLower = lower(r.id);
-	refsChanged();
+	refsChanged(ri, 1);
 	r.actor = sp->second.actor;
 	r.obj = game.object(r.id);
 	r.contents.clear();

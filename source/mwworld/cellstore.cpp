@@ -371,7 +371,6 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 		}
 	};
 	lc.lastUsed = ++w.useTick;
-	w.refsChanged();
 	int n = p.refs.size();
 	int base = n ? takeSlots(w.freeRefs, n) : -1;
 	if (base < 0)
@@ -379,6 +378,7 @@ void appendRefs(World& w, int cellIndex, ParsedRefs& p)
 		base = w.refs.size();
 		w.refs.resize(base + n);
 	}
+	w.refsChanged(base, n);
 	for (int k = 0; k < n; k++)
 		w.refs[base + k] = std::move(p.refs[k]);
 	lc.refBase = base;

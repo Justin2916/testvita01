@@ -11,14 +11,43 @@
 #include "mwrender/screenshotmanager.hpp"
 #include "mwbase/session.hpp"
 
-bool Session::ensureMapTexture()
+bool Session::ensureMapTexture(bool wait)
 {
 	const MapDef& m = w.game.map;
 	if (mapLoaded || mapFailed || m.file.empty())
 		return mapLoaded;
 	char path[256];
 	snprintf(path, sizeof(path), "%s/%s", w.dataDir, m.file.c_str());
-	if (texImportFile(&mapTex, path))
+	// The minimap's: read on a thread from the first frame of play (the first frame outdoors read it, 1.5 s of the
+	// Vita's stepping out into Vivec); the map screen waits for it
+	static std::string s_path;
+	if (!mapThread && !wait)
+	{
+		s_path = path;
+		mapReadDone = false;
+		auto read = [](void* arg) {
+			Session& s = *(Session*)arg;
+			s.mapReadOk = texImportFile(&s.mapTex, s_path.c_str());
+			__sync_synchronize();
+			s.mapReadDone = true;
+		};
+		mapThread = sysThreadCreate(read, this, 64 * 1024, 2, CORE_STREAM, "mw-worldmap");
+		if (mapThread)
+			return false;
+	}
+	bool ok;
+	if (mapThread)
+	{
+		if (!mapReadDone && !wait)
+			return false;
+		sysThreadJoin(mapThread, -1);
+		sysThreadFree(mapThread);
+		mapThread = nullptr;
+		ok = mapReadOk;
+	}
+	else
+		ok = texImportFile(&mapTex, path);
+	if (ok)
 	{
 		texToVramLater(&mapTex);
 		C3D_TexSetFilter(&mapTex, GPU_LINEAR, GPU_NEAREST);
@@ -401,7 +430,7 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 	const float crossX = mapCrossFree ? mapCrossSX : x + vw / 2, crossY = mapCrossFree ? mapCrossSY : y + vh / 2;
 	if (cross)
 		mapCrossWorldOk = false;
-	if (!local && ensureMapTexture())
+	if (!local && ensureMapTexture(full))
 	{
 		const MapDef& m = w.game.map;
 		// Map pixels, north up (the picture's own pixels, 1 = unitsPerPixel world units)

@@ -73,7 +73,7 @@ int World::spawnActor(const std::string& id, const float pos[3], float yaw, int 
 	}
 	refs[slot] = std::move(r);
 	refs[slot].spawnedRef = true;
-	refsChanged();
+	refsChanged(slot, 1);
 	spawned.push_back(slot);
 	startScriptFor(slot);
 	attachSpawned(slot);
@@ -286,7 +286,7 @@ int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int 
 	}
 	refs[slot] = std::move(r);
 	refs[slot].spawnedRef = true;
-	refsChanged();
+	refsChanged(slot, 1);
 	spawned.push_back(slot);
 	rebuildLoadedLists();
 	logf("world: dropped %d x %s at %.0f %.0f %.0f", it.count, it.id.c_str(), pos[0], pos[1], pos[2]);
@@ -374,7 +374,7 @@ int World::placeObject(const std::string& id, int cell, const float pos[3], floa
 	}
 	refs[slot] = std::move(r);
 	refs[slot].spawnedRef = true;
-	refsChanged();
+	refsChanged(slot, 1);
 	spawned.push_back(slot);
 	rebuildLoadedLists();
 	startScriptFor(slot);
@@ -747,55 +747,63 @@ int World::findRef(const std::string& id, int near) const
 	const char* key = low.empty() ? nullptr : Atom::existing(low.data(), low.size());
 	if (!key)
 		return -1;
-	for (int pass = 0; pass < 2; pass++)
+	// The index, sorted: built again only once many slots were filled since (refsChanged), or a change nobody reported
+	// was met. Until then the slots filled since are looked through, and an entry whose slot holds something else now
+	// is passed over
+	if (refIndexStale || refIndexAddedSlots > 6000 || refIndexAdded.size() > 64)
 	{
-		if (refIndexStale)
-		{
-			refIndex.clear();
-			refIndex.reserve(refs.size());
-			for (size_t i = 0; i < refs.size(); i++)
-				if (!refs[i].idLower.empty())
-					refIndex.push_back({ refs[i].idLower.c_str(), (int)i });
-			std::sort(refIndex.begin(), refIndex.end());
-			refIndexStale = false;
-		}
-		auto it = std::lower_bound(refIndex.begin(), refIndex.end(), std::make_pair(key, -1));
-		int other = -1, activeOther = -1, otherSame = -1, otherOutside = -1;
-		const bool placed = near >= 0 && near < (int)refs.size() && refs[near].cell >= 0;
-		bool stale = false;
-		for (; it != refIndex.end() && it->first == key; ++it)
-		{
-			int i = it->second;
-			if (i >= (int)refs.size() || refs[i].idLower.c_str() != key)
-			{
-				stale = true;              // (a change nobody reported: rebuilt once)
-				break;
-			}
-			if (active(i))
-			{
-				if (!placed || sameSpace(i, near))
-					return i;
-				if (activeOther < 0)
-					activeOther = i;
-			}
-			if (other < 0)
-				other = i;
-			if (otherSame < 0 && placed && sameSpace(i, near))
-				otherSame = i;
-			const int c = refs[i].cell;
-			if (otherOutside < 0 && c >= 0 && c < (int)cells.size() && !cells[c].interior)
-				otherOutside = i;
-		}
-		if (activeOther >= 0 && !stale)
-			return activeOther;
-		// None in play: one in the caller's own space, else one outdoors before one in another interior. The census
-		// office's stats sheet switches off CharGen_crate_01_empty, which stands both in the ship's hold and on its deck
-		// outside: the hold's came first, and the deck's floated over the water once the ship had gone
-		if (!stale)
-			return otherSame >= 0 ? otherSame : otherOutside >= 0 ? otherOutside : other;
-		refIndexStale = true;
+		const u64 at = sysTick();
+		refIndex.clear();
+		refIndex.reserve(refs.size());
+		for (size_t i = 0; i < refs.size(); i++)
+			if (!refs[i].idLower.empty())
+				refIndex.push_back({ refs[i].idLower.c_str(), (int)i });
+		std::sort(refIndex.begin(), refIndex.end());
+		refIndexStale = false;
+		refIndexAdded.clear();
+		refIndexAddedSlots = 0;
+		const float ms = (float)(sysTick() - at) * 1000.0f / kSysTickHz;
+		if (ms > 3.0f)
+			logf("world: the reference index (%d) built in %.1f ms", (int)refIndex.size(), ms);
 	}
-	return -1;
+	static std::vector<int> found;
+	found.clear();
+	auto it = std::lower_bound(refIndex.begin(), refIndex.end(), std::make_pair(key, -1));
+	for (; it != refIndex.end() && it->first == key; ++it)
+		if (it->second < (int)refs.size() && refs[it->second].idLower.c_str() == key)
+			found.push_back(it->second);
+	bool added = false;
+	for (auto& a : refIndexAdded)
+		for (int i = a.first; i < a.first + a.second && i < (int)refs.size(); i++)
+			if (refs[i].idLower.c_str() == key && std::find(found.begin(), found.end(), i) == found.end())
+				found.push_back(i), added = true;
+	if (added)
+		std::sort(found.begin(), found.end());     // (slot order, as the index gives them)
+	int other = -1, activeOther = -1, otherSame = -1, otherOutside = -1;
+	const bool placed = near >= 0 && near < (int)refs.size() && refs[near].cell >= 0;
+	for (int i : found)
+	{
+		if (active(i))
+		{
+			if (!placed || sameSpace(i, near))
+				return i;
+			if (activeOther < 0)
+				activeOther = i;
+		}
+		if (other < 0)
+			other = i;
+		if (otherSame < 0 && placed && sameSpace(i, near))
+			otherSame = i;
+		const int c = refs[i].cell;
+		if (otherOutside < 0 && c >= 0 && c < (int)cells.size() && !cells[c].interior)
+			otherOutside = i;
+	}
+	if (activeOther >= 0)
+		return activeOther;
+	// None in play: one in the caller's own space, else one outdoors before one in another interior. The census
+	// office's stats sheet switches off CharGen_crate_01_empty, which stands both in the ship's hold and on its deck
+	// outside: the hold's came first, and the deck's floated over the water once the ship had gone
+	return otherSame >= 0 ? otherSame : otherOutside >= 0 ? otherOutside : other;
 }
 
 int World::findActorRef(int actor) const
