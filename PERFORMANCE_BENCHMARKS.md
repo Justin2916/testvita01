@@ -81,7 +81,44 @@ The table's first rows are the run's conditions: the save loaded, the Frame rate
 comparison is only fair where those match. Every number is read from what the log states. A row a build doesn't log
 shows "-" (the parsers read #29's and #30's logs as before).
 
-## Build #31 (waiting for a log)
+## Optional testing files (off unless the file is there)
+
+Each is an empty file put in `ux0:data/vitawind/` (any name-only file: VitaShell's "New file" makes one). The game
+looks for it once, at startup; without it nothing about normal play changes. Remove it when the test is done and
+restart the game.
+
+| File | What it does | When to create it | When to remove it |
+|---|---|---|---|
+| `threadtest` | At startup, before the title, makes 600 short threads one after another, each opening a file, and logs `threads: test: ...`. Adds a second or two to the start. | Before the one start meant for this check (from #32). | Right after that start, before the route. |
+| `showfar` | Draws the far detailed cells reddish and the low-res distant land greenish; the cells around the player look as always. Logs `diagnostic: far cells shown ...` at startup. | Before a start meant to look at the water patches (from #32). | After that look, before any timed route: the route's numbers are taken without it. |
+| `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
+
+## Build #32 (waiting for a log)
+
+**Changes:**
+- The long-session crash (#30's two in towns): every game thread hands back its C library state as it ends (VitaSDK's
+  `vitasdk_delete_thread_reent`). The library holds 256 of them; a thread that ended never gave its own back, and once
+  the table was full one thread was given none and crashed opening a file. A thread given none asks again and logs
+  `threads: the C library had no state for <name>, given it on asking again`. The `heap:` line is followed by
+  `threads: N made so far, M given no C library state at first`, and the exit logs the session's.
+  Hardware check: an empty file `ux0:data/vitawind/threadtest` makes 600 threads at startup, each opening a file, and
+  logs `threads: test: ...` (all 600 should open it, 0 refused). Delete the file after.
+- The game menu's Quit asks: Save and quit (as before, to the autosave), Quit without saving (no save written, every save
+  on the card left as it is; logs `quit: without saving`), or Cancel.
+- The far cells' water, measured only: `water: far cells' water drawn in N frames, out to D units (depth told apart to S
+  units there ...); pieces left out over drawn seabed L, in F frames`, each second outdoors while it is drawn. A
+  diagnostic look: an empty file `ux0:data/vitawind/showfar` draws the far cells reddish and the distant land greenish
+  (off without the file).
+- The save's last part ("the rest", 146 ms every save in #31) split into old cells, effects, placed, dropped and dead
+  counts, with `save: parts' sizes: ...`.
+
+**The view's detail after a load (investigated, nothing changed):** #31's logs on both settings: the 8 cells round the
+player in 12.8 s after the save loaded, then the 16 past them one at a time, the last 19.9 s after it. For the first
+~13 s the cell loader shares the card with the inventory's icon pages (9.5 MB read at 0.87 MB/s), the sounds, the world
+map and the first-person view: one cell read at 0.54 MB/s with every read overlapping another, against ~3 MB/s alone
+afterwards. The report's `after the save loaded, the cells in view all in detail after N s` gives it for each log.
+
+## Build #31 (tested on the Vita)
 
 **Changes:**
 - The title's Quit, and every other way out, stops the background Data Files check and waits until the thread has
@@ -90,12 +127,23 @@ shows "-" (the parsers read #29's and #30's logs as before).
 - The biggest-free-block probe is back to once every 5 minutes on the Vita. The `heap:` line stays once a minute and
   gives the last probe's value, with `(probed N s ago)` when that probe is older.
 - The flicker count, measurement only: `distant: far cells swapped for their square N times; a far cell drawn past the
-  near view's end in M of F frames`, every 10 s outdoors.
+  near view's end in M of F frames`, once a second outdoors (an earlier note here said every 10 s: it was always each
+  second, its counts for that second).
 - CI keeps `vitawind-elf` (the game with its symbols) for crash dumps. It can also rebuild an earlier commit, by hand,
   and check it against the build that was played.
 
 **What to watch:** the title Quit while the check runs (right after the title appears on a second start). The flicker
 count in Sadrith Mora and along the route, on both settings.
+
+**Tested on the Vita (the route on both settings, and a title Quit during the check):**
+- The title Quit during the check: `vfs: the background check stopped before its end, in 461 ms`, then a clean exit.
+  One run: fixed on hardware.
+- Against #29 and #30 the same: 40 fps mean 37.4 (#30 37.3), 60's 51.1 (50.9); AI 4.6-4.7 ms; draw 9.5 ms at 40 and
+  6.8 at 60. The 2.6 s first frame after the load (the first-person view's meshes, 2.08 s) as in #29 and #30.
+- Memory: the biggest free block never under 113 MB (#30 106-108), heap at most 96 MB, the distant block held.
+- The flicker count: 256 swaps at 40 (Balmora 123, Vivec 133, a far cell past the near view in nearly every frame), 12
+  at 60. Not yet set against what was seen (no marked moments).
+- Not tested: the long-session crash (the route makes ~160 threads; the crash needs over 256, a long session).
 
 ## Build #30 (waiting for a log)
 
