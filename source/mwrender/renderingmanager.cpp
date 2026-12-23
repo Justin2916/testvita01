@@ -17,6 +17,20 @@ int g_drawnBatches = 0, g_culledBatches = 0;
 // or back, and the frames a far cell stood in for its square while part of it was past the near view's end (fogEnd:
 // its batches cut there, its square left out to the horizon)
 int g_distantSwaps = 0, g_distantPartFrames = 0, g_distantFrames = 0;
+// The far cells' water (#32, measured only): the frames it was drawn in, the farthest a drawn piece's nearest point
+// was, and the pieces left out while ground of theirs under the water was drawn (the seabed would show bare there).
+// g_showFar (ux0:data/vitawind/showfar, engine.cpp): the far cells drawn reddish, the distant land greenish, so a
+// player can say which of the two a wrong patch belongs to
+int g_farWaterFrames = 0, g_farWaterLeftOut = 0, g_farWaterLeftOutFrames = 0;
+float g_farWaterFarthest = 0.0f, g_farWaterNear = 0.0f;
+bool g_showFar = false;
+static const float kFarTint[3] = { 1.0f, 0.5f, 0.5f }, kDistantTint[3] = { 0.5f, 1.0f, 0.5f };
+
+// (a cell's water: the converter's one flat blended quad a chunk, its texture sliding; a waterfall isn't flat)
+static inline bool isWaterQuad(const CellBatch& b)
+{
+	return (b.flags & BATCH_SCROLL) && (b.flags & BATCH_BLEND) && b.bmax[2] - b.bmin[2] < 1.0f;
+}
 // The frame's drawing work as sent to the GPU, both eyes (an eye replayed from the other's record counts the record's):
 // draw calls and triangles. Logged each second with the console's own GPU time (engine.cpp), and priced by gpuModelMs
 u32 g_frameDraws = 0, g_frameTris = 0;
@@ -1253,20 +1267,27 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 		bool atView = true;
 		for (auto& d : opaque)
 		{
+			const bool farTint = g_showFar && (size_t)d.cell >= numLoaded;
+			if (farTint)
+				setTint(kFarTint);
 			if (d.place < 0)
 			{
 				if (!atView)
 					setModelView(view);
 				atView = true;
 				drawBatchTex(d.tex, *d.b, DRAW_WORLD, time);
-				continue;
 			}
-			const PlaceDraw& pd = placeDraws[d.place];
-			setModelView(pd.mv);
-			atView = false;
-			CellBatch b = *d.b;
-			b.colors = placeColors(drawn[pd.cell]->cell, *pd.p, *d.b);
-			drawBatchTex(d.tex, b, DRAW_WORLD, time);
+			else
+			{
+				const PlaceDraw& pd = placeDraws[d.place];
+				setModelView(pd.mv);
+				atView = false;
+				CellBatch b = *d.b;
+				b.colors = placeColors(drawn[pd.cell]->cell, *pd.p, *d.b);
+				drawBatchTex(d.tex, b, DRAW_WORLD, time);
+			}
+			if (farTint)
+				setTint(worldTint());
 		}
 		if (!atView)
 			setModelView(view);
@@ -1323,7 +1344,53 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 					g_distantSwaps++;
 			g_distantPartFrames += partPast;
 			g_distantFrames++;
+			// The far cells' water: how far out it is drawn (the depth buffer's step there, engine.cpp's line), and a
+			// piece left out over its own seabed that was drawn
+			bool waterDrawn = false;
+			int leftOut = 0;
+			for (size_t k = numLoaded; k < drawn.size() && k < visible.size(); k++)
+			{
+				const std::vector<CellBatch>& bs = drawn[k]->cell.batches;
+				for (size_t i = 0; i < bs.size() && i < visible[k].size(); i++)
+				{
+					const CellBatch& wq = bs[i];
+					if (!isWaterQuad(wq))
+						continue;
+					if (visible[k][i])
+					{
+						float d2 = 0.0f;
+						for (int a = 0; a < 3; a++)
+						{
+							const float c = fmaxf(wq.bmin[a], fminf(cam.pos[a], wq.bmax[a])) - cam.pos[a];
+							d2 += c * c;
+						}
+						g_farWaterFarthest = fmaxf(g_farWaterFarthest, sqrtf(d2));
+						waterDrawn = true;
+						continue;
+					}
+					// (ground drawn under it: an opaque batch reaching below the water over half its square or more)
+					for (size_t j = 0; j < bs.size() && j < visible[k].size(); j++)
+					{
+						const CellBatch& g = bs[j];
+						if (!visible[k][j] || batchPass(g) != 0 || g.bmin[2] >= wq.bmin[2])
+							continue;
+						const float ox = fminf(g.bmax[0], wq.bmax[0]) - fmaxf(g.bmin[0], wq.bmin[0]);
+						const float oy = fminf(g.bmax[1], wq.bmax[1]) - fmaxf(g.bmin[1], wq.bmin[1]);
+						if (ox > 0.0f && oy > 0.0f && ox * oy * 2.0f >= (wq.bmax[0] - wq.bmin[0]) * (wq.bmax[1] - wq.bmin[1]))
+						{
+							leftOut++;
+							break;
+						}
+					}
+				}
+			}
+			g_farWaterFrames += waterDrawn;
+			g_farWaterNear = kNear;
+			g_farWaterLeftOut += leftOut;
+			g_farWaterLeftOutFrames += leftOut > 0;
 		}
+		if (g_showFar)
+			setTint(kDistantTint);
 		for (auto& d : distantCells())
 		{
 			int ci = w.gridCell(d.gx, d.gy);
@@ -1342,6 +1409,8 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 				draws++;
 			}
 		}
+		if (g_showFar)
+			setTint(worldTint());
 		if (horizon)
 			setFogVec(fogStart, fogEnd);
 	}
@@ -1574,7 +1643,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 				for (int j = 0; j < 3; j++)
 					c[j] = (b.bmin[j] + b.bmax[j]) * 0.5f - cam.pos[j];
 				BlendDraw bd = { c[0] * c[0] + c[1] * c[1] + c[2] * c[2], &drawn[k]->cell, &b, nullptr, view, 0 };
-				memcpy(bd.tint, worldTint(), sizeof(bd.tint));
+				memcpy(bd.tint, g_showFar && k >= numLoaded ? kFarTint : worldTint(), sizeof(bd.tint));
 				g_gpu.blendQueue.push_back(bd);
 			}
 	}
@@ -1591,7 +1660,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 			if (batchPass(cell.shared[j]) == 2)
 			{
 				BlendDraw bd = { c[0] * c[0] + c[1] * c[1] + c[2] * c[2], &cell, &cell.shared[j], nullptr, pd.mv, 0 };
-				memcpy(bd.tint, worldTint(), sizeof(bd.tint));
+				memcpy(bd.tint, g_showFar && pd.cell >= numLoaded ? kFarTint : worldTint(), sizeof(bd.tint));
 				bd.colors = placeColors(cell, *pd.p, cell.shared[j]);
 				g_gpu.blendQueue.push_back(bd);
 			}

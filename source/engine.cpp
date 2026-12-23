@@ -135,6 +135,13 @@ bool Engine::prepare()
 	// runs; ux0:data/vitawind/threadtest present)
 	if (stat("ux0:data/vitawind/threadtest", &st) == 0)
 		sysThreadTableTest(600);
+	// (a diagnostic look, #32: the far cells drawn reddish, the distant land greenish; ux0:data/vitawind/showfar present)
+	{
+		extern bool g_showFar;
+		g_showFar = stat("ux0:data/vitawind/showfar", &st) == 0;
+		if (g_showFar)
+			logf("diagnostic: far cells shown reddish, the distant land greenish (showfar)");
+	}
 	gammaInit();
 	// The cells' collision and all a cell's read builds in an arena of their own, set aside while the heap is still whole
 	// (platform/cellarena.hpp): about 1.1 MB a cell, nine and to spare
@@ -1021,6 +1028,19 @@ bool Engine::frame()
 				logf("distant: far cells swapped for their square %d times; a far cell drawn past the near view's end in %d of "
 					"%d frames", g_distantSwaps, g_distantPartFrames, g_distantFrames);
 			g_distantSwaps = g_distantPartFrames = g_distantFrames = 0;
+			// (the far cells' water, #32: how far out it was drawn and how finely the depth buffer tells two surfaces
+			// apart there, 24 bits over the view from the near plane; and its pieces left out over seabed that was drawn)
+			extern int g_farWaterFrames, g_farWaterLeftOut, g_farWaterLeftOutFrames;
+			extern float g_farWaterFarthest, g_farWaterNear;
+			if (g_farWaterFrames || g_farWaterLeftOut)
+			{
+				const float d = g_farWaterFarthest, step = g_farWaterNear > 0.0f ? d * d / (g_farWaterNear * 16777216.0f) : 0.0f;
+				logf("water: far cells' water drawn in %d frames, out to %.0f units (depth told apart to %.1f units there, the water "
+					"lies 4 under the shore); pieces left out over drawn seabed %d, in %d frames", g_farWaterFrames, d, step,
+					g_farWaterLeftOut, g_farWaterLeftOutFrames);
+			}
+			g_farWaterFrames = g_farWaterLeftOut = g_farWaterLeftOutFrames = 0;
+			g_farWaterFarthest = 0.0f;
 		}
 		secDraws = secTris = 0;
 		g_profActorsMs = g_profWorldMs = 0.0f;
