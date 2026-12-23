@@ -1006,6 +1006,7 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 			cJSON_AddItemToArray(sc, a);
 		cJSON_Delete(st);
 	}
+	savePhase("old cells");
 	// Spell effects still running on the player (summons come back beside them on loading)
 	cJSON* fx = cJSON_AddArrayToObject(root, "effects");
 	for (auto& e : effects)
@@ -1027,6 +1028,7 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 			cJSON_AddStringToObject(o, "spell", e.spellId.c_str());
 		cJSON_AddItemToArray(fx, o);
 	}
+	savePhase("effects");
 	// Creatures placed by scripts (not summons): in memory, and those waiting for their cell
 	cJSON* placed = cJSON_AddArrayToObject(root, "placed");
 	auto addPlaced = [&](const std::string& id, const std::string& cell, const float* pos, float yaw, float health, bool dead, const std::vector<ContentItem>* contents) {
@@ -1046,6 +1048,7 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 			addPlaced(refs[i].idLower, cells[refs[i].cell].file, refs[i].pos, refs[i].rot[2], refs[i].health, refs[i].dead, &refs[i].contents);
 	for (auto& p : pendingSpawns)
 		addPlaced(p.id, p.cell, p.pos, p.yaw, p.health, p.dead, p.hasContents ? &p.contents : nullptr);
+	savePhase("placed");
 	// Dropped items: in memory, and those waiting for their cell
 	cJSON* dr = cJSON_AddArrayToObject(root, "dropped");
 	auto addDropped = [&](const InventoryItem& it, const std::string& cell, const float* pos, float yaw, float tilt, float spin) {
@@ -1074,15 +1077,23 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 				refs[i].dropState.charge }, cells[refs[i].cell].file, refs[i].pos, refs[i].rot[2], refs[i].rot[0], refs[i].rot[1]);
 	for (auto& d : droppedWaiting)
 		addDropped(d.item, d.cell, d.pos, d.yaw, d.tilt, d.spin);
+	savePhase("dropped");
 	cJSON* dc = cJSON_AddObjectToObject(root, "dead_counts");
 	for (auto& d : deadCounts)
 		cJSON_AddNumberToObject(dc, d.first.c_str(), d.second);
 
-	savePhase("the rest");
+	savePhase("dead counts");
 	u64 t1 = sysTimeMs();
 	int changedRefs = cJSON_GetArraySize(rs);
 	if (t1 - t0 >= 50)
+	{
 		logf("save: put together in parts (ms):%s", savePhases.c_str());
+		// (#31's "the rest", 146 ms at every save of a long game, split above; how much each part had to write)
+		logf("save: parts' sizes: %d effects, %d made by scripts (%d of them waiting for their cell), %d dropped waiting for "
+			"their cell, %d in the list of made and dropped, %d kinds of dead counted", (int)effects.size(),
+			cJSON_GetArraySize(placed), (int)pendingSpawns.size(), (int)droppedWaiting.size(), (int)spawned.size(),
+			(int)deadCounts.size());
+	}
 	// The whole file as an image in memory first: a background save (the door's autosave) hands it to the writer
 	// thread, which packs it too, and play goes on; a synchronous one writes it in one pass. No heap for the image (an
 	// Old 3DS late in a session): the old streaming write, a block at a time straight to the card
