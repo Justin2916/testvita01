@@ -29,6 +29,7 @@ struct WindowManagerState
 	// repairing: -1 = with a repair tool (inventory index repairTool), else the smith's ref
 	int repairRef = -1, repairTool = -1;
 	int quitSaving = 0;               // Save and quit: "Saving..." shown first (frames), then the save; -1 saved, closing
+	bool quitAsk = false;             // the game menu's Quit chosen: save and quit, quit without saving, or back
 	bool wantReload = false;          // death / Saves screen: main loop restarts the session from a save
 	std::string reloadPath;           // which save (empty = the autosave)
 	std::vector<SaveInfo> saveList;   // Saves screen

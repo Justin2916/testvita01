@@ -16,6 +16,8 @@
 #include <malloc.h>
 #include <cctype>
 #include "mwgui/statshelpers.hpp"
+#include "mwgui/brand.hpp"
+#include "components/debug/debuglog.hpp"
 
 // START: the game menu (Morrowind's Esc menu)
 void Session::toggleGameMenu()
@@ -24,6 +26,7 @@ void Session::toggleGameMenu()
 		closeScreen();
 	else if (screen == SCR_NONE && messages.empty() && !dlg.open && !wantName)
 	{
+		quitAsk = false;
 		openScreen(SCR_GAMEMENU);
 		playSound(-1, "Menu Click");
 	}
@@ -31,6 +34,11 @@ void Session::toggleGameMenu()
 
 void Session::drawGameMenu()
 {
+	if (quitAsk && !quitSaving)
+	{
+		drawQuitAsk();
+		return;
+	}
 	header("Menu", w.game.cellLabel(w.cellName()));
 	// Save and quit: "Saving..." on screen first, then the save (a long campaign's takes seconds: it looked frozen),
 	// then "Closing..." for the quit itself: a screen that stays says which of the two it is stuck in. A save that
@@ -51,8 +59,8 @@ void Session::drawGameMenu()
 	const UiInput& in = uiIn();
 	bool rest = restEnabled();
 	std::vector<std::string> labels = { "Return to game", "Save / Load", w.game.gmst("srestmenuxbox", "Rest / Wait"),
-		w.game.gmst("soptions", "Options"), "Save and quit" };
-	bool enabled[5] = { true, !wantName, rest, true, pendingMenus.empty() };
+		w.game.gmst("soptions", "Options"), "Quit" };
+	bool enabled[5] = { true, !wantName, rest, true, true };
 	int n = labels.size();
 	if (in.down & KEY_DOWN) focus = (focus + 1) % n;
 	if (in.down & KEY_UP) focus = (focus + n - 1) % n;
@@ -80,7 +88,69 @@ void Session::drawGameMenu()
 		openScreen(SCR_OPTIONS);
 	}
 	else if (hit == 4)
+	{
+		quitAsk = true;
+		focus = 0;
+	}
+}
+
+// Quit, asked: save and quit (as before), quit without saving (no save is written: every save on the card stays as it
+// is, and a save of the player's the writer thread still has is finished first, engine.cpp's shutdown), or back to the
+// menu. Without a save to be made (a menu waiting, the name not chosen) the first is greyed, the others aren't
+void Session::drawQuitAsk()
+{
+	const UiInput& in = uiIn();
+	const bool wide = wideScreen();
+	enum { SAVE_QUIT, QUIT_ONLY, BACK, COUNT };
+	const std::string names[COUNT] = { "Save and quit", "Quit without saving", "Cancel" };
+	const bool enabled[COUNT] = { !wantName && pendingMenus.empty(), true, true };
+	if (in.down & KEY_DOWN)
+		focus = (focus + 1) % COUNT;
+	if (in.down & KEY_UP)
+		focus = (focus + COUNT - 1) % COUNT;
+	int hit = -1;
+	if (wide)
+	{
+		namespace B = Brand;
+		const float mw = 380, mh = 56, x = 84, y = (B::kH - COUNT * mh) / 2;
+		B::plate(0, 0, x + mw + 40, B::kH, 0.66f);
+		uiRect(x + mw + 40, 0, 1, B::kH, B::fade(B::kBronze, 0.8f));
+		B::text(x, y - 40, 0.9f, B::kBone, "Quit the game?");
+		for (int i = 0; i < COUNT; i++)
+			if (B::choice(x, y + i * mh, mw, mh - 6, names[i], "", i == focus, enabled[i]) ||
+				(i == focus && enabled[i] && (in.down & KEY_A)))
+				hit = i;
+		B::text(x + mw + 84, y + mh / 2, 0.72f, B::kAsh, focus == QUIT_ONLY ? "Progress since your last save is lost."
+			: focus == SAVE_QUIT ? "Saves to the autosave, then quits." : "Back to the menu.");
+		B::hints({ { B::CROSS, "Choose" }, { B::CIRCLE, "Cancel" } }, B::kName);
+	}
+	else
+	{
+		header("Quit the game?");
+		for (int i = 0; i < COUNT; i++)
+			if (uiButton(50, 32 + i * 40, 220, 34, names[i], i == focus, enabled[i]))
+				hit = i;
+		uiTextCentered(160, 160, 0.45f, col::text, focus == QUIT_ONLY ? "Progress since your last save is lost." : "");
+	}
+	if (hit < 0 && !(in.down & KEY_B))
+		return;
+	playSound(-1, "Menu Click");
+	if (hit == SAVE_QUIT)
+	{
+		quitAsk = false;
 		quitSaving = 1;
+	}
+	else if (hit == QUIT_ONLY)
+	{
+		quitAsk = false;
+		logf("quit: without saving (the saves on the card are left as they are)");
+		wantQuit = true;
+	}
+	else
+	{
+		quitAsk = false;
+		focus = wide ? 5 : 4;          // (back on Quit)
+	}
 }
 
 void Session::drawDeath()

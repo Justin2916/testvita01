@@ -36,11 +36,16 @@ void Session::drawWideGameMenu()
 			quitSaving = save() ? -1 : 0;
 		return;
 	}
+	if (quitAsk)
+	{
+		drawQuitAsk();
+		return;
+	}
 	enum { RESUME, QUICKSAVE, SAVES, REST, OPTIONS, QUIT, COUNT };
 	const std::string names[COUNT] = { "Return to game", "Quick save", "Save and load", w.game.gmst("srestmenuxbox", "Rest / Wait"),
-		"Options", "Save and quit" };
+		"Options", "Quit" };
 	const bool can = !wantName && pendingMenus.empty();
-	const bool enabled[COUNT] = { true, can, !wantName, restEnabled(), true, can };
+	const bool enabled[COUNT] = { true, can, !wantName, restEnabled(), true, true };
 	if (in.down & KEY_DOWN)
 		focus = (focus + 1) % COUNT;
 	if (in.down & KEY_UP)
@@ -65,7 +70,8 @@ void Session::drawWideGameMenu()
 	playSound(-1, "Menu Click");
 	if (hit == QUIT)
 	{
-		quitSaving = 1;
+		quitAsk = true;
+		focus = 0;
 		return;
 	}
 	closeScreen();

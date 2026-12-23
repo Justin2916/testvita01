@@ -282,6 +282,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void wideStats(bool review = false);
 	void wideJournal();
 	void drawWideGameMenu();
+	void drawQuitAsk();
 	void drawWideOptions();
 	void drawWideMessage();
 	void drawWideContainer();
