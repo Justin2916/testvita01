@@ -131,6 +131,10 @@ bool Engine::prepare()
 		(unsigned long)(gpuMemTotal() / 1024), (unsigned long)(cdramTotal() / 1024));
 	logf("console: %s CPU, %s heap (%d objects, %u KB of sounds kept)", g_profile.slowCpu ? "slow" : "fast",
 		g_profile.smallHeap ? "small" : "large", g_profile.refBudget, g_profile.soundCacheBytes / 1024);
+	// (the check of the threads' C library state, sys.cpp: more threads than its table holds, made before anything else
+	// runs; ux0:data/vitawind/threadtest present)
+	if (stat("ux0:data/vitawind/threadtest", &st) == 0)
+		sysThreadTableTest(600);
 	gammaInit();
 	// The cells' collision and all a cell's read builds in an arena of their own, set aside while the heap is still whole
 	// (platform/cellarena.hpp): about 1.1 MB a cell, nine and to spare
@@ -1069,6 +1073,7 @@ bool Engine::frame()
 				"(%d slots), distant block %uKB", mi.uordblks / 1024, (unsigned)(heapHighWater() / 1024),
 				(unsigned)(biggest / 1024), age, mi.fordblks / 1024, session->w.refsInMemory(), (int)session->w.refs.size(),
 				(unsigned)(distantKeptBytes() / 1024));
+			logf("threads: %d made so far, %d given no C library state at first", sysThreadsMade(), sysLibcStateRetries());
 		}
 		static int ioSecs = 0;
 		if (++ioSecs >= 10)
@@ -1105,6 +1110,7 @@ void Engine::shutdown()
 	};
 	exitStep("exit: data files check");
 	Vfs::stopBackground();
+	logf("threads: %d made this session, %d given no C library state at first", sysThreadsMade(), sysLibcStateRetries());
 	exitStep("exit: sensors");
 	gyroStop();
 	// A background autosave still writing stops between blocks (the last good save stays); Save and quit wrote

@@ -128,6 +128,11 @@ SysThread* sysThreadCreate(void (*fn)(void*), void* arg, size_t stackBytes, int 
 	const char* name);
 // Waits for it to end, at most timeoutNs (negative: for ever). True: it has ended (then sysThreadFree it)
 bool sysThreadJoin(SysThread* t, s64 timeoutNs);
+// Threads made this session, and the times one was given no C library state and had to ask again (platform/vita/sys.cpp;
+// 0 on the PC). sysThreadTableTest: the hardware check, count threads one after another, each opening a file
+int sysThreadsMade();
+int sysLibcStateRetries();
+void sysThreadTableTest(int count);
 void sysThreadFree(SysThread* t);
 // The game's main thread (the one appMain runs on) is the caller
 bool sysIsMainThread();

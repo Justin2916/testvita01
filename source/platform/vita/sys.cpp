@@ -1,15 +1,22 @@
 // platform/sys.hpp on the Vita: the kernel's lightweight mutexes, event flags and threads, the RTC for the wall clock
 #include "platform/sys.hpp"
 
+#include "components/debug/debuglog.hpp"
+
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/rtc.h>
 #include <psp2/io/dirent.h>
 #include <psp2/io/stat.h>
+#include <vitasdk/utils.h>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
+
+// (newlib's: the calling thread's C library state, null when its table refused one; sys/reent.h)
+extern "C" struct _reent* __getreent(void);
 
 static_assert(sizeof(SceKernelLwMutexWork) == sizeof(SysLock::work), "SysLock's room for the mutex");
 
@@ -225,10 +232,32 @@ ThreadSlot& sysThreadSlot()
 	return s_slot[claimSlot(sceKernelGetThreadId())];
 }
 
+// The C library's state for each thread (errno, its stdio state: newlib's reent) comes from a table of 256 in VitaSDK's
+// newlib (sys/vita/threading.c), and a thread that just returns never gives its entry back. Once the table filled, the
+// call that swept the ended threads' entries out returned no state at all (a bug there: the entry it found is never set
+// up), and the next C library call on that thread to touch errno wrote through a null pointer. #30's two town crashes
+// (mw-people, in fopen's _open_r, a long session that had made over 600 threads). So each thread's entry is handed back
+// as its very last step, and one that is given no state asks again (the sweep has made room by then)
+static std::atomic<int> s_threadsMade{ 0 }, s_libcRetries{ 0 };
+
+int sysThreadsMade() { return s_threadsMade.load(); }
+int sysLibcStateRetries() { return s_libcRetries.load(); }
+
+static void libcStateEnsure(const char* name)
+{
+	if (__getreent())
+		return;
+	const int n = ++s_libcRetries;
+	if (__getreent())
+		logf("threads: the C library had no state for %s, given it on asking again (%d this session)", name, n);
+}
+
 static int threadEntry(SceSize, void* argp)
 {
 	SysThread* t = *(SysThread**)argp;
 	const SceUID me = sceKernelGetThreadId();
+	s_threadsMade++;
+	libcStateEnsure(t->name ? t->name : "mwthread");
 	const int slot = claimSlot(me);
 	s_slot[slot].name = t->name;
 	const char* name = t->name ? t->name : "mwthread";
@@ -255,7 +284,40 @@ static int threadEntry(SceSize, void* argp)
 	}
 	if (slot < kSlots)
 		s_slotId[slot].store(0, std::memory_order_release);
+	// (last: no C library call may follow it on this thread, or a fresh entry is taken again)
+	vitasdk_delete_thread_reent(0);
 	return 0;
+}
+
+// The hardware check of the above (ux0:data/vitawind/threadtest present: engine.cpp): more threads than the table holds,
+// one after another, each opening a file as the creature loader did. With the entries handed back none is refused
+static void testThread(void* arg)
+{
+	FILE* f = fopen("app0:sce_sys/param.sfo", "rb");
+	if (f)
+	{
+		((std::atomic<int>*)arg)->fetch_add(1);
+		fclose(f);
+	}
+}
+
+void sysThreadTableTest(int count)
+{
+	std::atomic<int> opened{ 0 };
+	const int retriesBefore = s_libcRetries.load(), madeBefore = s_threadsMade.load();
+	const u64 from = sysTimeMs();
+	int made = 0;
+	for (int i = 0; i < count; i++)
+	{
+		SysThread* t = sysThreadCreate(testThread, &opened, 16 * 1024, 1, CORE_STREAM, "mw-threadtest");
+		if (!t)
+			continue;
+		made++;
+		sysThreadJoin(t, -1);
+		sysThreadFree(t);
+	}
+	logf("threads: test: %d of %d threads made, %d opened a file, %d refused the C library's state (%d made before it), %llu ms",
+		made, count, opened.load(), s_libcRetries.load() - retriesBefore, madeBefore, (unsigned long long)(sysTimeMs() - from));
 }
 
 int sysThreadBusy(SysThreadBusy* out, int max)

@@ -134,6 +134,9 @@ void sysEventFree(SysEvent*) {}
 // One thread only: a thread can't be made, and the game then does that work on the spot (mwworld/scene.cpp streaming)
 SysThread* sysThreadCreate(void (*)(void*), void*, size_t, int, SysCore, const char*) { return nullptr; }
 bool sysThreadJoin(SysThread*, s64) { return true; }
+int sysThreadsMade() { return 0; }
+int sysLibcStateRetries() { return 0; }
+void sysThreadTableTest(int) {}
 void sysThreadFree(SysThread*) {}
 
 // ---- the pad: nothing pressed (the scripted steps press the buttons), the system keyboard answers for the tester
