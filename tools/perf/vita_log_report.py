@@ -46,6 +46,9 @@ def report(path):
     heap_lines, check_from, check_to, slow_at = [], None, None, []      # (heap over the session; the file check's window)
     loaded_save, startup_list = None, None      # (the conditions --compare shows: the save loaded; the file list's start)
     distant_swaps, distant_part, distant_frames = 0, 0, 0     # (#31's flicker count)
+    water_frames, water_far, water_left, water_left_frames = 0, 0.0, 0, 0     # (#32's far water)
+    threads_made, libc_retries = None, None     # (#32: threads made, and those given no C library state at first)
+    loaded_at, detail_lines = None, []          # (the save's arrival, and each cell arriving after it: when the view was whole)
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -56,6 +59,21 @@ def report(path):
         elif s.startswith("vfs: ") and "the rest loose) in" in s and startup_list is None:
             mm = re.search(r"in (\d+) ms", s)
             startup_list = int(mm[1]) if mm else None
+        if s.startswith("water: far cells' water drawn"):
+            mm = re.search(r"drawn in (\d+) frames, out to (\d+) units .*left out over drawn seabed (\d+), in (\d+) frames", s)
+            if mm:
+                water_frames += int(mm[1])
+                water_far = max(water_far, float(mm[2]))
+                water_left += int(mm[3])
+                water_left_frames += int(mm[4])
+        if s.startswith("threads: ") and "given no C library state" in s:
+            mm = re.search(r"threads: (\d+) made.*?, (\d+) given", s)
+            if mm:
+                threads_made, libc_retries = int(mm[1]), int(mm[2])
+        if s.startswith("save: loaded") and loaded_at is None:
+            loaded_at = t
+        if loaded_at is not None and s.startswith("world: ") and (" in sight in " in s or s.split()[1:2] == ["streamed"]):
+            detail_lines.append(t)
         if s.startswith("distant: far cells swapped"):
             mm = re.search(r"swapped for their square (\d+) times; a far cell drawn past the near view's end in (\d+) of (\d+)", s)
             if mm:
@@ -279,6 +297,21 @@ def report(path):
     has31 = any("distant: far cells swapped" in ln for ln in lines)
     out.append(f"distant squares swapped (flicker count): {distant_swaps}; a far cell past the near view in {distant_part}"
                f" frames" if has31 else "distant squares swapped: missing (before #31)")
+    has32 = any(ln.find("water: far cells' water drawn") >= 0 for ln in lines)
+    out.append(f"far cells' water: drawn in {water_frames} frames, out to {water_far:.0f} units at most; pieces left out over"
+               f" drawn seabed {water_left} (in {water_left_frames} frames)" if has32 else "far cells' water: missing (before #32)")
+    out.append(f"threads: {threads_made} made, {libc_retries} given no C library state at first"
+               if threads_made is not None else "threads: missing (before #32)")
+    # (the view whole in detail: the last cell to arrive after the save's, before play went 10 s without one)
+    detail_s = None
+    if loaded_at is not None and detail_lines:
+        last = loaded_at
+        for tt in detail_lines:
+            if tt - last > 10000:
+                break
+            last = tt
+        detail_s = round((last - loaded_at) / 1000, 1)
+        out.append(f"after the save loaded, the cells in view all in detail after {detail_s} s")
     # The numbers --compare puts side by side (None: not in this log)
     n = sum(paced[:4])
     report.metrics = {
@@ -303,6 +336,10 @@ def report(path):
         "paced: late frames": paced[4] if n else None,
         "view drawn % (mean)": round(st.mean(view_drawn)) if view_drawn else None,
         "distant squares swapped (flicker)": distant_swaps if has31 else None,
+        "after loading: view in detail s": detail_s,
+        "far water: pieces left out over seabed": water_left if has32 else None,
+        "far water: drawn out to units": round(water_far) if has32 else None,
+        "threads made": threads_made,
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,
