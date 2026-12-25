@@ -470,6 +470,7 @@ struct World
 	SaveOutcome saveGame(const char* path, bool legacy = false, bool background = false, bool keep = false) const;
 	static std::string savedCell(const char* path);     // "" when there is no usable save
 	bool applySave(const char* path);                   // after load(dataDir, savedCell(path))
+	void logPlacedReport(int placedNow) const;          // (the waiting creatures summed up in the log: reads only)
 	std::string saveMissingAddon(const char* path) const;   // the add-on the save needs that the data lacks, or ""
 	// By object id, case-insensitive; loaded cells first. near: a script's own reference, whose space (its interior, or
 	// outdoors) is looked in first when there are more of that id loaded

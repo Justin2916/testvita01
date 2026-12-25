@@ -1332,6 +1332,47 @@ std::string World::saveMissingAddon(const char* path) const
 	return missing;
 }
 
+// The script-placed creatures a save brought, summed up in the log (#33: #32 found 6565 of them in a long-played save,
+// 6278 waiting for their cell, and saving them took 139 ms). It only reads: nothing is changed, removed or tidied
+void World::logPlacedReport(int placedNow) const
+{
+	const int waiting = (int)pendingSpawns.size();
+	if (!waiting && !placedNow)
+		return;
+	int dead = 0, unknownCell = 0, noContents = 0;
+	std::unordered_map<std::string, int> byId, byCell;
+	for (const PendingSpawn& p : pendingSpawns)
+	{
+		dead += p.dead;
+		noContents += !p.hasContents;
+		byId[p.id]++;
+		byCell[p.cell]++;
+	}
+	for (const auto& c : byCell)
+		if (cellIndex(c.first) < 0)
+			unknownCell += c.second;
+	auto top = [](const std::unordered_map<std::string, int>& m, int n) {
+		std::vector<std::pair<int, std::string>> v;
+		for (const auto& e : m)
+			v.push_back({ e.second, e.first });
+		std::sort(v.begin(), v.end(), [](const std::pair<int, std::string>& a, const std::pair<int, std::string>& b) {
+			return a.first != b.first ? a.first > b.first : a.second < b.second;
+		});
+		std::string out;
+		for (int i = 0; i < (int)v.size() && i < n; i++)
+			out += (i ? ", " : "") + (v[i].second.empty() ? std::string("(no name)") : v[i].second) + " " + std::to_string(v[i].first);
+		return out;
+	};
+	logf("save: creatures placed by scripts: %d put in their cells now, %d waiting for their cell (%d of them dead), in %d "
+		"cells (%d in cells this game doesn't have); %d from before their belongings were kept (report only: nothing changed)",
+		placedNow, waiting, dead, (int)byCell.size(), unknownCell, noContents);
+	if (waiting)
+	{
+		logf("save: waiting creatures, most common: %s", top(byId, 8).c_str());
+		logf("save: waiting creatures, cells with the most: %s", top(byCell, 8).c_str());
+	}
+}
+
 bool World::applySave(const char* path)
 {
 	logf("save: applying %s", path);
@@ -1804,6 +1845,7 @@ bool World::applySave(const char* path)
 			applyCellState(c);
 	// Placed creatures: at once where their cell's objects are in memory, else when it is read
 	pendingSpawns.clear();
+	int placedNow = 0;
 	cJSON_ArrayForEach(it, cJSON_GetObjectItem(root, "placed"))
 	{
 		PendingSpawn p = { str(it, "id"), str(it, "c"), {}, (float)num(it, "yaw"), (float)num(it, "health"),
@@ -1824,10 +1866,12 @@ bool World::applySave(const char* path)
 				refs[ri].health = p.health;
 				refs[ri].dead = p.dead;
 			}
+			placedNow++;
 		}
 		else
 			pendingSpawns.push_back(p);
 	}
+	logPlacedReport(placedNow);
 	droppedWaiting.clear();
 	cJSON_ArrayForEach(it, cJSON_GetObjectItem(root, "dropped"))
 	{
