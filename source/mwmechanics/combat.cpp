@@ -28,6 +28,7 @@
 #include "components/debug/profile.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/combathelpers.hpp"
+#include "mwmechanics/fightterm.hpp"
 #include "mwmechanics/magiceffects.hpp"
 
 static const float kHeldLightShare = 0.5f;           // a held torch's colour on its holder (Actor::heldLight), against OpenMW
@@ -1046,8 +1047,9 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			// (OpenMW's getFightTerm: fight + int(the distance and disposition terms); creatures count disposition 50;
 			// then line of sight and the awareness check)
 			// (the rating four times a second each, spread over the frames: its disposition walks the factions by name,
-			// too much for every person every frame on an Old 3DS; a sighting waits at most three frames)
-			float rating = (w.frame + i) % 4 == 0 || !cadenceOn(CAD_FIGHT) ? fightTermOf(i, w.distanceToPlayer(i)) : 0.0f;    // (mwmechanics/formulas.cpp)
+			// too much for every person every frame on an Old 3DS; a sighting waits at most three frames. #34: the
+			// disposition only when the answer hangs on it, fightReaches100)
+			const bool aggressive = ((w.frame + i) % 4 == 0 || !cadenceOn(CAD_FIGHT)) && fightReaches100(i, w.distanceToPlayer(i));    // (mwmechanics/formulas.cpp)
 			bool calm = r.calmUntil > w.time || w.actorEffect(i, w.game.actors[r.actor].creature ? 50 : 49) > 0.0f;
 			float head[3] = { r.pos[0], r.pos[1], r.pos[2] + 110.0f }, eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
 			aiMark(AIP_RATING);
@@ -1058,7 +1060,7 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				npcDuel(i, dt);
 			// (never one on the player's side: a summon or a companion with a high Fight follows instead; OpenMW keeps the
 			// player's followers out of picking a fight with them)
-			else if (rating >= 100.0f && !r.ally && !menu && !calm && npcAware(i) && w.lineOfSight(head, eye) && waterCreatureCanFight(w, i))
+			else if (aggressive && !r.ally && !menu && !calm && npcAware(i) && w.lineOfSight(head, eye) && waterCreatureCanFight(w, i))
 			{
 				r.aggressor = true;
 				makeHostile(i);
@@ -1146,7 +1148,18 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				"heads %.2f, fight rating %.2f, choices %.2f, voice %.2f, combat %.2f; %.1f people in a fight", aiFineFrames,
 				fms(AIP_UPKEEP), fms(AIP_EFFECTS), fms(AIP_FATIGUE), fms(AIP_HEADS), fms(AIP_RATING), fms(AIP_CHOICES),
 				fms(AIP_VOICE), fms(AIP_COMBAT), (float)aiFighting / fmaxf(1.0f, (float)aiFrames));
+			// (#34: the attack on sight's looks, and how many people's needed no disposition)
+			const FightCheckCounts& fc = g_fightCounts;
+			if (fc.looked)
+				logf("ai: attack on sight looked at %u times (%u people, %u creatures); %u of the people's answered without "
+					"the disposition (%.0f%%)%s", fc.looked, fc.people, fc.looked - fc.people, fc.skipped,
+					fc.people ? 100.0f * fc.skipped / fc.people : 0.0f,
+					g_fightCheck ? (fc.disagreed ? "; fightcheck: DISAGREEMENTS, see the fightcheck lines" : "; fightcheck: all agreed")
+						: "");
+			if (g_fightCheck && fc.looked)
+				logf("fightcheck: %u shortcuts worked out in full as well, %u disagreed", fc.compared, fc.disagreed);
 		}
+		g_fightCounts = FightCheckCounts();
 		aiToldAt = sysTimeMs();
 		aiLoopTicks = aiWanderTicks = aiPackageTicks = 0;
 		aiFrames = aiPeople = 0;

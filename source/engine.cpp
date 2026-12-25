@@ -135,6 +135,14 @@ bool Engine::prepare()
 	// runs; ux0:data/vitawind/threadtest present)
 	if (stat("ux0:data/vitawind/threadtest", &st) == 0)
 		sysThreadTableTest(600);
+	// (#34: the attack on sight's shortcut checked against the full sum each time it's taken, disagreements logged;
+	// ux0:data/vitawind/fightcheck present. The check costs what the shortcut saves)
+	{
+		extern bool g_fightCheck;
+		g_fightCheck = stat("ux0:data/vitawind/fightcheck", &st) == 0;
+		if (g_fightCheck)
+			logf("diagnostic: the attack on sight's shortcut checked against the full sum (fightcheck): no faster than #33");
+	}
 	gammaInit();
 	// The cells' collision and all a cell's read builds in an arena of their own, set aside while the heap is still whole
 	// (platform/cellarena.hpp): about 1.1 MB a cell, nine and to spare

@@ -196,6 +196,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	float npcEffectsRating(int ref, const std::vector<SpellEffect>& effects, bool withEnemy, bool spellMult = true);   // OpenMW's rateEffects
 	bool npcDrinkPotion(int ref, float distance);
 	float fightTermOf(int ref, float distance);
+	bool fightReaches100(int ref, float distance);       // fightTermOf >= 100, the disposition only when it matters
 	float haggleChance(int merchantRef, int price, int offer, bool selling, int* dOut = nullptr);
 	float walkSpeedFor(int speed);
 	float runSpeedFor(int speed, int athletics);
