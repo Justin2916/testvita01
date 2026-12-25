@@ -148,6 +148,12 @@ bool Engine::prepare()
 		g_mapCheck = stat("ux0:data/vitawind/mapcheck", &st) == 0;
 		if (g_mapCheck)
 			logf("diagnostic: the map's marker sizes checked against the way before #35 (mapcheck): the pause after a load stays");
+		// (#35, a test to try, off unless ux0:data/vitawind/offscreenposes is there: the bones of those not on screen
+		// left behind their clock, which moves on as ever; mwrender/animation.hpp)
+		g_offscreenPoses = stat("ux0:data/vitawind/offscreenposes", &st) == 0;
+		if (g_offscreenPoses)
+			logf("diagnostic: the bones of those out of view left behind their animation's clock (offscreenposes), brought "
+				"up to it before anything shows or reads them; the clocks themselves as ever");
 	}
 	gammaInit();
 	// The cells' collision and all a cell's read builds in an arena of their own, set aside while the heap is still whole
@@ -1049,6 +1055,15 @@ bool Engine::frame()
 				g_profile.poseFull, v.came, v.unposed, v.came > v.unposed ? (float)v.ageMs / (v.came - v.unposed) : 0.0f, v.maxMs,
 				v.notThisFrame);
 			g_viewEntries = ViewEntryCounts();
+			if (g_offscreenPoses)
+			{
+				const OffscreenPoseCounts& o = g_offscreenCounts;
+				logf("offscreenposes: bones left behind %u times, worked out again a quarter of a second on %u times; brought up to "
+					"the clock %u times before the view test, %u after it (none expected), %u for effects; %u checked for being left "
+					"out wrongly, %u were (none expected)", o.left, o.refreshed, o.beforeView, o.afterView, o.forEffects, o.checked,
+					o.wronglyHidden);
+				g_offscreenCounts = OffscreenPoseCounts();
+			}
 		}
 		logf("profile other: screens %.2f controls %.2f scene %.2f aim %.2f viewmodel %.2f gravity %.2f effects %.2f ms",
 			pp[PROF_O_SCREENS] / frames, pp[PROF_O_CONTROLS] / frames, pp[PROF_O_SCENE] / frames, pp[PROF_O_AIM] / frames,

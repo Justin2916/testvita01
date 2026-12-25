@@ -1091,12 +1091,31 @@ PoseGroupCounts g_poseGroups[POSE_GROUP_COUNT];
 ViewEntryCounts g_viewEntries;
 
 // One posing (#35: actorAnimate's two halves timed apart, for the counts; the same calls in the same order as before)
+// With offscreenposes on (#35, off unless ux0:data/vitawind/offscreenposes is there) the clock moves on as ever, every
+// time, and only the bones of an actor the renderer didn't draw the frame before are left (actorBonesCatchUp brings them
+// up to it before anything reads them), unless they are a quarter of a second old: the clock, and so what plays, when it
+// ends, the idles' rolls, the footsteps and noises, is the same either way
 static void poseTimed(ActorSet& set, Actor& a, float dt, u32 frame, PoseGroupCounts& group, u64& poseUs)
 {
 	const u64 p0 = sysTick();
 	actorAdvance(set, a, dt);
 	const u64 p1 = sysTick();
+	if (g_offscreenPoses && !a.frozen && a.bonesFrame && !(a.drawnFrame && frame - a.drawnFrame <= 1))
+	{
+		if ((u32)sysTimeMs() - a.bonesMs < 250)
+		{
+			a.bonesBehind = true;
+			g_offscreenCounts.left++;
+			poseUs += p1 - p0;
+			group.poses++;
+			group.us += p1 - p0;
+			group.clockUs += p1 - p0;
+			return;
+		}
+		g_offscreenCounts.refreshed++;
+	}
 	actorPoseBones(set, a);
+	a.bonesBehind = false;
 	const u64 p2 = sysTick();
 	a.bonesFrame = frame;
 	a.bonesMs = (u32)sysTimeMs();

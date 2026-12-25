@@ -147,6 +147,8 @@ struct Actor
 	u32 poses = 0;                     // poses made (tests)
 	u32 drawnFrame = 0;                // World::frame when the renderer last drew it (#34's pose counts: on screen or not)
 	u32 bonesFrame = 0, bonesMs = 0;   // World::frame and sysTimeMs when World::update last worked out its bones (#35)
+	bool bonesBehind = false;          // offscreenposes: its clock moved on without its bones (actorBonesCatchUp)
+	u32 hideCheckMs = 0;               // ... and when the renderer last checked it wasn't left out wrongly
 	float fallFor = 0.0f;              // dead, world time its death has stood short of its end (World::update's check)
 	u32 groupStarts = 0;               // groups started (tests: a fighter flipping between running and standing)
 	int legGroup = -1;                 // a blow going while the actor walks on: the legs play this movement group on their own
@@ -243,6 +245,19 @@ void actorAnimate(ActorSet& set, Actor& a, float dt);
 // drawing and spells' effects on a bone read them)
 void actorAdvance(ActorSet& set, Actor& a, float dt);
 void actorPoseBones(ActorSet& set, Actor& a);
+// #35's ux0:data/vitawind/offscreenposes (g_offscreenPoses, off unless the file is there): World::update moves every
+// actor's clock on as ever but leaves the bones of one not drawn the frame before (worked out again four times a second
+// all the same: its box for the view test stays near its shape). Whatever reads the bones calls this first, so none is
+// read behind its clock: the renderer before it decides on an actor near the view and before it draws one, a spell's
+// effect on a bone, a creature's sprays, the tests. True when it had to. frame: World::frame
+extern bool g_offscreenPoses;
+bool actorBonesCatchUp(ActorSet& set, Actor& a, u32 frame);
+// (its counts, logged each second while it's on: engine.cpp)
+struct OffscreenPoseCounts
+{
+	unsigned left = 0, refreshed = 0, beforeView = 0, afterView = 0, forEffects = 0, wronglyHidden = 0, checked = 0;
+};
+extern OffscreenPoseCounts g_offscreenCounts;
 // Rewrites animated vertex positions (skinned meshes, morphing heads). Call after C3D_FrameBegin.
 void actorDeform(ActorSet& set, Actor& a);
 // How rarely (in frames) an actor squared-distance-from-the-camera away is posed and re-skinned: the far ones less

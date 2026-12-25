@@ -1446,19 +1446,51 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 				// Its box: a person's (80 round, 150 up) at least, and out to its farthest bone in this pose, with a
 				// margin for the mesh round it. A fixed person's box let big creatures go: a cliff racer, its body flown
 				// well off its placement by its animation, vanished as it came close (#28)
-				float reach = 0.0f;
-				for (size_t b = 0; b + 11 < a.pose.size(); b += 12)
+				float bmin[3], bmax[3];
+				auto boxOf = [&](float grow) {
+					float reach = 0.0f;
+					for (size_t b = 0; b + 11 < a.pose.size(); b += 12)
+					{
+						const float x = a.pose[b + 3], y = a.pose[b + 7], z = a.pose[b + 11];
+						reach = fmaxf(reach, x * x + y * y + z * z);
+					}
+					const float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
+					reach = reach > 0.0f ? fminf(2048.0f, sqrtf(reach) * scale + 60.0f) : 0.0f;     // (a stray bone can't make it huge)
+					const float side = fmaxf(80.0f, reach) + grow;
+					bmin[0] = a.place[3] - side, bmin[1] = a.place[7] - side, bmin[2] = a.place[11] - fmaxf(10.0f, reach) - grow;
+					bmax[0] = a.place[3] + side, bmax[1] = a.place[7] + side, bmax[2] = a.place[11] + fmaxf(150.0f, reach) + grow;
+				};
+				auto inView = [&]() {
+					return boxVisible(fr, bmin, bmax) && dist2 <= maxDist * maxDist && !(hills && horizonHides(bmin, bmax));
+				};
+				// (offscreenposes, #35: bones behind their clock, a quarter of a second at most. Near the view, a box grown
+				// well past what a body moves in that time and no hill test, they are brought up to the clock before the
+				// test: none is left out, nor drawn, on an older pose)
+				if (a.bonesBehind)
 				{
-					const float x = a.pose[b + 3], y = a.pose[b + 7], z = a.pose[b + 11];
-					reach = fmaxf(reach, x * x + y * y + z * z);
+					const float kGrow = 256.0f;
+					boxOf(kGrow);
+					if (boxVisible(fr, bmin, bmax) && dist2 <= (maxDist + kGrow) * (maxDist + kGrow)
+						&& actorBonesCatchUp(l->actors, a, w.frame))
+						g_offscreenCounts.beforeView++;
 				}
-				const float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
-				reach = reach > 0.0f ? fminf(2048.0f, sqrtf(reach) * scale + 60.0f) : 0.0f;     // (a stray bone can't make it huge)
-				const float side = fmaxf(80.0f, reach);
-				float bmin[3] = { a.place[3] - side, a.place[7] - side, a.place[11] - fmaxf(10.0f, reach) };
-				float bmax[3] = { a.place[3] + side, a.place[7] + side, a.place[11] + fmaxf(150.0f, reach) };
-				if (!boxVisible(fr, bmin, bmax) || dist2 > maxDist * maxDist || (hills && horizonHides(bmin, bmax)))
-					continue;
+				boxOf(0.0f);
+				if (!inView())
+				{
+					// (and once a second each, the check that the grown box was enough: its bones brought up anyway, it
+					// would have been drawn. None are expected; it is drawn then)
+					if (!a.bonesBehind || (u32)sysTimeMs() - a.hideCheckMs < 1000)
+						continue;
+					a.hideCheckMs = (u32)sysTimeMs();
+					actorBonesCatchUp(l->actors, a, w.frame);
+					g_offscreenCounts.checked++;
+					boxOf(0.0f);
+					if (!inView())
+						continue;
+					g_offscreenCounts.wronglyHidden++;
+				}
+				if (actorBonesCatchUp(l->actors, a, w.frame))
+					g_offscreenCounts.afterView++;      // (none expected: brought up before the test)
 				// (#35's counts only: one drawn that wasn't the frame before, its bones' age)
 				if (a.drawnFrame + 1 < w.frame)
 				{

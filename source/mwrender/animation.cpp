@@ -1142,11 +1142,26 @@ void actorPoseBones(ActorSet& set, Actor& a)
 	a.poseSerial++;
 }
 
+bool g_offscreenPoses = false;
+OffscreenPoseCounts g_offscreenCounts;
+
+bool actorBonesCatchUp(ActorSet& set, Actor& a, u32 frame)
+{
+	if (!a.bonesBehind)
+		return false;
+	actorPoseBones(set, a);
+	a.bonesBehind = false;
+	a.bonesFrame = frame;
+	a.bonesMs = (u32)sysTimeMs();
+	return true;
+}
+
 // Advances the animation and poses the skeleton: the clock, then the bones for it (as before #35, in one)
 void actorAnimate(ActorSet& set, Actor& a, float dt)
 {
 	actorAdvance(set, a, dt);
 	actorPoseBones(set, a);
+	a.bonesBehind = false;
 }
 
 float actorMorphWeight(const Actor& a)

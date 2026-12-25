@@ -179,6 +179,9 @@ bool Session::vfxBonePos(int follow, const std::string& bone, float out[3])
 	}
 	if (!a || !set)
 		return false;
+	// (offscreenposes, #35: its bones brought up to its clock first, if the world's update left them)
+	if (actorBonesCatchUp(*set, *a, w.frame))
+		g_offscreenCounts.forEffects++;
 	const Skeleton& sk = actorSkeleton(*set, a->skeleton);
 	for (size_t b = 0; b < sk.bones.size(); b++)
 		if (strcasecmp(sk.bones[b].name, bone.c_str()) == 0)
@@ -521,6 +524,9 @@ void Session::updateCreatureFx(float dt)
 		FpPiece* piece = vm.pieceSoon(w, st.piece);
 		if (!piece)
 			return;
+		// (offscreenposes, #35: the sprays shed from its bones as they are now)
+		if (actorBonesCatchUp(*w.actorsOf(ri), *a, w.frame))
+			g_offscreenCounts.forEffects++;
 		const Skeleton& sk = actorSkeleton(*w.actorsOf(ri), a->skeleton);
 		if (st.bones.size() != piece->meshes.size())
 		{

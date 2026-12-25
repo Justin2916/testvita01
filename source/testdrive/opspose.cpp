@@ -34,6 +34,7 @@ std::optional<bool> opsPose(Session& s, const std::vector<std::string>& a)
 		Actor* ac = ri >= 0 && w.active(ri) ? w.actorOf(ri) : nullptr;
 		if (!ac)
 			return fail(a[1] + " not loaded");
+		actorBonesCatchUp(*w.actorsOf(ri), *ac, w.frame);       // (offscreenposes, #35)
 		const Skeleton& sk = actorSkeleton(*w.actorsOf(ri), ac->skeleton);
 		logf("test: %s bones in %s at %.3f", a[1].c_str(), sk.groups[ac->group].name, ac->time);
 		for (size_t b = 0; b < sk.bones.size() && (b + 1) * 12 <= ac->pose.size(); b++)
