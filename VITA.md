@@ -206,6 +206,11 @@ music track streamed against its whole decode, and some sounds' lengths compared
 with both add-ons has 20,946 files, 6,256 pictures (4,181 DXT1, 1,971 DXT3, 104 uncompressed; 271 DXT without mip
 levels) and 7,174 sounds, and all of them decode.
 
+`python tools/test/fightterm_check.py` (#34, run by CI) builds `tools/test/native/fightterm_check.cpp` with zig's and
+the host's compilers, floating-point fusing off and on, and checks the attack on sight's shortcut
+(`source/mwmechanics/fightterm.hpp`) against the full sum over every input: whenever it says a person can't reach 100,
+no disposition 0 to 100 may reach it. It also checks the full sum is the one used before #34.
+
 ## The PC test build
 
 The scripted tests still run on a PC (`tools/test/native`, see its README). The game logic is the same, with the

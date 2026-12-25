@@ -46,12 +46,16 @@ def report(path):
     heap_lines, check_from, check_to, slow_at = [], None, None, []      # (heap over the session; the file check's window)
     loaded_save, startup_list = None, None      # (the conditions --compare shows: the save loaded; the file list's start)
     distant_swaps, distant_part, distant_frames = 0, 0, 0     # (#31's flicker count)
-    water_frames, water_far, water_left, water_left_frames = 0, 0.0, 0, 0     # (#32's far water)
     threads_made, libc_retries = None, None     # (#32: threads made, and those given no C library state at first)
     loaded_at, detail_lines = None, []          # (the save's arrival, and each cell arriving after it: when the view was whole)
-    # (#33's: the world update's parts and the main thread's fixed check; the distant land's hill test; the icon pages'
-    # wait; the creatures placed by scripts)
-    world_parts, cpu_check, hills, icons_line, placed_lines = defaultdict(list), [], [0.0, 0.0, 0.0, 0], None, []
+    # (#33's: the world update's parts and the main thread's fixed check; the icon pages' wait; the creatures placed by
+    # scripts. #32's far water and #33's hill test: their lines went in #34)
+    world_parts, cpu_check, icons_line, placed_lines = defaultdict(list), [], None, []
+    # (#34's: the attack on sight's looks and the fightcheck; the first frame after a load and the arms read ahead; the
+    # world map picture's hand-over; who the posing is for)
+    fight, fight_check, fight_disagree, fight_check_on = [0, 0, 0, 0], [0, 0], [], False
+    first_frames, readahead, map_lines, hud_slow = [], [], [], []
+    pose_groups, after_frame0 = defaultdict(list), False
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -62,13 +66,43 @@ def report(path):
         elif s.startswith("vfs: ") and "the rest loose) in" in s and startup_list is None:
             mm = re.search(r"in (\d+) ms", s)
             startup_list = int(mm[1]) if mm else None
-        if s.startswith("water: far cells' water drawn"):
-            mm = re.search(r"drawn in (\d+) frames, out to (\d+) units .*left out over drawn seabed (\d+), in (\d+) frames", s)
+        if s.startswith("ai: attack on sight looked at"):
+            mm = re.search(r"looked at (\d+) times \((\d+) people, (\d+) creatures\); (\d+) of the people's", s)
             if mm:
-                water_frames += int(mm[1])
-                water_far = max(water_far, float(mm[2]))
-                water_left += int(mm[3])
-                water_left_frames += int(mm[4])
+                for i in range(4):
+                    fight[i] += int(mm[i + 1])
+        if s.startswith("fightcheck: "):
+            mm = re.search(r"fightcheck: (\d+) shortcuts worked out in full as well, (\d+) disagreed", s)
+            if mm:
+                fight_check[0] += int(mm[1])
+                fight_check[1] += int(mm[2])
+            elif "DISAGREE" in s:
+                fight_disagree.append(s)
+        if s.startswith("diagnostic: the attack on sight's shortcut checked"):
+            fight_check_on = True
+        if s.startswith("viewmodel: the first build after the load"):
+            readahead.append(s[len("viewmodel: "):])
+        if s.startswith("map: the world map picture in") or s.startswith("map: the minimap's first drawing"):
+            map_lines.append(s[len("map: "):])
+        # (the first frame after a load: its slow frame line, when it was one)
+        if s.startswith("frame 0: begin"):
+            after_frame0 = True
+        elif after_frame0 and s.startswith("frame 1: begin"):
+            first_frames.append(None)
+            after_frame0 = False
+        elif after_frame0 and s.startswith("slow frame:"):
+            mm = re.match(r"slow frame: ([\d.]+) ms", s)
+            vm = re.search(r"viewmodel ([\d.]+)", s)
+            first_frames.append((float(mm[1]), float(vm[1]) if vm else None) if mm else None)
+            after_frame0 = False
+        if s.startswith("slow frame:"):
+            mm = re.search(r"draw hud ([\d.]+)", s)
+            if mm and " save " not in s:
+                hud_slow.append(float(mm[1]))
+        if s.startswith("profile poses a frame: "):
+            for name, near, poses, ms in re.findall(r"(people on screen|people out of view|creatures on screen|creatures out of"
+                                                    r" view) ([\d.]+) near, ([\d.]+) poses ([\d.]+) ms", s):
+                pose_groups[name].append((float(near), float(poses), float(ms)))
         if s.startswith("threads: ") and "given no C library state" in s:
             mm = re.search(r"threads: (\d+) made.*?, (\d+) given", s)
             if mm:
@@ -89,13 +123,6 @@ def report(path):
             mm = re.search(r"cpu check (\d+) us", s)
             if mm:
                 cpu_check.append(int(mm[1]))
-        if s.startswith("hills: distant squares behind a hill"):
-            mm = re.search(r"hill ([\d.]+) a frame .*?, ([\d.]+) of them with their big objects in sight, ([\d.]+) at the sea", s)
-            if mm:
-                hills[0] += float(mm[1])
-                hills[1] += float(mm[2])
-                hills[2] += float(mm[3])
-                hills[3] += 1
         if s.startswith("ui: icon pages: "):
             icons_line = s[len("ui: icon pages: "):]
         if s.startswith("save: creatures placed by scripts") or s.startswith("save: waiting creatures"):
@@ -327,9 +354,6 @@ def report(path):
     has31 = any("distant: far cells swapped" in ln for ln in lines)
     out.append(f"distant squares swapped (flicker count): {distant_swaps}; a far cell past the near view in {distant_part}"
                f" frames" if has31 else "distant squares swapped: missing (before #31)")
-    has32 = any(ln.find("water: far cells' water drawn") >= 0 for ln in lines)
-    out.append(f"far cells' water: drawn in {water_frames} frames, out to {water_far:.0f} units at most; pieces left out over"
-               f" drawn seabed {water_left} (in {water_left_frames} frames)" if has32 else "far cells' water: missing (before #32)")
     out.append(f"threads: {threads_made} made, {libc_retries} given no C library state at first"
                if threads_made is not None else "threads: missing (before #32)")
     if world_parts:
@@ -340,11 +364,26 @@ def report(path):
                 out.append(f"  {k}: {summary(world_parts[k], '', 1)}")
     if cpu_check:
         out.append(f"cpu check on the main thread (fixed work, us): {summary(cpu_check, '', 0)}")
-    if hills[3]:
-        out.append(f"hills: distant squares behind a hill {hills[0] / hills[3]:.1f} a frame, {hills[1] / hills[3]:.1f} of them"
-                   f" with big objects in sight, {hills[2] / hills[3]:.1f} at the sea's level (mean of {hills[3]} seconds)")
-    if any("nohills" in ln for ln in lines):
-        out.append("diagnostic on: nohills (the distant land drawn without its hill test)")
+    # (#34's)
+    if fight[0]:
+        out.append(f"attack on sight: looked at {fight[0]} times ({fight[1]} people, {fight[2]} creatures); {fight[3]} of the "
+                   f"people's answered without the disposition ({100 * fight[3] / max(1, fight[1]):.0f}%)")
+    else:
+        out.append("attack on sight: missing (before #34)")
+    if fight_check_on:
+        out.append(f"fightcheck on: {fight_check[0]} shortcuts worked out in full as well, {fight_check[1]} disagreed"
+                   + "".join("\n  " + d for d in fight_disagree[:5]))
+    for i, ff in enumerate(first_frames):
+        out.append(f"first frame after load {i + 1}: " + ("not a slow frame" if ff is None else
+                   f"{ff[0]:.0f} ms" + (f" (the arms {ff[1]:.0f} of it)" if ff[1] is not None else "")))
+    for r in readahead:
+        out.append(f"read ahead: {r}")
+    for m in map_lines:
+        out.append(f"map: {m}")
+    if pose_groups:
+        out.append("posing a frame, by whom (mean): " + "; ".join(
+            f"{k} {st.mean(x[0] for x in v):.1f} near, {st.mean(x[1] for x in v):.1f} poses, {st.mean(x[2] for x in v):.2f} ms"
+            for k, v in pose_groups.items()))
     if icons_line:
         out.append(f"icon pages: {icons_line}")
     out.extend(placed_lines)
@@ -383,14 +422,18 @@ def report(path):
         "view drawn % (mean)": round(st.mean(view_drawn)) if view_drawn else None,
         "distant squares swapped (flicker)": distant_swaps if has31 else None,
         "after loading: view in detail s": detail_s,
-        "far water: pieces left out over seabed": water_left if has32 else None,
-        "far water: drawn out to units": round(water_far) if has32 else None,
         "threads made": threads_made,
         "world: posing ms a frame": round(st.mean(world_parts["posing"]), 2) if world_parts["posing"] else None,
         "world: poses a frame": round(st.mean(world_parts["poses a frame"]), 1) if world_parts["poses a frame"] else None,
         "world: us a pose": round(st.mean(world_parts["us a pose"]), 1) if world_parts["us a pose"] else None,
         "cpu check us (median)": pct(cpu_check, 50) if cpu_check else None,
-        "hills: squares hidden with objects in sight": round(hills[1] / hills[3], 1) if hills[3] else None,
+        "attack check: people answered without disposition %": round(100 * fight[3] / fight[1]) if fight[1] else None,
+        "fightcheck: disagreements": fight_check[1] if fight_check_on else None,
+        "first frame after the load ms": (round(first_frames[0][0]) if first_frames[0] else "not slow") if first_frames else None,
+        "slow frames: worst draw hud ms": round(max(hud_slow)) if hud_slow else None,
+        **{f"poses: {k} ms": round(st.mean(x[2] for x in v), 2) if v else None
+           for k, v in ((k, pose_groups.get(k)) for k in ("people on screen", "people out of view", "creatures on screen",
+                                                           "creatures out of view"))},
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,

@@ -90,11 +90,72 @@ restart the game.
 | File | What it does | When to create it | When to remove it |
 |---|---|---|---|
 | `threadtest` | At startup, before the title, makes 600 short threads one after another, each opening a file, and logs `threads: test: ...`. Adds a second or two to the start. | Before the one start meant for this check (from #32). | Right after that start, before the route. |
-| `showfar` | Draws the far detailed cells reddish and the low-res distant land greenish; the cells around the player look as always. Logs `diagnostic: far cells shown ...` at startup. | Before a start meant to look at the water patches (from #32). | After that look, before any timed route: the route's numbers are taken without it. |
-| `nohills` | Draws the low-res distant land whatever its hill test says (the test that leaves out land hidden behind hills). Logs `diagnostic: the distant land drawn without its hill test (nohills)` at startup; the `hills:` line then ends `(nohills: drawn all the same)`. A little more is drawn, so frames may be slightly slower. | Before a start meant to look at the water patches (from #33): same places as the `showfar` look. | After that look, before any timed route. |
+| `fightcheck` | The attack on sight's shortcut (#34) checked against the full sum every time it is taken. Logs `diagnostic: the attack on sight's shortcut checked ...` at startup, `fightcheck: N shortcuts worked out in full as well, D disagreed` every 10 s, and a `fightcheck: DISAGREE on ...` line for each disagreement (the first 20; none are expected, and the full sum is used for it). The check costs what the shortcut saves, so the game is no faster than #33 while it is there. | Before one start meant for this check (from #34): play the route once with it. | After that run, before the timed routes: their numbers are taken without it. |
+| `showfar` | Removed in #34: does nothing now. (#32: drew the far cells reddish and the distant land greenish.) | - | Delete it whenever convenient. |
+| `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #33 (prepared, not yet built)
+## Build #34 (prepared, not yet built)
+
+Each change is its own commit, so each can be measured apart.
+
+**Changes:**
+- **The water diagnostics removed.** #32's far-water counting (`water:`) and `showfar` look, and #33's hill counting
+  (`hills:`) and `nohills` switch, are gone; the drawing code is #31's again, line for line. Kept: #25's seafloor fix
+  (Vivec's canals) and #31's distant flicker count. The two files do nothing now (see the table).
+- **The #33 icon hold removed.** The inventory's icon pages read straight after a load in a fixed order, as in #32:
+  #33's hold made no measurable difference to loading. #33's world update timing and creature report stay.
+- **The attack on sight, cheaper.** Four times a second each, every person is rated: Fight + distance bonus + mood
+  bonus (from their disposition) >= 100. The disposition (race, factions, diseases, weapon drawn, Charm) was 2.4-3.6 ms
+  a frame in towns. The mood bonus is at most 50 x |fFightDispMult| (disposition is 0 to 100), so a Fight too low to
+  reach 100 even at disposition 0 (with a point to spare for rounding) is "no" whatever the disposition: it isn't
+  looked up. The game's own settings are read each time (mods respected); odd settings (not ordinary numbers) use the
+  full sum; a werewolf player counts in both. Only the people's loop uses it: dialogue's ShouldAttack, guards choosing
+  a creature, crimes and the test driver keep the full sum. Every 10 s: `ai: attack on sight looked at N times (P people,
+  C creatures); S of the people's answered without the disposition (X%)`. `tools/test/fightterm_check.py` (in CI)
+  compares the shortcut with the full sum over every Fight -5..160 and beyond, every disposition 0..100, distances 0 to
+  20000, werewolf or not, and 16 sets of settings (default, modded, negative, tiny, huge, not numbers), with several
+  compilers and rounding modes: 0 disagreements. The `fightcheck` file checks it on the Vita (see the table).
+- **The first frame after a load (2.5 s in 9 of #33's 12 runs).** The first-person arms (hands, bracers, pauldrons: 8 to
+  10 pieces at 170-370 ms each) were read on the main thread in the first frame, the last loading picture frozen
+  meanwhile. They are now asked for on the clothes' thread as soon as the first-person skeleton is read, during the
+  load; the first build takes what that read, waits for the rest of that lot rather than reading it twice, and reads
+  anything else itself as before (nothing goes missing). The lot is kept until the first build takes it (others' pieces
+  are let go after 10 s). Logs `viewmodel: N pieces for the first build read ahead on a thread during the load`, then
+  `viewmodel: the first build after the load: T pieces taken from the read-ahead, R read now; waited W ms for the
+  read-ahead, asked for A ms before`. Where the thread is busy (or on the PC), the first build reads them as before.
+- **The world map picture's freeze (0.6-0.7 s about 5 s after every load).** The picture is read on a thread at the
+  lowest priority on the loading core; after it said it was done the main thread waited for it to end, and it had to
+  wait for the cells' thread on that core (Suspected: #33's freeze ended ~10 ms before that thread finished its cell).
+  The main thread now takes the picture once the thread has ended, looking each frame; the map screen still waits
+  for it when opened before it is in. The zoomed map's detail tiles the same. Logs `map: the world map picture in: its
+  thread said it was done X ms after it started, and ended Y ms after that (F frames went on meanwhile); the join J ms,
+  handed over in H ms` and `map: the minimap's first drawing with the picture N ms`: a Y of hundreds of ms with no
+  slow frame confirms the cause.
+- **Who the posing is for (measurement only).** Each second: `profile poses a frame: people on screen N near, P poses
+  T ms (U us each); people out of view ...; creatures on screen ...; creatures out of view ...` (on screen: drawn the
+  frame before). Nothing about who is posed or how often changes.
+
+**To test:** the ring route on both settings, twice each, from the same save as #33. In one extra run, the `fightcheck`
+file (create it before starting, delete it after). Compare with #33's logs (`--compare`): the attack check's share of
+the AI, the first frame after the load (#33: 2498-2594 ms at 40), the worst "draw hud" slow frame (#33: 662-687 ms), and
+by eye the end of the loading screen and the first seconds after it.
+
+**Still open:** #32's posing slowdown (~1 ms a frame since #32). #34's pose counts show who it is spent on; the #31 VPK
+on the same save and route is still the test of whether it began in #32.
+
+## Build #33 (tested on the Vita)
+
+**Results (hardware, two runs at 40 and two at 60):**
+- Loading: the icon hold made no measurable difference; loads still fall into ~14 s or ~20 s, whatever the build.
+- The world update's parts: posing is most of it (40: 2.53 of 2.68 ms outdoors, ~17 poses a frame at ~150 us each); the
+  cpu check stayed at 166-170 us, so the console wasn't slower. The posing slowdown since #32 stays unexplained.
+- Balmora with the town in view at 40: 28.2-29.7 ms a frame (update ~16, drawing ~11.3, between them 1-2.5). The
+  attack on sight was ~3.1 ms of the update's AI there (14-15 dispositions a frame).
+- Freezes: the first frame after the load 2.5 s in 9 of 12 runs (the first-person arms read then); the world map
+  picture 0.66-0.73 s about 5 s after every load (all in the HUD's map part).
+- Water: water investigation set aside; its diagnostics removed in #34.
+- The creature report: as built, reading only.
 
 **Changes:**
 - **The world loads first.** The inventory's icon pictures (9.5 MB) no longer read while the cells around the player
