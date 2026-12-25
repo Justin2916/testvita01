@@ -1,5 +1,10 @@
 #pragma once
 
+// World::update's parts, timed (worldimp.cpp, logged by engine.cpp): the weather, choosing who is posed how often, the
+// actors' loop (posing inside it, also counted alone as POSE), doors and movers, the rest
+enum { WORLD_PART_WEATHER, WORLD_PART_CHOOSE, WORLD_PART_ACTORS, WORLD_PART_POSE, WORLD_PART_DOORS, WORLD_PART_REST,
+	WORLD_PART_COUNT };
+
 #include <algorithm>
 #include <functional>
 #include <string>

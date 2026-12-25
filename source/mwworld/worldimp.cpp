@@ -1082,12 +1082,25 @@ static void moverBoxes(const Ref& ref, const DoorMesh& mesh, std::vector<Collisi
 		}
 }
 
+// The world update's parts (#33: it took ~1.7x as long in #32 as in #29-#31, same save and route, on both settings):
+// microseconds summed until engine.cpp's line takes them each second. Poses counted, to tell more posing from slower
+// posing
+u64 g_worldPartUs[WORLD_PART_COUNT] = {};
+u32 g_worldPoses = 0, g_worldPosedActors = 0;
+
 void World::update(float dt)
 {
+	u64 partAt = sysTick();
+	auto part = [&](int which) {
+		const u64 now = sysTick();
+		g_worldPartUs[which] += now - partAt;
+		partAt = now;
+	};
 	time += dt;
 	gameHour += dt / 3600.0f * timescale();
 	syncTime();
 	updateWeather(dt);
+	part(WORLD_PART_WEATHER);
 	// Pose only actors near enough to be drawn (the towns have many more than the office)
 	// and pose the far ones less often (their re-skinning is rarer too, mwrender/renderingmanager.cpp)
 	float reach = here().fogEnd > 0.0f && !(here().flags & CELL_INTERIOR) ? fminf(here().fogEnd * drawScale,
@@ -1123,6 +1136,8 @@ void World::update(float dt)
 		for (size_t i = 0; i < full; i++)
 			inView[i].second->poseHz = g_profile.poseHz[0];
 	}
+	part(WORLD_PART_CHOOSE);
+	u64 poseUs = 0;
 	for (LoadedCell* l : loaded)
 	{
 		for (size_t k = 0; k < l->actors.actors.size(); k++)
@@ -1169,7 +1184,10 @@ void World::update(float dt)
 				if (a.poseDue + 1e-4f >= interval)
 				{
 					a.poseDue = fminf(a.poseDue - interval, interval);
+					const u64 p0 = sysTick();
 					actorAnimate(l->actors, a, a.pendingDt);
+					poseUs += sysTick() - p0;
+					g_worldPoses++;
 					a.pendingDt = 0.0f;
 					a.poses++;
 				}
@@ -1180,13 +1198,18 @@ void World::update(float dt)
 			u32 every = a.skinned ? actorSkinEvery(d2) : actorPoseEvery(d2);
 			if ((frame + k) % every == 0)
 			{
+				const u64 p0 = sysTick();
 				actorAnimate(l->actors, a, a.pendingDt);
+				poseUs += sysTick() - p0;
+				g_worldPoses++;
 				a.pendingDt = 0.0f;
 				a.poses++;
 			}
 		}
 		l->cell.blockers.clear();
 	}
+	g_worldPartUs[WORLD_PART_POSE] += poseUs;
+	part(WORLD_PART_ACTORS);
 	for (int i : loadedDoors)
 	{
 		Ref& ref = refs[i];
@@ -1268,12 +1291,15 @@ void World::update(float dt)
 			}
 		}
 	}
+	part(WORLD_PART_DOORS);
 	for (int i : loadedActors)
 	{
 		if (refs[i].helloTimer > 0.0f)
 			refs[i].helloTimer -= dt;
 		refs[i].fitBox();          // however it moved (walking, scripts, a cell's state, a save)
 	}
+	g_worldPosedActors += (u32)loadedActors.size();
+	part(WORLD_PART_REST);
 }
 
 static bool isActivatable(const Ref& r);

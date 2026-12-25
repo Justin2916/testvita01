@@ -997,6 +997,27 @@ bool Engine::frame()
 			(pp[PROF_AI] - pp[PROF_DETECT] - pp[PROF_FX]) / frames, pp[PROF_SCRIPTS] / frames, pp[PROF_OTHER] / frames,
 			pp[PROF_DETECT] / frames, pp[PROF_FX] / frames, pp[PROF_GREET] / frames, pp[PROF_SOUND] / frames,
 			pp[PROF_TAIL] / frames, g_profActorsMs / frames, g_drawnBatches, g_culledBatches, stereoOn ? "on" : "off");
+		// (#33: the world update's parts, and a fixed sum timed on the main thread: the same work every second, so a
+		// slower console or a busier main core shows there and not only in the game's own parts)
+		{
+			extern u64 g_worldPartUs[WORLD_PART_COUNT];
+			extern u32 g_worldPoses, g_worldPosedActors;
+			volatile float acc = 0.0f;
+			const u64 c0 = sysTick();
+			for (int i = 0; i < 1000; i++)
+				acc = acc + sinf((float)i * 0.001f) * 0.5f;
+			const u64 checkUs = sysTick() - c0;
+			const float f = frames > 0 ? (float)frames : 1.0f;
+			logf("profile world: weather %.2f choosing %.2f actors %.2f (posing %.2f: %.1f poses a frame, %.1f us each) doors %.2f "
+				"the rest %.2f ms a frame; %.1f actors near; cpu check %llu us", g_worldPartUs[WORLD_PART_WEATHER] / 1000.0f / f,
+				g_worldPartUs[WORLD_PART_CHOOSE] / 1000.0f / f, g_worldPartUs[WORLD_PART_ACTORS] / 1000.0f / f,
+				g_worldPartUs[WORLD_PART_POSE] / 1000.0f / f, g_worldPoses / f,
+				g_worldPoses ? (float)g_worldPartUs[WORLD_PART_POSE] / g_worldPoses : 0.0f, g_worldPartUs[WORLD_PART_DOORS] / 1000.0f / f,
+				g_worldPartUs[WORLD_PART_REST] / 1000.0f / f, g_worldPosedActors / f, (unsigned long long)checkUs);
+			for (auto& u : g_worldPartUs)
+				u = 0;
+			g_worldPoses = g_worldPosedActors = 0;
+		}
 		logf("profile other: screens %.2f controls %.2f scene %.2f aim %.2f viewmodel %.2f gravity %.2f effects %.2f ms",
 			pp[PROF_O_SCREENS] / frames, pp[PROF_O_CONTROLS] / frames, pp[PROF_O_SCENE] / frames, pp[PROF_O_AIM] / frames,
 			pp[PROF_O_VIEWMODEL] / frames, pp[PROF_O_GRAVITY] / frames, pp[PROF_O_EFFECTS] / frames);
