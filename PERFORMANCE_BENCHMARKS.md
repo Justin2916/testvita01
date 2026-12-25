@@ -91,9 +91,47 @@ restart the game.
 |---|---|---|---|
 | `threadtest` | At startup, before the title, makes 600 short threads one after another, each opening a file, and logs `threads: test: ...`. Adds a second or two to the start. | Before the one start meant for this check (from #32). | Right after that start, before the route. |
 | `showfar` | Draws the far detailed cells reddish and the low-res distant land greenish; the cells around the player look as always. Logs `diagnostic: far cells shown ...` at startup. | Before a start meant to look at the water patches (from #32). | After that look, before any timed route: the route's numbers are taken without it. |
+| `nohills` | Draws the low-res distant land whatever its hill test says (the test that leaves out land hidden behind hills). Logs `diagnostic: the distant land drawn without its hill test (nohills)` at startup; the `hills:` line then ends `(nohills: drawn all the same)`. A little more is drawn, so frames may be slightly slower. | Before a start meant to look at the water patches (from #33): same places as the `showfar` look. | After that look, before any timed route. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #32 (waiting for a log)
+## Build #33 (prepared, not yet built)
+
+**Changes:**
+- **The world loads first.** The inventory's icon pictures (9.5 MB) no longer read while the cells around the player
+  are still coming in: a page something is drawn from (the HUD's weapon and spell, a menu opened early) is read at once,
+  the rest wait until the cells in view are loaded, or 45 s at most. Indoors nothing waits. Logs `ui: icon pages: N
+  read, A of them asked for first; the rest waited M ms for the cells in view`. The world map's picture (0.5 MB, the
+  corner map) is left as it was: holding it back would leave the corner map empty for seconds, for little gain.
+- **The world update's parts, measured.** #32's world update took ~1.7x as long as #29-#31's on the same save and route
+  on both settings (40: 2.88 -> 5.12 ms, Balmora; 1.37 against 0.90 in Vivec), not explained by the changes. Each second:
+  `profile world: weather W choosing C actors A (posing P: N poses a frame, U us each) doors D the rest R ms a frame;
+  K actors near; cpu check X us`. The cpu check is the same small sum each second on the main thread: if it is slower
+  in one build than another, the console or the main core was slower, not the game's code.
+- **The water patches' test.** #32's `showfar` look put every wrong patch in the distant land. The leading idea (not
+  confirmed): its hill test leaves a square's ground out while that square's big objects are still drawn, so their parts
+  under the water show where the sea should be. Each second outdoors: `hills: distant squares behind a hill H a frame
+  (in F of T frames), O of them with their big objects in sight, S at the sea's level`. The `nohills` file (see the
+  table) draws the distant land without the test: if the patches go with it, the idea is confirmed and a fix follows in
+  a later build. Nothing about the picture changes without the file.
+- **The creatures placed by scripts, reported.** #32 found 6565 in the save, 6278 waiting for their cell (139 ms of
+  every save). When a save loads: `save: creatures placed by scripts: ... (report only: nothing changed)`, then the most
+  common kinds and the cells with the most. Reading only: nothing in the save is removed or changed.
+
+**To test:** the ring route on both settings, twice each (#32's view-detail time varied 13 to 20 s on one build), then
+the water look with `showfar` and `nohills` together, at the places the patches showed.
+
+## Build #32 (tested on the Vita)
+
+**Results (hardware):**
+- Thread test: 600 of 600 threads made and opened a file, 0 refused (3553 ms). The route: 111 threads, 0 retries. The
+  long-session crash fix works as built; a long session is still to be played to confirm it.
+- Quit without saving: no save written, clean exit (502 ms).
+- Water: with `showfar` every wrong patch was greenish, the distant land's; the far-cell swap count was 0 then.
+- Save: "placed" was 139 ms of the rest: 6565 creatures placed by scripts, 6278 waiting for their cell; 138 dropped
+  things waiting, 890 kinds of dead counted.
+- Not explained: the world update ~1.7x #31's (40: Balmora 2.88 -> 5.12 ms, Vivec 0.90 -> 1.37; 60: 1.69 -> 2.78,
+  0.72 -> 1.10), seconds under 30 fps at 40 15 -> 28. AI and drawing unchanged. Measured in #33.
+- View in detail after the load: 13.4 s at 40, 20.0 s at 60 (#31 19.9 both): normal variation, nothing in #32 changed it.
 
 **Changes:**
 - The long-session crash (#30's two in towns): every game thread hands back its C library state as it ends (VitaSDK's

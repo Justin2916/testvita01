@@ -49,6 +49,9 @@ def report(path):
     water_frames, water_far, water_left, water_left_frames = 0, 0.0, 0, 0     # (#32's far water)
     threads_made, libc_retries = None, None     # (#32: threads made, and those given no C library state at first)
     loaded_at, detail_lines = None, []          # (the save's arrival, and each cell arriving after it: when the view was whole)
+    # (#33's: the world update's parts and the main thread's fixed check; the distant land's hill test; the icon pages'
+    # wait; the creatures placed by scripts)
+    world_parts, cpu_check, hills, icons_line, placed_lines = defaultdict(list), [], [0.0, 0.0, 0.0, 0], None, []
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -70,6 +73,33 @@ def report(path):
             mm = re.search(r"threads: (\d+) made.*?, (\d+) given", s)
             if mm:
                 threads_made, libc_retries = int(mm[1]), int(mm[2])
+        if s.startswith("profile world: "):
+            for name, key in (("weather", "weather"), ("choosing", "choosing"), ("actors", "actors"), ("posing", "posing"),
+                              ("doors", "doors"), ("the rest", "rest")):
+                mm = re.search(rf"\b{name} ([\d.]+)", s)
+                if mm:
+                    world_parts[key].append(float(mm[1]))
+            mm = re.search(r"([\d.]+) poses a frame, ([\d.]+) us each", s)
+            if mm:
+                world_parts["poses a frame"].append(float(mm[1]))
+                world_parts["us a pose"].append(float(mm[2]))
+            mm = re.search(r"([\d.]+) actors near", s)
+            if mm:
+                world_parts["actors near"].append(float(mm[1]))
+            mm = re.search(r"cpu check (\d+) us", s)
+            if mm:
+                cpu_check.append(int(mm[1]))
+        if s.startswith("hills: distant squares behind a hill"):
+            mm = re.search(r"hill ([\d.]+) a frame .*?, ([\d.]+) of them with their big objects in sight, ([\d.]+) at the sea", s)
+            if mm:
+                hills[0] += float(mm[1])
+                hills[1] += float(mm[2])
+                hills[2] += float(mm[3])
+                hills[3] += 1
+        if s.startswith("ui: icon pages: "):
+            icons_line = s[len("ui: icon pages: "):]
+        if s.startswith("save: creatures placed by scripts") or s.startswith("save: waiting creatures"):
+            placed_lines.append(s)
         if s.startswith("save: loaded") and loaded_at is None:
             loaded_at = t
         if loaded_at is not None and s.startswith("world: ") and (" in sight in " in s or s.split()[1:2] == ["streamed"]):
@@ -302,6 +332,22 @@ def report(path):
                f" drawn seabed {water_left} (in {water_left_frames} frames)" if has32 else "far cells' water: missing (before #32)")
     out.append(f"threads: {threads_made} made, {libc_retries} given no C library state at first"
                if threads_made is not None else "threads: missing (before #32)")
+    if world_parts:
+        out.append("world update per frame (ms, mean): " + ", ".join(
+            f"{k} {st.mean(v):.2f}" for k, v in world_parts.items() if v and k not in ("poses a frame", "us a pose", "actors near")))
+        for k in ("poses a frame", "us a pose", "actors near"):
+            if world_parts[k]:
+                out.append(f"  {k}: {summary(world_parts[k], '', 1)}")
+    if cpu_check:
+        out.append(f"cpu check on the main thread (fixed work, us): {summary(cpu_check, '', 0)}")
+    if hills[3]:
+        out.append(f"hills: distant squares behind a hill {hills[0] / hills[3]:.1f} a frame, {hills[1] / hills[3]:.1f} of them"
+                   f" with big objects in sight, {hills[2] / hills[3]:.1f} at the sea's level (mean of {hills[3]} seconds)")
+    if any("nohills" in ln for ln in lines):
+        out.append("diagnostic on: nohills (the distant land drawn without its hill test)")
+    if icons_line:
+        out.append(f"icon pages: {icons_line}")
+    out.extend(placed_lines)
     # (the view whole in detail: the last cell to arrive after the save's, before play went 10 s without one)
     detail_s = None
     if loaded_at is not None and detail_lines:
@@ -340,6 +386,11 @@ def report(path):
         "far water: pieces left out over seabed": water_left if has32 else None,
         "far water: drawn out to units": round(water_far) if has32 else None,
         "threads made": threads_made,
+        "world: posing ms a frame": round(st.mean(world_parts["posing"]), 2) if world_parts["posing"] else None,
+        "world: poses a frame": round(st.mean(world_parts["poses a frame"]), 1) if world_parts["poses a frame"] else None,
+        "world: us a pose": round(st.mean(world_parts["us a pose"]), 1) if world_parts["us a pose"] else None,
+        "cpu check us (median)": pct(cpu_check, 50) if cpu_check else None,
+        "hills: squares hidden with objects in sight": round(hills[1] / hills[3], 1) if hills[3] else None,
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,
