@@ -25,6 +25,9 @@ bool Session::ensureMapTexture(bool wait)
 	{
 		s_path = path;
 		mapReadDone = false;
+		mapAskedAt = sysTimeMs();
+		mapDoneSeenAt = 0;
+		mapEndFrames = 0;
 		auto read = [](void* arg) {
 			Session& s = *(Session*)arg;
 			s.mapReadOk = texImportFile(&s.mapTex, s_path.c_str());
@@ -36,22 +39,45 @@ bool Session::ensureMapTexture(bool wait)
 			return false;
 	}
 	bool ok;
+	const bool threaded = mapThread != nullptr;
+	u64 joinUs = 0;
 	if (mapThread)
 	{
 		if (!mapReadDone && !wait)
 			return false;
+		// (#34: its picture read, the thread still has to end, at the lowest priority on the cells' busy core: the HUD
+		// waited 0.65 s for it each load, the game with it. Taken once it has ended; the map screen still waits)
+		if (!mapDoneSeenAt)
+			mapDoneSeenAt = sysTimeMs();
+		if (!wait && !sysThreadEnded(mapThread))
+		{
+			mapEndFrames++;
+			return false;
+		}
+		const u64 j0 = sysTick();
 		sysThreadJoin(mapThread, -1);
+		joinUs = (sysTick() - j0) * 1000000ull / kSysTickHz;
 		sysThreadFree(mapThread);
 		mapThread = nullptr;
 		ok = mapReadOk;
 	}
 	else
 		ok = texImportFile(&mapTex, path);
+	const u64 h0 = sysTick();
 	if (ok)
 	{
 		texToVramLater(&mapTex);
 		C3D_TexSetFilter(&mapTex, GPU_LINEAR, GPU_NEAREST);
 		mapLoaded = true;
+		mapFirstDrawTold = false;
+	}
+	if (threaded)
+	{
+		const u64 now = sysTimeMs();
+		logf("map: the world map picture in: its thread said it was done %llu ms after it started, and ended %llu ms after "
+			"that (%u frames went on meanwhile%s); the join %.1f ms, handed over in %.1f ms", (unsigned long long)(mapDoneSeenAt - mapAskedAt),
+			(unsigned long long)(now - mapDoneSeenAt), mapEndFrames, wait ? ", then the map screen waited" : "", joinUs / 1000.0f,
+			(sysTick() - h0) * 1000.0f / kSysTickHz);
 	}
 	if (!mapLoaded)
 	{
@@ -70,8 +96,8 @@ bool Session::ensureMapTile(int i)
 		return t.loaded;
 	if (t.thread)
 	{
-		if (!t.done)
-			return false;
+		if (!t.done || !sysThreadEnded(t.thread))
+			return false;                     // (#34: as the base picture's, taken once its thread has ended)
 		sysThreadJoin(t.thread, -1);
 		sysThreadFree(t.thread);
 		t.thread = nullptr;

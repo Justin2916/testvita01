@@ -361,7 +361,14 @@ void Session::drawPlayHud()
 	const float mx = kW - edge - (mapOn ? kMapSize : -10), my = foot - (mapOn ? kMapSize : 0);
 	if (mapOn)
 	{
+		const u64 d0 = sysTick();
 		drawMapView(mx, my, kMapSize, kMapSize, 1.25f, false, w.current >= 0 && w.cells[w.current].interior);
+		// (#34: with the hand-over's line, where a slow map frame's time went)
+		if (mapLoaded && !mapFirstDrawTold)
+		{
+			mapFirstDrawTold = true;
+			logf("map: the minimap's first drawing with the picture %.1f ms", (sysTick() - d0) * 1000.0f / kSysTickHz);
+		}
 		uiFrame(mx, my, kMapSize, kMapSize, "menu_thin_border", col::border);
 		std::string here = w.game.cellLabel(w.cellName());
 		while (here.size() > 4 && uiTextWidth(here, kSmall) > kMapSize + 70)

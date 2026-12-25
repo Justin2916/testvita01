@@ -386,6 +386,19 @@ bool sysThreadJoin(SysThread* t, s64 timeoutNs)
 	return sceKernelWaitThreadEnd(t->id, &status, timeoutNs < 0 ? nullptr : &timeout) >= 0;
 }
 
+bool sysThreadEnded(SysThread* t)
+{
+	if (!t)
+		return true;
+	SceKernelThreadInfo info;
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
+	if (sceKernelGetThreadInfo(t->id, &info) < 0)
+		return true;
+	// (dormant: its function returned and it ended; deleted or dead: it won't run again either way)
+	return (info.status & (SCE_THREAD_DORMANT | SCE_THREAD_DELETED | SCE_THREAD_DEAD)) != 0;
+}
+
 void sysThreadFree(SysThread* t)
 {
 	if (!t)

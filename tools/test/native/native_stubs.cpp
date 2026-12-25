@@ -134,6 +134,7 @@ void sysEventFree(SysEvent*) {}
 // One thread only: a thread can't be made, and the game then does that work on the spot (mwworld/scene.cpp streaming)
 SysThread* sysThreadCreate(void (*)(void*), void*, size_t, int, SysCore, const char*) { return nullptr; }
 bool sysThreadJoin(SysThread*, s64) { return true; }
+bool sysThreadEnded(SysThread*) { return true; }
 int sysThreadsMade() { return 0; }
 int sysLibcStateRetries() { return 0; }
 void sysThreadTableTest(int) {}

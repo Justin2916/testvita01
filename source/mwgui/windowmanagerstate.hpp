@@ -42,6 +42,11 @@ struct WindowManagerState
 	SysThread* mapThread = nullptr;   // the world map's picture being read (ensureMapTexture without wait)
 	volatile bool mapReadDone = false;
 	bool mapReadOk = false;
+	// (#34: the hand-over's times, logged once the picture is in: when its thread was started, when the main thread
+	// first saw it done, the frames that didn't wait for it to end; the minimap's first drawing with it)
+	u64 mapAskedAt = 0, mapDoneSeenAt = 0;
+	u32 mapEndFrames = 0;
+	bool mapFirstDrawTold = false;
 	// The map screen: zoom step (kMapZooms), the view's centre in map pixels, panned by D-pad or finger
 	static constexpr int kMapZoomSteps = 5;
 	int mapZoomIdx = 0;

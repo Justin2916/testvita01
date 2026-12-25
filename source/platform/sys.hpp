@@ -128,6 +128,10 @@ SysThread* sysThreadCreate(void (*fn)(void*), void* arg, size_t stackBytes, int 
 	const char* name);
 // Waits for it to end, at most timeoutNs (negative: for ever). True: it has ended (then sysThreadFree it)
 bool sysThreadJoin(SysThread* t, s64 timeoutNs);
+// Whether it has ended, without waiting: then sysThreadJoin returns at once. (#34: a thread that has said it is done still
+// has to end, and on a core busy with higher threads that can wait: the world map's 0.65 s behind the cells', the game
+// waiting in the join.) True as well when it can't tell: the join decides, as before
+bool sysThreadEnded(SysThread* t);
 // Threads made this session, and the times one was given no C library state and had to ask again (platform/vita/sys.cpp;
 // 0 on the PC). sysThreadTableTest: the hardware check, count threads one after another, each opening a file
 int sysThreadsMade();
