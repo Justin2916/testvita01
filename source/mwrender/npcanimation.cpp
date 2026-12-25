@@ -498,8 +498,9 @@ struct PieceJob
 	std::vector<FpPiece*> got;
 	SysThread* thread = nullptr;
 	volatile bool done = false;
+	bool keep = false;                    // (#34: a load's read-ahead, piecesReadAhead)
 };
-struct PieceReady { int skeleton; std::string name; FpPiece* piece; u64 at; };
+struct PieceReady { int skeleton; std::string name; FpPiece* piece; u64 at; bool keep; };
 static PieceJob* s_pieceJob = nullptr;
 static std::vector<PieceReady> s_piecesReady;
 
@@ -526,11 +527,11 @@ static void piecesCollect(World& w, bool wait)
 			sysThreadFree(j->thread);
 			s_pieceJob = nullptr;
 			for (size_t i = 0; i < j->got.size(); i++)
-				s_piecesReady.push_back({ j->skeleton, j->names[i], j->got[i], now });
+				s_piecesReady.push_back({ j->skeleton, j->names[i], j->got[i], now, j->keep });
 			delete j;
 		}
 	for (size_t i = 0; i < s_piecesReady.size();)
-		if (now - s_piecesReady[i].at > 10000)
+		if (!s_piecesReady[i].keep && now - s_piecesReady[i].at > 10000)
 		{
 			if (s_piecesReady[i].piece)
 				fpFreePiece(w, s_piecesReady[i].piece);
@@ -585,6 +586,33 @@ bool piecesReady(World& w, const Skeleton& sk, int skeleton, const std::vector<s
 	}
 	s_pieceJob = j;
 	return false;
+}
+
+bool piecesReadAhead(World& w, const Skeleton& sk, int skeleton, const std::vector<std::string>& names)
+{
+	piecesCollect(w, false);
+	if (s_pieceJob)
+		return false;                     // (one lot at a time: the first build reads them itself)
+	piecesReady(w, sk, skeleton, names);
+	if (!s_pieceJob)
+		return false;
+	s_pieceJob->keep = true;
+	return true;
+}
+
+bool piecesAheadRunning() { return s_pieceJob && s_pieceJob->keep; }
+
+void piecesWait(World& w) { piecesCollect(w, true); }
+
+void piecesKeepEnd()
+{
+	const u64 now = sysTimeMs();
+	for (auto& r : s_piecesReady)
+		if (r.keep)
+		{
+			r.keep = false;
+			r.at = now;
+		}
 }
 
 FpPiece* pieceTake(int skeleton, const std::string& name)

@@ -59,6 +59,7 @@ void ViewModel::free(World& w)
 	warming.clear();
 	builtFor.clear();
 	inputsFor.clear();
+	aheadPending = false;
 }
 
 FpPiece* ViewModel::piece(World& w, const std::string& name)
@@ -83,6 +84,7 @@ FpPiece* ViewModel::piece(World& w, const std::string& name)
 		p = fpLoadPiece(w, set.skeletons[skel], name, &missing);
 	if (p && !read)
 		logf("viewmodel: loaded %s in %d ms", name.c_str(), (int)(sysTimeMs() - t0));
+	(read ? aheadTook : aheadReadNow)++;
 	if (p || missing)
 		pieces[name] = p;
 	else
@@ -423,77 +425,12 @@ FpPiece* fpLoadPiece(World& w, const Skeleton& sk, const std::string& name, bool
 static const int kSlots[] = { 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 25 };
 static const int CLOT_ROBE = 4, CLOT_SKIRT = 7;
 
-void ViewModel::rebuild(World& w, const std::string& weaponId, const std::string& shieldId, const std::string& ammoId)
+// The parts the arms are put together from (each slot's piece, its glow), for the race, sex, what's worn and what's in
+// hand; arrowTrack and ammoPiece: the arrow or bolt in the bow or crossbow (rebuild, readAhead)
+void ViewModel::partsFor(World& w, const std::string& weaponId, const std::string& shieldId, const std::string& ammoId,
+	std::string part[32], u32 glow[32], const std::vector<float>*& arrowTrack, std::string& ammoPiece) const
 {
-	if (!ready)
-		return;
-	if (!warming.empty())
-		if (pieceSoon(w, warming.back()) || pieces.count(warming.back()) || failedAt.count(warming.back()))
-			warming.pop_back();
-	// In wolf form the werewolf's own first-person skeleton and skin, nothing held (OpenMW: the first-person werewolf
-	// model, hand to hand only)
-	const FirstPersonDef& fpd = w.game.firstPerson;
-	bool wolf = w.stats.werewolf && !fpd.werewolfPiece.empty() && fpd.werewolfSkeleton > 0
-		&& fpd.werewolfSkeleton < (int)set.skeletons.size();
-	int skel = wolf ? fpd.werewolfSkeleton : 0;
-	if (set.actors[0].skeleton != skel)
-	{
-		Actor& a = set.actors[0];
-		a.skeleton = skel;
-		a.pose.assign(set.skeletons[skel].bones.size() * 12, 0.0f);
-		a.group = -1;
-		builtFor.clear();
-		inputsFor.clear();
-	}
-	if (wolf)
-	{
-		if (builtFor == "werewolf" && !(incomplete && (u32)sysTimeMs() >= retryAt))
-			return;
-		builtFor = inputsFor = "werewolf";
-		incomplete = false;
-		retryAt = (u32)sysTimeMs() + 3000;
-		Actor& a = set.actors[0];
-		a.meshes.clear();
-		textures.clear();
-		if (FpPiece* p = piece(w, fpd.werewolfPiece))
-		{
-			fpRetryTextures(w, p);
-			incomplete |= fpUntextured(p) > 0;
-			for (auto& m : p->meshes)
-			{
-				ActorMesh copy = m;
-				copy.tex = textures.size();
-				textures.push_back(p->textures[m.tex]);
-				a.meshes.push_back(copy);
-			}
-		}
-		else
-			incomplete = true;
-		a.deformed = false;
-		logf("viewmodel: werewolf, %d meshes", (int)a.meshes.size());
-		return;
-	}
 	int female = w.stats.female ? 1 : 0;
-	// What the parts are worked out from: the same as last frame (nearly always), the parts are too. Working them out
-	// looked up every worn item three times a frame
-	std::string inputs = w.stats.race;
-	inputs += female ? "|f|" : "|m|";
-	inputs += weaponId;
-	inputs += '|';
-	inputs += shieldId;
-	inputs += '|';
-	inputs += ammoId;
-	for (auto& it : w.inventory)
-		if (it.equipped)
-		{
-			inputs += '|';
-			inputs += it.id;
-		}
-	if (inputs == inputsFor && !(incomplete && (u32)sysTimeMs() >= retryAt))
-		return;
-	inputsFor = inputs;
-	std::string part[32];
-	u32 glow[32] = {};                // enchanted items glow
 	const FirstPersonDef& fp = w.game.firstPerson;
 	std::string race = lower(w.stats.race);
 	const std::unordered_map<int, Atom>* skin = nullptr;
@@ -554,8 +491,6 @@ void ViewModel::rebuild(World& w, const std::string& weaponId, const std::string
 		}
 	}
 	// The arrow or bolt in the bow or crossbow: its piece on the weapon bone, carried along the weapon's ArrowBone
-	const std::vector<float>* arrowTrack = nullptr;
-	std::string ammoPiece;
 	if (!ammoId.empty() && !part[25].empty())
 	{
 		auto wit = fp.items.find(w.game.modelId(weaponId)), ait = fp.items.find(w.game.modelId(ammoId));
@@ -565,6 +500,146 @@ void ViewModel::rebuild(World& w, const std::string& weaponId, const std::string
 			ammoPiece = ait->second.ammo;
 		}
 	}
+}
+
+// #34: at a load, the pieces the first build will put the arms together from, read on the clothes' thread while the load
+// goes on (the first frame read them on the main thread: 8 to 10 pieces, up to 2 s with the cells streaming). What's in
+// hand is warmWeapon's, read now as before. Where no thread is free (or none: the PC's tests) the first build reads them
+void ViewModel::readAhead(World& w)
+{
+	aheadPending = false;
+	if (!ready)
+		return;
+	const FirstPersonDef& fpd = w.game.firstPerson;
+	const bool wolf = w.stats.werewolf && !fpd.werewolfPiece.empty() && fpd.werewolfSkeleton > 0
+		&& fpd.werewolfSkeleton < (int)set.skeletons.size();
+	const int skel = wolf ? fpd.werewolfSkeleton : 0;
+	std::vector<std::string> names;
+	auto want = [&](const std::string& p) {
+		if (!p.empty() && !pieces.count(p) && std::find(names.begin(), names.end(), p) == names.end())
+			names.push_back(p);
+	};
+	if (wolf)
+		want(fpd.werewolfPiece);
+	else
+	{
+		std::string part[32];
+		u32 glow[32] = {};
+		const std::vector<float>* arrowTrack = nullptr;
+		std::string ammoPiece;
+		partsFor(w, "", "", "", part, glow, arrowTrack, ammoPiece);
+		for (int s : kSlots)
+			want(part[s]);
+	}
+	if (names.empty())
+		return;
+	aheadAt = (u32)sysTimeMs();
+	aheadPending = piecesReadAhead(w, set.skeletons[skel], -1 - skel, names);
+	aheadTook = aheadReadNow = 0;
+	logf("viewmodel: %d pieces for the first build %s", (int)names.size(),
+		aheadPending ? "read ahead on a thread during the load" : "left to the first build (no thread free)");
+}
+
+// The first build after a load takes what readAhead asked for: the lot still being read is waited for (rather than each
+// piece read a second time beside it); anything not among it is read then, as before #34
+void ViewModel::takeReadAhead(World& w)
+{
+	if (!aheadPending)
+		return;
+	const u32 t0 = (u32)sysTimeMs();
+	if (piecesAheadRunning())
+		piecesWait(w);
+	aheadWaited = (u32)sysTimeMs() - t0;
+	aheadTook = aheadReadNow = 0;
+	aheadStartedBefore = t0 - aheadAt;
+}
+
+void ViewModel::readAheadDone()
+{
+	if (!aheadPending)
+		return;
+	aheadPending = false;
+	piecesKeepEnd();
+	logf("viewmodel: the first build after the load: %d pieces taken from the read-ahead, %d read now; waited %u ms for "
+		"the read-ahead, asked for %u ms before", aheadTook, aheadReadNow, aheadWaited, aheadStartedBefore);
+}
+
+void ViewModel::rebuild(World& w, const std::string& weaponId, const std::string& shieldId, const std::string& ammoId)
+{
+	if (!ready)
+		return;
+	if (!warming.empty())
+		if (pieceSoon(w, warming.back()) || pieces.count(warming.back()) || failedAt.count(warming.back()))
+			warming.pop_back();
+	// In wolf form the werewolf's own first-person skeleton and skin, nothing held (OpenMW: the first-person werewolf
+	// model, hand to hand only)
+	const FirstPersonDef& fpd = w.game.firstPerson;
+	bool wolf = w.stats.werewolf && !fpd.werewolfPiece.empty() && fpd.werewolfSkeleton > 0
+		&& fpd.werewolfSkeleton < (int)set.skeletons.size();
+	int skel = wolf ? fpd.werewolfSkeleton : 0;
+	if (set.actors[0].skeleton != skel)
+	{
+		Actor& a = set.actors[0];
+		a.skeleton = skel;
+		a.pose.assign(set.skeletons[skel].bones.size() * 12, 0.0f);
+		a.group = -1;
+		builtFor.clear();
+		inputsFor.clear();
+	}
+	if (wolf)
+	{
+		if (builtFor == "werewolf" && !(incomplete && (u32)sysTimeMs() >= retryAt))
+			return;
+		builtFor = inputsFor = "werewolf";
+		incomplete = false;
+		retryAt = (u32)sysTimeMs() + 3000;
+		Actor& a = set.actors[0];
+		a.meshes.clear();
+		textures.clear();
+		takeReadAhead(w);
+		if (FpPiece* p = piece(w, fpd.werewolfPiece))
+		{
+			fpRetryTextures(w, p);
+			incomplete |= fpUntextured(p) > 0;
+			for (auto& m : p->meshes)
+			{
+				ActorMesh copy = m;
+				copy.tex = textures.size();
+				textures.push_back(p->textures[m.tex]);
+				a.meshes.push_back(copy);
+			}
+		}
+		else
+			incomplete = true;
+		a.deformed = false;
+		logf("viewmodel: werewolf, %d meshes", (int)a.meshes.size());
+		readAheadDone();
+		return;
+	}
+	int female = w.stats.female ? 1 : 0;
+	// What the parts are worked out from: the same as last frame (nearly always), the parts are too. Working them out
+	// looked up every worn item three times a frame
+	std::string inputs = w.stats.race;
+	inputs += female ? "|f|" : "|m|";
+	inputs += weaponId;
+	inputs += '|';
+	inputs += shieldId;
+	inputs += '|';
+	inputs += ammoId;
+	for (auto& it : w.inventory)
+		if (it.equipped)
+		{
+			inputs += '|';
+			inputs += it.id;
+		}
+	if (inputs == inputsFor && !(incomplete && (u32)sysTimeMs() >= retryAt))
+		return;
+	inputsFor = inputs;
+	std::string part[32];
+	u32 glow[32] = {};                // enchanted items glow
+	const std::vector<float>* arrowTrack = nullptr;
+	std::string ammoPiece;
+	partsFor(w, weaponId, shieldId, ammoId, part, glow, arrowTrack, ammoPiece);
 	std::string key;
 	for (int s : kSlots)
 		key += part[s] + (glow[s] ? "*|" : "|");
@@ -596,6 +671,7 @@ void ViewModel::rebuild(World& w, const std::string& weaponId, const std::string
 	Actor& a = set.actors[0];
 	a.meshes.clear();
 	textures.clear();
+	takeReadAhead(w);
 	for (int s : kSlots)
 	{
 		FpPiece* p = piece(w, part[s]);
@@ -629,6 +705,7 @@ void ViewModel::rebuild(World& w, const std::string& weaponId, const std::string
 		}
 	a.deformed = false;
 	logf("viewmodel: %d meshes (%s)", (int)a.meshes.size(), key.c_str());
+	readAheadDone();
 }
 
 void ViewModel::warm(World& w, const std::string& weaponId, const std::string& shieldId, bool now)

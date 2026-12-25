@@ -275,6 +275,7 @@ bool Engine::prepare()
 		{
 			logf("heap: session %d KB", mallinfo().uordblks / 1024);
 			session->vm.load(session->w);
+			session->vm.readAhead(session->w);          // (#34: the arms read on a thread while the load goes on)
 			session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
 			logf("heap: + view model %d KB", mallinfo().uordblks / 1024);
 			uiLoadTheme(dataDir, session->w.game.ui);
@@ -338,6 +339,7 @@ bool Engine::retryFromTitle(bool& loadedOut)
 		if (loadedOut)
 		{
 			session->vm.load(session->w);
+			session->vm.readAhead(session->w);          // (#34: the arms read on a thread while the load goes on)
 			session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
 			uiLoadTheme(dataDir, session->w.game.ui);
 			g_splashes = session->w.game.art.splash;
@@ -532,6 +534,7 @@ bool Engine::frame()
 			if (loaded)
 			{
 				session->vm.load(session->w);
+				session->vm.readAhead(session->w);          // (#34: the arms read on a thread while the load goes on)
 				session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
 				uiLoadTheme(dataDir, session->w.game.ui);
 		g_splashes = session->w.game.art.splash;

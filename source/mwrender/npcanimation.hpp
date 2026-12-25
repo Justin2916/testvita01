@@ -46,6 +46,13 @@ struct Skeleton;
 struct FpPiece;
 bool piecesReady(World& w, const Skeleton& sk, int skeleton, const std::vector<std::string>& names);
 FpPiece* pieceTake(int skeleton, const std::string& name);
+// #34: the first-person pieces a load's first build will want (ViewModel::readAhead), asked for as piecesReady asks and
+// kept past the ten seconds until piecesKeepEnd. True when a thread was started for them (false: another lot was being
+// read, or there are no threads: they are read when the first build wants them, as before)
+bool piecesReadAhead(World& w, const Skeleton& sk, int skeleton, const std::vector<std::string>& names);
+bool piecesAheadRunning();                 // that lot still being read
+void piecesWait(World& w);                 // the lot being read finished and taken in (waits)
+void piecesKeepEnd();                      // what is left of the kept lot counts its ten seconds from now
 struct Ref;
 // Its weapon and shield meshes made those of what it fights with (Ref::weapon, shield) where its library's differ
 void npcGear(World& w, LoadedCell& l, Actor& a, const Ref& r);

@@ -77,6 +77,11 @@ struct ViewModel
 	// Puts the arms together for the race and equipment (cheap when nothing changed)
 	// ammoId: the arrow or bolt sitting in the bow or crossbow ("" none)
 	void rebuild(World& w, const std::string& weaponId, const std::string& shieldId, const std::string& ammoId = "");
+	// #34, at a load (after load): the pieces of the arms the first rebuild will put together, read on a thread meanwhile
+	void readAhead(World& w);
+	bool aheadPending = false;                // read ahead and not yet built from
+	u32 aheadAt = 0, aheadWaited = 0, aheadStartedBefore = 0;
+	int aheadTook = 0, aheadReadNow = 0;      // (the first build's pieces: from the read-ahead, read then)
 	// The weapon's and shield's pieces read into the cache, so that drawing them reads nothing (Session::warmWeapon): now
 	// (behind a loading screen), or on a thread
 	void warm(World& w, const std::string& weaponId, const std::string& shieldId, bool now);
@@ -92,4 +97,10 @@ struct ViewModel
 	void draw(const float eye[3], float yaw, float pitch, bool deform = true);
 	// Where a bone of the arms is as draw() shows it, from the eye: x right, y ahead, z up (false without it)
 	bool boneFromEye(const char* name, float out[3]) const;
+
+private:
+	void partsFor(World& w, const std::string& weaponId, const std::string& shieldId, const std::string& ammoId,
+		std::string part[32], u32 glow[32], const std::vector<float>*& arrowTrack, std::string& ammoPiece) const;
+	void takeReadAhead(World& w);
+	void readAheadDone();
 };
