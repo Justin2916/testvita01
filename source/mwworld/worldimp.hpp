@@ -4,6 +4,16 @@
 // actors' loop (posing inside it, also counted alone as POSE), doors and movers, the rest
 enum { WORLD_PART_WEATHER, WORLD_PART_CHOOSE, WORLD_PART_ACTORS, WORLD_PART_POSE, WORLD_PART_DOORS, WORLD_PART_REST,
 	WORLD_PART_COUNT };
+// (#34, measurement only: who the posing is for. People and creatures, each drawn on screen the frame before or not:
+// those near enough to be posed, the poses made, their time; logged each second as "profile poses")
+enum { POSE_GROUP_PEOPLE_SHOWN, POSE_GROUP_PEOPLE_UNSEEN, POSE_GROUP_CREATURES_SHOWN, POSE_GROUP_CREATURES_UNSEEN,
+	POSE_GROUP_COUNT };
+struct PoseGroupCounts
+{
+	unsigned near = 0, poses = 0;
+	unsigned long long us = 0;
+};
+extern PoseGroupCounts g_poseGroups[POSE_GROUP_COUNT];
 
 #include <algorithm>
 #include <functional>

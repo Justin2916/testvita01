@@ -1018,6 +1018,21 @@ bool Engine::frame()
 			for (auto& u : g_worldPartUs)
 				u = 0;
 			g_worldPoses = g_worldPosedActors = 0;
+			// (#34, measurement only: the posing's people and creatures, drawn on screen the frame before or out of view;
+			// near: those near enough to be posed, a frame)
+			static const char* const kGroups[POSE_GROUP_COUNT] = { "people on screen", "people out of view",
+				"creatures on screen", "creatures out of view" };
+			std::string line;
+			for (int g = 0; g < POSE_GROUP_COUNT; g++)
+			{
+				const PoseGroupCounts& c = g_poseGroups[g];
+				char part[128];
+				snprintf(part, sizeof(part), "%s%s %.1f near, %.1f poses %.2f ms (%.0f us each)", g ? "; " : "", kGroups[g],
+					c.near / f, c.poses / f, c.us / 1000.0f / f, c.poses ? (float)c.us / c.poses : 0.0f);
+				line += part;
+				g_poseGroups[g] = PoseGroupCounts();
+			}
+			logf("profile poses a frame: %s", line.c_str());
 		}
 		logf("profile other: screens %.2f controls %.2f scene %.2f aim %.2f viewmodel %.2f gravity %.2f effects %.2f ms",
 			pp[PROF_O_SCREENS] / frames, pp[PROF_O_CONTROLS] / frames, pp[PROF_O_SCENE] / frames, pp[PROF_O_AIM] / frames,

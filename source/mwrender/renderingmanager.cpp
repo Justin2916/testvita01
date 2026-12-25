@@ -1459,6 +1459,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 				float bmax[3] = { a.place[3] + side, a.place[7] + side, a.place[11] + fmaxf(150.0f, reach) };
 				if (!boxVisible(fr, bmin, bmax) || dist2 > maxDist * maxDist || (hills && horizonHides(bmin, bmax)))
 					continue;
+				a.drawnFrame = w.frame;           // (#34's pose counts only)
 				// Re-skinned for each new pose: World::update poses those with skins on the re-skin cadence (often up close,
 				// less often the smaller they are on screen). A pose held for a side-by-side shot (the test driver's POSE)
 				// every time: the native build draws only the frames it saves

@@ -1087,6 +1087,7 @@ static void moverBoxes(const Ref& ref, const DoorMesh& mesh, std::vector<Collisi
 // posing
 u64 g_worldPartUs[WORLD_PART_COUNT] = {};
 u32 g_worldPoses = 0, g_worldPosedActors = 0;
+PoseGroupCounts g_poseGroups[POSE_GROUP_COUNT];
 
 void World::update(float dt)
 {
@@ -1172,6 +1173,11 @@ void World::update(float dt)
 			// (paralyzed, alive: it stands frozen mid-move, its animation's time held: OpenMW's skipAnim)
 			if (!refs[a.ref].dead && !refs[a.ref].effects.empty() && actorEffect(a.ref, 45) > 0.0f)
 				continue;
+			// (#34's counts: a person or a creature, drawn last frame or not; nothing here changes who is posed)
+			const int ar = refs[a.ref].actor;
+			PoseGroupCounts& group = g_poseGroups[(ar >= 0 && game.actors[ar].creature ? POSE_GROUP_CREATURES_SHOWN
+				: POSE_GROUP_PEOPLE_SHOWN) + (a.drawnFrame && frame - a.drawnFrame <= 1 ? 0 : 1)];
+			group.near++;
 			a.pendingDt += dt;
 			if (byTime)
 			{
@@ -1186,7 +1192,10 @@ void World::update(float dt)
 					a.poseDue = fminf(a.poseDue - interval, interval);
 					const u64 p0 = sysTick();
 					actorAnimate(l->actors, a, a.pendingDt);
-					poseUs += sysTick() - p0;
+					const u64 took = sysTick() - p0;
+					poseUs += took;
+					group.poses++;
+					group.us += took;
 					g_worldPoses++;
 					a.pendingDt = 0.0f;
 					a.poses++;
@@ -1200,7 +1209,10 @@ void World::update(float dt)
 			{
 				const u64 p0 = sysTick();
 				actorAnimate(l->actors, a, a.pendingDt);
-				poseUs += sysTick() - p0;
+				const u64 took = sysTick() - p0;
+				poseUs += took;
+				group.poses++;
+				group.us += took;
 				g_worldPoses++;
 				a.pendingDt = 0.0f;
 				a.poses++;
