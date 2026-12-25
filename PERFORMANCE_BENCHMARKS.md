@@ -91,13 +91,108 @@ restart the game.
 |---|---|---|---|
 | `threadtest` | At startup, before the title, makes 600 short threads one after another, each opening a file, and logs `threads: test: ...`. Adds a second or two to the start. | Before the one start meant for this check (from #32). | Right after that start, before the route. |
 | `fightcheck` | The attack on sight's shortcut (#34) checked against the full sum every time it is taken. Logs `diagnostic: the attack on sight's shortcut checked ...` at startup, `fightcheck: N shortcuts worked out in full as well, D disagreed` every 10 s, and a `fightcheck: DISAGREE on ...` line for each disagreement (the first 20; none are expected, and the full sum is used for it). The check costs what the shortcut saves, so the game is no faster than #33 while it is there. | Before one start meant for this check (from #34): play the route once with it. | After that run, before the timed routes: their numbers are taken without it. |
+| `mapcheck` | The corner map's marker sizes (#35) worked out the way before #35 as well, and compared. Logs `diagnostic: the map's marker sizes checked ...` at startup, `mapcheck: N places compared with the way before #35 (T ms that way): all the same` after each load, and a `mapcheck: DIFFERENT for "..."` line for each place that differs (the first 20; none are expected, and the old count is used for it). That run keeps the old ~0.6 s pause a few seconds after each load. | Before one start meant for this check (from #35): one load outdoors is enough. | After that run, before the timed routes. |
+| `offscreenposes` | A test to try (#35), not normal play: the bones of people and creatures not drawn the frame before are left behind their animation's clock (worked out again 4 times a second all the same), and brought up to it before anything shows or reads them. The clocks, and so everything that plays and when (idles, walking, deaths, scripts' animations, footsteps and creatures' noises), run as ever. Logs `diagnostic: the bones of those out of view left behind ...` at startup and an `offscreenposes:` line each second: how often bones were left, brought up before the view test, after it (none expected), for effects, and how many were checked for being left out of the view wrongly and were (none expected). | Only after the ordinary #35 runs: one run at 40 with it, from the same save. | Right after that run. Without it the game is exactly as without Step B. |
 | `showfar` | Removed in #34: does nothing now. (#32: drew the far cells reddish and the distant land greenish.) | - | Delete it whenever convenient. |
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #34 (prepared, not yet built)
+## Build #35 (prepared, not yet built)
 
 Each change is its own commit, so each can be measured apart.
+
+**Changes:**
+- **The corner map's first-use pause (0.57-0.60 s, a few seconds after every load; #31 had it too).** #34's timing
+  showed the world map picture arrives at once (its thread ended 0 ms after it said it was done, joined in 0.0 ms,
+  handed over in 0.0 ms) and the whole pause is the corner map's first drawing with it: 570-589 ms. Strongly suspected,
+  from the code: that drawing works out each place's marker size (how many exterior cells carry the place's name), each
+  place compared with every cell, both names lower-cased again each time: some hundreds by some thousands. Now the
+  exterior cells' names are counted once and each place looks its own up (`mwgui/maplabels.hpp`): the same counts by
+  construction (the same lower-casing and the same comparison either way), for any cells a plugin or mod adds.
+  `tools/test/maplabels_check.py` (in CI) compares the two over awkward names (case, empty names, interiors of the same
+  name, the same place twice, spaces, apostrophes, accented bytes, a mod's cells after the game's) and 300 made-up
+  worlds up to Morrowind's size: every count the same; three deliberately broken versions are caught. Logs `map: the
+  places' marker sizes worked out in T ms (P places, C cells, O of them outdoors)`; the `mapcheck` file checks it on the
+  Vita (see the table). If the pause stays, this line and `map: the minimap's first drawing with the picture N ms` say
+  whether it was this.
+- **Posing measured (measurement only).** Posing is two jobs (`actorAnimate`, now `actorAdvance` and `actorPoseBones`,
+  the same code moved, called in the same order): the clock (what plays and how far in, loops, idles picked, walking pace,
+  blinking, the torch's arm, the legs under a blow; footsteps, creatures' noises, deaths, scripts and the AI read it)
+  and the bones for it (only drawing, spells' effects on a bone and the tests read them). `profile poses a frame` adds
+  each group's `clock` and `bones` microseconds a pose; a new `profile poses:` line gives the Motion setting and its
+  rates, and how many people and creatures came into view each second and how old their bones were then.
+- **`offscreenposes` (a test to try, off unless the file is there).** With the file, the bones of those not drawn the
+  frame before are left behind their clock, which moves on exactly as ever, and worked out again 4 times a second; the
+  renderer brings them up to the clock before its view test for anyone near the view (a box grown 256 units, past what a
+  body moves in a quarter of a second, and no hill test), and before drawing; a spell's effect on a bone and a creature's
+  sprays bring them up first too. So nobody is drawn on an older pose, and the clocks (and with them everything the
+  game does) are as without it. Once a second each, someone left out is checked by bringing their bones up anyway: if
+  they would have been drawn they are, and it is counted (none expected). Without the file nothing changes.
+  `tools/test/posecheck.py` (in CI) runs the game's own animation code on made-up skeletons and 24 actors through 6000
+  frames of random events (scripts' PlayGroup and LoopGroup, groups waiting, walking at changing speeds, a blow while
+  walking, torches, deaths, idles, the head turning, long frames), once posing as before and once leaving the bones
+  behind as `offscreenposes` does: 144,000 clocks and 48,000 reads of the bones, the same bit for bit. Three deliberately
+  broken versions are caught (a reader not bringing the bones up, the bones changing the clock, the clock reading the
+  bones).
+
+**To test:** first the ordinary runs without `offscreenposes`: the ring route twice at 40 and twice at 60 from save_009,
+for a clean comparison with #34. Then one run at 40 with `offscreenposes` (create it before starting, delete it right
+after), watching for anyone missing, popping in late or in a wrong pose: turning quickly in a crowd, round building
+corners, creatures coming over a hill or out of the distance. One run with `mapcheck` (any time; one load outdoors is
+enough). Compare (`--compare`): the worst "draw hud" slow frame (#34: 583-590 ms at 40), `map: marker sizes ms`, the
+posing's clock and bones, and with `offscreenposes` the posing's ms, `offscreenposes: left out wrongly` and `brought up
+after the view test` (both 0 expected).
+
+**Expected, not measured:** the map pause gone (a few ms instead of ~0.6 s). With `offscreenposes`, about 1.5 ms less a
+frame at 40 and about 1 at 60 (the bones of those out of view were ~2 ms at 40 in #34); the `profile poses` lines will
+say.
+
+## Build #34 (tested on the Vita)
+
+Tested: the ring route from save_009, twice at 40 and twice at 60, and once at 40 with `fightcheck`; and #31's VPK once
+at 40 on the same save and route, the same day. All six runs ended cleanly.
+
+**Confirmed (#33's runs against #34's, `--compare`):**
+
+| | 40: #33 | 40: #34 | 60: #33 | 60: #34 |
+|---|---|---|---|---|
+| fps (mean) | 36.5, 37.0 | 38.1, 38.1 | 50.2, 49.8 | 53.7, 54.0 |
+| seconds under 30 fps | 23, 23 | 11, 9 | 7, 7 | 3, 3 |
+| update ms a frame | 15.28, 14.99 | 11.85, 12.24 | 13.38, 13.44 | 10.60, 10.42 |
+| AI ms a frame | 4.76, 4.66 | 1.56, 1.63 | 4.72, 4.78 | 1.56, 1.59 |
+| slow frames, p95 ms | 68.9, 54.6 | 38.7, 39.9 | 69.4, 66.7 | 71.9, 233.4 (few slow frames: the load's first frame counts) |
+| paced: late frames | 915, 874 | 459, 501 | - | - |
+| view drawn % (60 adapts) | - | - | 122, 123 | 212, 181 |
+| first frame after the load ms | 2498, 2594 | 194, 233 | 2595, 2603 | 240, 233 |
+| worst "draw hud" slow frame ms | 662, 687 | 590, 583 | 676, 665 | 604, 581 |
+
+- **The attack on sight's shortcut:** the AI from ~4.7 to ~1.6 ms a frame on both settings, more than the 2-3 ms
+  estimated; at 60 the view drew much farther with the time freed. Every person on the route was answered without the
+  disposition (none there has a Fight high enough to need it); creatures, whose sum has no disposition, take the full
+  sum as before. The `fightcheck` run: 134,430 shortcuts worked out in full as well, 0 disagreed.
+- **The first frame after a load:** from ~2.5 s to ~0.2 s. Every run: `8 pieces taken from the read-ahead, 0 read now;
+  waited 0 ms`. Most of what is left is the scripts' first run (~0.16 s).
+- **The world map picture's hand-over:** `ended 0 ms after that ... the join 0.0 ms, handed over in 0.0 ms` in every
+  run, and `the minimap's first drawing with the picture 570-589 ms`. The suspected cause (waiting for the thread) is
+  **disproved**; the pause is in that drawing (see #35).
+- **Who the posing is for, at 40:** people on screen 0.34-0.36 ms a frame, people out of view 1.08-1.13, creatures on
+  screen 0.08-0.09, creatures out of view 0.89-1.03: about 80 % for those not drawn. Out of view, people and creatures
+  were posed ~0.75 times a frame each (~30 a second).
+
+**#31 again, the same day (40, one run):** update 14.95 ms a frame (#31's first test, 13.92; #32's, 15.31; #33's, 15.28
+and 14.99), AI 4.59, fps 37.0, 19 s under 30, first frame 2648 ms, worst "draw hud" 600 ms (the map's pause was there
+in #31 too).
+
+**Suspected, not proven:** the same #31 build was ~1 ms a frame slower than when first tested, and within ~0.3 ms of
+#33, so most of the "posing slowdown since #32" seems to come from something other than the code (one run each; what
+differed is not known). The ~0.3 ms left is within the runs' spread.
+
+**Still open:** the map's first-use pause (#35's change); the scripts' first run after a load (~0.16 s); whether the
+arms looked right from the first frame (not checked by eye this round); a person with a Fight high enough to need the
+full sum wasn't met on the route (the PC check covers it); why those out of view are posed ~30 times a second (#35's
+`profile poses:` line gives the Motion setting).
+
+### What #34 changed
 
 **Changes:**
 - **The water diagnostics removed.** #32's far-water counting (`water:`) and `showfar` look, and #33's hill counting
@@ -135,14 +230,6 @@ Each change is its own commit, so each can be measured apart.
 - **Who the posing is for (measurement only).** Each second: `profile poses a frame: people on screen N near, P poses
   T ms (U us each); people out of view ...; creatures on screen ...; creatures out of view ...` (on screen: drawn the
   frame before). Nothing about who is posed or how often changes.
-
-**To test:** the ring route on both settings, twice each, from the same save as #33. In one extra run, the `fightcheck`
-file (create it before starting, delete it after). Compare with #33's logs (`--compare`): the attack check's share of
-the AI, the first frame after the load (#33: 2498-2594 ms at 40), the worst "draw hud" slow frame (#33: 662-687 ms), and
-by eye the end of the loading screen and the first seconds after it.
-
-**Still open:** #32's posing slowdown (~1 ms a frame since #32). #34's pose counts show who it is spent on; the #31 VPK
-on the same save and route is still the test of whether it began in #32.
 
 ## Build #33 (tested on the Vita)
 

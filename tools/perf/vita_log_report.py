@@ -56,6 +56,10 @@ def report(path):
     fight, fight_check, fight_disagree, fight_check_on = [0, 0, 0, 0], [0, 0], [], False
     first_frames, readahead, map_lines, hud_slow = [], [], [], []
     pose_groups, after_frame0 = defaultdict(list), False
+    # (#35's: the posing's clock and bones, the Motion setting, those coming into view; offscreenposes' counts; the map's
+    # marker sizes and the mapcheck)
+    pose_split, motion, came, offscreen, offscreen_on = [], Counter(), [0, 0, 0, 0.0], [0] * 7, False
+    map_sizes, map_check, map_check_on = [], [0, 0], False
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -84,6 +88,39 @@ def report(path):
             readahead.append(s[len("viewmodel: "):])
         if s.startswith("map: the world map picture in") or s.startswith("map: the minimap's first drawing"):
             map_lines.append(s[len("map: "):])
+        if s.startswith("map: the places' marker sizes worked out in"):
+            map_lines.append(s[len("map: "):])
+            mm = re.search(r"worked out in ([\d.]+) ms", s)
+            if mm:
+                map_sizes.append(float(mm[1]))
+        if s.startswith("diagnostic: the map's marker sizes checked"):
+            map_check_on = True
+        if s.startswith("mapcheck: ") and " places compared " in s:
+            mm = re.search(r"mapcheck: (\d+) places compared", s)
+            map_check[0] += int(mm[1]) if mm else 0
+        elif s.startswith("mapcheck: DIFFERENT"):
+            map_check[1] += 1
+        if s.startswith("diagnostic: the bones of those out of view left behind"):
+            offscreen_on = True
+        if s.startswith("offscreenposes: "):
+            mm = re.search(r"left behind (\d+) times, worked out again a quarter of a second on (\d+) times; brought up to the "
+                           r"clock (\d+) times before the view test, (\d+) after it \(none expected\), (\d+) for effects; (\d+) "
+                           r"checked for being left out wrongly, (\d+) were", s)
+            if mm:
+                for i in range(7):
+                    offscreen[i] += int(mm[i + 1])
+        if s.startswith("profile poses: motion setting"):
+            mm = re.match(r"profile poses: motion setting (\d+) \(([\d., and]+) a second", s)
+            if mm:
+                motion[f"{mm[1]} ({mm[2]})"] += 1
+            mm = re.search(r"came into view (\d+) times \((\d+) not posed by the world yet\), their bones ([\d.]+) ms old on "
+                           r"average \(most (\d+) ms\), (\d+) of them from before that frame", s)
+            if mm:
+                came[0] += int(mm[1])
+                posed = int(mm[1]) - int(mm[2])
+                came[1] += posed
+                came[2] += int(mm[5])
+                came[3] += float(mm[3]) * posed
         # (the first frame after a load: its slow frame line, when it was one)
         if s.startswith("frame 0: begin"):
             after_frame0 = True
@@ -103,6 +140,10 @@ def report(path):
             for name, near, poses, ms in re.findall(r"(people on screen|people out of view|creatures on screen|creatures out of"
                                                     r" view) ([\d.]+) near, ([\d.]+) poses ([\d.]+) ms", s):
                 pose_groups[name].append((float(near), float(poses), float(ms)))
+            split = re.findall(r"([\d.]+) poses [\d.]+ ms \([\d.]+ us each: clock ([\d.]+), bones ([\d.]+)\)", s)
+            if split:
+                pose_split.append((sum(float(p) * float(c) for p, c, _ in split) / 1000,
+                                   sum(float(p) * float(b) for p, _, b in split) / 1000))
         if s.startswith("threads: ") and "given no C library state" in s:
             mm = re.search(r"threads: (\d+) made.*?, (\d+) given", s)
             if mm:
@@ -384,6 +425,22 @@ def report(path):
         out.append("posing a frame, by whom (mean): " + "; ".join(
             f"{k} {st.mean(x[0] for x in v):.1f} near, {st.mean(x[1] for x in v):.1f} poses, {st.mean(x[2] for x in v):.2f} ms"
             for k, v in pose_groups.items()))
+    # (#35's)
+    if pose_split:
+        out.append(f"posing a frame, its clock {st.mean(c for c, _ in pose_split):.2f} ms and its bones "
+                   f"{st.mean(b for _, b in pose_split):.2f} ms (mean)")
+    if motion:
+        out.append("motion setting (posing rates a second): " + ", ".join(k for k, _ in motion.most_common()))
+    if came[0]:
+        out.append(f"came into view: {came[0]} times, {came[2]} of them with bones from before that frame; their bones "
+                   f"{came[3] / max(1, came[1]):.0f} ms old on average")
+    if offscreen_on:
+        o = offscreen
+        out.append(f"offscreenposes on: bones left behind {o[0]} times, worked out again {o[1]}; brought up to the clock {o[2]} "
+                   f"before the view test, {o[3]} after it (none expected), {o[4]} for effects; {o[5]} checked for being left "
+                   f"out wrongly, {o[6]} were (none expected)")
+    if map_check_on:
+        out.append(f"mapcheck on: {map_check[0]} places compared with the way before #35, {map_check[1]} different")
     if icons_line:
         out.append(f"icon pages: {icons_line}")
     out.extend(placed_lines)
@@ -434,6 +491,15 @@ def report(path):
         **{f"poses: {k} ms": round(st.mean(x[2] for x in v), 2) if v else None
            for k, v in ((k, pose_groups.get(k)) for k in ("people on screen", "people out of view", "creatures on screen",
                                                            "creatures out of view"))},
+        "conditions: motion setting": ", ".join(k for k, _ in motion.most_common()) or None,
+        "conditions: offscreenposes": ("on" if offscreen_on else "off") if motion else None,
+        "poses: clock ms a frame": round(st.mean(c for c, _ in pose_split), 2) if pose_split else None,
+        "poses: bones ms a frame": round(st.mean(b for _, b in pose_split), 2) if pose_split else None,
+        "came into view: bones from before that frame %": round(100 * came[2] / came[1]) if came[1] else None,
+        "offscreenposes: left out wrongly": offscreen[6] if offscreen_on else None,
+        "offscreenposes: brought up after the view test": offscreen[3] if offscreen_on else None,
+        "map: marker sizes ms": round(max(map_sizes), 1) if map_sizes else None,
+        "mapcheck: differences": map_check[1] if map_check_on else None,
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,
