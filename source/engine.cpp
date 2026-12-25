@@ -141,6 +141,12 @@ bool Engine::prepare()
 		g_showFar = stat("ux0:data/vitawind/showfar", &st) == 0;
 		if (g_showFar)
 			logf("diagnostic: far cells shown reddish, the distant land greenish (showfar)");
+		// (#33: the distant land drawn whatever the hill test says, to see whether the water patches go;
+		// ux0:data/vitawind/nohills present)
+		extern bool g_noHillsDistant;
+		g_noHillsDistant = stat("ux0:data/vitawind/nohills", &st) == 0;
+		if (g_noHillsDistant)
+			logf("diagnostic: the distant land drawn without its hill test (nohills): more of it drawn, a little slower");
 	}
 	gammaInit();
 	// The cells' collision and all a cell's read builds in an arena of their own, set aside while the heap is still whole
@@ -1065,6 +1071,16 @@ bool Engine::frame()
 			}
 			g_farWaterFrames = g_farWaterLeftOut = g_farWaterLeftOutFrames = 0;
 			g_farWaterFarthest = 0.0f;
+		}
+		{
+			extern int g_hillHidden, g_hillHiddenWithObjects, g_hillHiddenSea, g_hillFrames, g_hillFramesHiding;
+			extern bool g_noHillsDistant;
+			if (g_hillFrames > 0)
+				logf("hills: distant squares behind a hill %.1f a frame (in %d of %d frames), %.1f of them with their big "
+					"objects in sight, %.1f at the sea's level%s", (float)g_hillHidden / g_hillFrames, g_hillFramesHiding,
+					g_hillFrames, (float)g_hillHiddenWithObjects / g_hillFrames, (float)g_hillHiddenSea / g_hillFrames,
+					g_noHillsDistant ? " (nohills: drawn all the same)" : "");
+			g_hillHidden = g_hillHiddenWithObjects = g_hillHiddenSea = g_hillFrames = g_hillFramesHiding = 0;
 		}
 		secDraws = secTris = 0;
 		g_profActorsMs = g_profWorldMs = 0.0f;

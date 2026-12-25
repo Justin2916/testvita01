@@ -24,6 +24,12 @@ int g_distantSwaps = 0, g_distantPartFrames = 0, g_distantFrames = 0;
 int g_farWaterFrames = 0, g_farWaterLeftOut = 0, g_farWaterLeftOutFrames = 0;
 float g_farWaterFarthest = 0.0f, g_farWaterNear = 0.0f;
 bool g_showFar = false;
+// The distant land's hill test (#33, the water patches: #32's showfar had every wrong patch in the distant land's colour).
+// Counted each frame: the distant squares whose ground the test hid, those of them whose big objects were still drawn,
+// and those that lie at the sea's level (their ground no higher than the water); g_noHillsDistant
+// (ux0:data/vitawind/nohills, engine.cpp) turns the test off for the distant land alone, to see whether the patches go
+int g_hillHidden = 0, g_hillHiddenWithObjects = 0, g_hillHiddenSea = 0, g_hillFrames = 0, g_hillFramesHiding = 0;
+bool g_noHillsDistant = false;
 static const float kFarTint[3] = { 1.0f, 0.5f, 0.5f }, kDistantTint[3] = { 0.5f, 1.0f, 0.5f };
 
 // (a cell's water: the converter's one flat blended quad a chunk, its texture sliding; a waterfall isn't flat)
@@ -1391,24 +1397,45 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 		}
 		if (g_showFar)
 			setTint(kDistantTint);
+		int hidden = 0;
 		for (auto& d : distantCells())
 		{
 			int ci = w.gridCell(d.gx, d.gy);
 			if (ci >= 0 && (w.cells[ci].live || (w.cells[ci].far && !w.sceneryHidden
 				&& std::find(sceneryShown.begin(), sceneryShown.end(), ci) != sceneryShown.end())))
 				continue;
-			if (boxVisible(far, d.batch.bmin, d.batch.bmax, horizonEnd + 500.0f) && !horizonHides(d.batch.bmin, d.batch.bmax))
+			bool groundHidden = false;
+			if (boxVisible(far, d.batch.bmin, d.batch.bmax, horizonEnd + 500.0f))
 			{
-				drawBatchTex(nullptr, d.batch, DRAW_WORLD, time);
-				draws++;
+				// (the test asked as before, counted; with nohills not obeyed)
+				groundHidden = horizonHides(d.batch.bmin, d.batch.bmax);
+				if (!groundHidden || g_noHillsDistant)
+				{
+					drawBatchTex(nullptr, d.batch, DRAW_WORLD, time);
+					draws++;
+				}
 			}
-			if (d.statics.numIndices && boxVisible(far, d.statics.bmin, d.statics.bmax, horizonEnd + 500.0f)
-				&& !horizonHides(d.statics.bmin, d.statics.bmax))
+			// (objectsShown: as the test has it, nohills or not, so the counts mean the same either way)
+			bool objectsShown = false;
+			if (d.statics.numIndices && boxVisible(far, d.statics.bmin, d.statics.bmax, horizonEnd + 500.0f))
 			{
-				drawBatchTex(nullptr, d.statics, DRAW_WORLD, time);
-				draws++;
+				objectsShown = !horizonHides(d.statics.bmin, d.statics.bmax);
+				if (objectsShown || g_noHillsDistant)
+				{
+					drawBatchTex(nullptr, d.statics, DRAW_WORLD, time);
+					draws++;
+				}
+			}
+			if (groundHidden)
+			{
+				hidden++;
+				g_hillHiddenWithObjects += objectsShown;
+				g_hillHiddenSea += d.batch.bmax[2] <= 1.0f;
 			}
 		}
+		g_hillHidden += hidden;
+		g_hillFrames++;
+		g_hillFramesHiding += hidden > 0;
 		if (g_showFar)
 			setTint(worldTint());
 		if (horizon)
