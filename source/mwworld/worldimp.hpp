@@ -70,8 +70,6 @@ struct World
 	void freeScenery(int keepRadius);  // those farther than that many cells from the player's (-1: all)
 	TextureCache textures;
 	struct StreamJob* streamJob = nullptr;   // an exterior cell loading on the streaming thread
-	bool viewLoading = false;                // outdoors, the cells in view still coming in (streamExterior): other reads wait
-	bool sceneryOwed = false;                // (its last look found a cell past the nine still to read)
 	bool streamPaused = false;               // tests (STREAM:off): no neighbour streams in; the player's own cell still loads
 	bool streamThreaded = false;             // a cell has streamed in on a thread (the console, the emulator; never the PC build)
 	// Where the player is heading outdoors (units a second, eased) and where the feet were when streaming last looked:

@@ -269,7 +269,6 @@ bool Engine::prepare()
 			session->vm.load(session->w);
 			session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
 			logf("heap: + view model %d KB", mallinfo().uordblks / 1024);
-			uiHoldBackgroundReads(true);          // (the icon pages wait for the cells in view: widgets.cpp)
 			uiLoadTheme(dataDir, session->w.game.ui);
 			logf("heap: + ui theme %d KB", mallinfo().uordblks / 1024);
 			g_splashes = session->w.game.art.splash;
@@ -332,7 +331,6 @@ bool Engine::retryFromTitle(bool& loadedOut)
 		{
 			session->vm.load(session->w);
 			session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
-			uiHoldBackgroundReads(true);          // (the icon pages wait for the cells in view: widgets.cpp)
 			uiLoadTheme(dataDir, session->w.game.ui);
 			g_splashes = session->w.game.art.splash;
 		}
@@ -527,7 +525,6 @@ bool Engine::frame()
 			{
 				session->vm.load(session->w);
 				session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
-				uiHoldBackgroundReads(true);          // (the icon pages wait for the cells in view: widgets.cpp)
 				uiLoadTheme(dataDir, session->w.game.ui);
 		g_splashes = session->w.game.art.splash;
 			}
