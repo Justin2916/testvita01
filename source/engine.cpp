@@ -142,6 +142,12 @@ bool Engine::prepare()
 		g_fightCheck = stat("ux0:data/vitawind/fightcheck", &st) == 0;
 		if (g_fightCheck)
 			logf("diagnostic: the attack on sight's shortcut checked against the full sum (fightcheck): no faster than #33");
+		// (#35: the corner map's marker sizes worked out the way before #35 too, ux0:data/vitawind/mapcheck present: that
+		// run keeps the pause after a load)
+		extern bool g_mapCheck;
+		g_mapCheck = stat("ux0:data/vitawind/mapcheck", &st) == 0;
+		if (g_mapCheck)
+			logf("diagnostic: the map's marker sizes checked against the way before #35 (mapcheck): the pause after a load stays");
 	}
 	gammaInit();
 	// The cells' collision and all a cell's read builds in an arena of their own, set aside while the heap is still whole

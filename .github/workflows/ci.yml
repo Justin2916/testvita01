@@ -74,6 +74,7 @@ jobs:
       - run: pip install -r requirements.txt ziglang==0.16.0
       - run: python tools/test/native/build.py
       - run: python tools/test/fightterm_check.py
+      - run: python tools/test/maplabels_check.py
 
   vita-build:
     runs-on: ubuntu-latest

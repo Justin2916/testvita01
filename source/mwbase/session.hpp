@@ -53,6 +53,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool drawLocalFog(float ox, float oy, float picture);
 	float frameDt = 1.0f / 30.0f;     // this frame's time, menus open or not (main.cpp; the map's D-pad panning)
 	bool ensureMapTile(int i);
+	void countMapLabelCells();                // the places' marker sizes (mapLabelCells), mapwindow.cpp
 	void freeMapTiles();
 	void updateLocalMap();            // inside a frame, before the screens are drawn
 	bool ensureMapTexture(bool wait = true);   // wait: read it now; else on a thread, false until it's in

@@ -10,6 +10,47 @@
 #include "mwgui/windowmanagerimp.hpp"
 #include "mwrender/screenshotmanager.hpp"
 #include "mwbase/session.hpp"
+#include "mwgui/maplabels.hpp"
+
+// Each place's marker size: how many exterior cells carry its name (mwgui/maplabels.hpp: counted once, no longer each
+// place against each cell, ~0.6 s of the Vita's in the corner map's first drawing after every load). With
+// ux0:data/vitawind/mapcheck present (g_mapCheck) the count before #35 is worked out too and any difference logged (the
+// old one used for it): that run still has the old pause
+bool g_mapCheck = false;
+
+static std::string lowerForMap(const std::string& s)
+{
+	return lower(s);
+}
+
+void Session::countMapLabelCells()
+{
+	const MapDef& m = w.game.map;
+	const u64 t0 = sysTick();
+	mapLabelCells = mapLabelCellCounts(m.labels, w.game.cells, lowerForMap);
+	const float ms = (sysTick() - t0) * 1000.0f / kSysTickHz;
+	unsigned outdoor = 0;
+	for (const auto& c : w.game.cells)
+		outdoor += !c.interior;
+	logf("map: the places' marker sizes worked out in %.1f ms (%u places, %u cells, %u of them outdoors)", ms,
+		(unsigned)m.labels.size(), (unsigned)w.game.cells.size(), outdoor);
+	if (!g_mapCheck)
+		return;
+	const u64 t1 = sysTick();
+	const std::vector<int> before = mapLabelCellCountsBefore35(m.labels, w.game.cells, lowerForMap);
+	const float msBefore = (sysTick() - t1) * 1000.0f / kSysTickHz;
+	unsigned differ = 0;
+	for (size_t k = 0; k < m.labels.size(); k++)
+		if (before[k] != mapLabelCells[k])
+		{
+			if (++differ <= 20)
+				logf("mapcheck: DIFFERENT for \"%s\": %d cells counted, %d the way before #35 (that one used)",
+					m.labels[k].text.c_str(), mapLabelCells[k], before[k]);
+			mapLabelCells[k] = before[k];
+		}
+	logf("mapcheck: %u places compared with the way before #35 (%.1f ms that way): %s", (unsigned)m.labels.size(),
+		msBefore, differ ? "DIFFERENCES, see the mapcheck lines" : "all the same");
+}
 
 bool Session::ensureMapTexture(bool wait)
 {
@@ -579,12 +620,7 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 			// named place, the bigger the more cells it covers; its name under the mouse). The minimap shows them too
 			{
 			if (mapLabelCells.size() != m.labels.size())
-			{
-				mapLabelCells.assign(m.labels.size(), 0);
-				for (size_t k = 0; k < m.labels.size(); k++)
-					for (auto& c : w.game.cells)
-						mapLabelCells[k] += !c.interior && lower(c.name) == lower(m.labels[k].text);
-			}
+				countMapLabelCells();
 			for (size_t k = 0; k < m.labels.size(); k++)
 			{
 				const MapLabel& l = m.labels[k];
