@@ -1088,6 +1088,24 @@ static void moverBoxes(const Ref& ref, const DoorMesh& mesh, std::vector<Collisi
 u64 g_worldPartUs[WORLD_PART_COUNT] = {};
 u32 g_worldPoses = 0, g_worldPosedActors = 0;
 PoseGroupCounts g_poseGroups[POSE_GROUP_COUNT];
+ViewEntryCounts g_viewEntries;
+
+// One posing (#35: actorAnimate's two halves timed apart, for the counts; the same calls in the same order as before)
+static void poseTimed(ActorSet& set, Actor& a, float dt, u32 frame, PoseGroupCounts& group, u64& poseUs)
+{
+	const u64 p0 = sysTick();
+	actorAdvance(set, a, dt);
+	const u64 p1 = sysTick();
+	actorPoseBones(set, a);
+	const u64 p2 = sysTick();
+	a.bonesFrame = frame;
+	a.bonesMs = (u32)sysTimeMs();
+	poseUs += p2 - p0;
+	group.poses++;
+	group.us += p2 - p0;
+	group.clockUs += p1 - p0;
+	group.bonesUs += p2 - p1;
+}
 
 void World::update(float dt)
 {
@@ -1190,12 +1208,7 @@ void World::update(float dt)
 				if (a.poseDue + 1e-4f >= interval)
 				{
 					a.poseDue = fminf(a.poseDue - interval, interval);
-					const u64 p0 = sysTick();
-					actorAnimate(l->actors, a, a.pendingDt);
-					const u64 took = sysTick() - p0;
-					poseUs += took;
-					group.poses++;
-					group.us += took;
+					poseTimed(l->actors, a, a.pendingDt, frame, group, poseUs);
 					g_worldPoses++;
 					a.pendingDt = 0.0f;
 					a.poses++;
@@ -1207,12 +1220,7 @@ void World::update(float dt)
 			u32 every = a.skinned ? actorSkinEvery(d2) : actorPoseEvery(d2);
 			if ((frame + k) % every == 0)
 			{
-				const u64 p0 = sysTick();
-				actorAnimate(l->actors, a, a.pendingDt);
-				const u64 took = sysTick() - p0;
-				poseUs += took;
-				group.poses++;
-				group.us += took;
+				poseTimed(l->actors, a, a.pendingDt, frame, group, poseUs);
 				g_worldPoses++;
 				a.pendingDt = 0.0f;
 				a.poses++;

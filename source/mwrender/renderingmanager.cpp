@@ -1459,6 +1459,20 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 				float bmax[3] = { a.place[3] + side, a.place[7] + side, a.place[11] + fmaxf(150.0f, reach) };
 				if (!boxVisible(fr, bmin, bmax) || dist2 > maxDist * maxDist || (hills && horizonHides(bmin, bmax)))
 					continue;
+				// (#35's counts only: one drawn that wasn't the frame before, its bones' age)
+				if (a.drawnFrame + 1 < w.frame)
+				{
+					g_viewEntries.came++;
+					if (!a.bonesFrame)
+						g_viewEntries.unposed++;     // (posed when it was made, not yet by the world's update)
+					else
+					{
+						const unsigned ms = (unsigned)((u32)sysTimeMs() - a.bonesMs);
+						g_viewEntries.notThisFrame += a.bonesFrame != w.frame;
+						g_viewEntries.ageMs += ms;
+						g_viewEntries.maxMs = std::max(g_viewEntries.maxMs, ms);
+					}
+				}
 				a.drawnFrame = w.frame;           // (#34's pose counts only)
 				// Re-skinned for each new pose: World::update poses those with skins on the re-skin cadence (often up close,
 				// less often the smaller they are on screen). A pose held for a side-by-side shot (the test driver's POSE)

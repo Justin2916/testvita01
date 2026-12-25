@@ -12,8 +12,17 @@ struct PoseGroupCounts
 {
 	unsigned near = 0, poses = 0;
 	unsigned long long us = 0;
+	unsigned long long clockUs = 0, bonesUs = 0;     // (#35: us split, the animation's clock and the bones for it)
 };
 extern PoseGroupCounts g_poseGroups[POSE_GROUP_COUNT];
+// (#35, measurement only: the actors the renderer draws that it didn't draw the frame before, and how old their bones
+// were then: frames and ms since the world update last worked them out. Logged each second with the poses)
+struct ViewEntryCounts
+{
+	unsigned came = 0, unposed = 0, notThisFrame = 0, maxMs = 0;
+	unsigned long long ageMs = 0;
+};
+extern ViewEntryCounts g_viewEntries;
 
 #include <algorithm>
 #include <functional>

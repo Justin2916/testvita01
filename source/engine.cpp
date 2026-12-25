@@ -1033,12 +1033,22 @@ bool Engine::frame()
 			{
 				const PoseGroupCounts& c = g_poseGroups[g];
 				char part[128];
-				snprintf(part, sizeof(part), "%s%s %.1f near, %.1f poses %.2f ms (%.0f us each)", g ? "; " : "", kGroups[g],
-					c.near / f, c.poses / f, c.us / 1000.0f / f, c.poses ? (float)c.us / c.poses : 0.0f);
+				snprintf(part, sizeof(part), "%s%s %.1f near, %.1f poses %.2f ms (%.0f us each: clock %.0f, bones %.0f)", g ? "; " : "",
+					kGroups[g], c.near / f, c.poses / f, c.us / 1000.0f / f, c.poses ? (float)c.us / c.poses : 0.0f,
+					c.poses ? (float)c.clockUs / c.poses : 0.0f, c.poses ? (float)c.bonesUs / c.poses : 0.0f);
 				line += part;
 				g_poseGroups[g] = PoseGroupCounts();
 			}
 			logf("profile poses a frame: %s", line.c_str());
+			// (#35, measurement only: the Motion setting's posing rates, and those the renderer drew that it didn't the
+			// frame before: a second, their bones' age then, and how many had bones from an earlier frame than that one)
+			const ViewEntryCounts& v = g_viewEntries;
+			logf("profile poses: motion setting %d (%.0f, %.0f and %.0f a second: the %d most in view, the rest ahead, the rest); "
+				"came into view %u times (%u not posed by the world yet), their bones %.0f ms old on average (most %u ms), %u of "
+				"them from before that frame", g_picture.motion, g_profile.poseHz[0], g_profile.poseHz[1], g_profile.poseHz[2],
+				g_profile.poseFull, v.came, v.unposed, v.came > v.unposed ? (float)v.ageMs / (v.came - v.unposed) : 0.0f, v.maxMs,
+				v.notThisFrame);
+			g_viewEntries = ViewEntryCounts();
 		}
 		logf("profile other: screens %.2f controls %.2f scene %.2f aim %.2f viewmodel %.2f gravity %.2f effects %.2f ms",
 			pp[PROF_O_SCREENS] / frames, pp[PROF_O_CONTROLS] / frames, pp[PROF_O_SCENE] / frames, pp[PROF_O_AIM] / frames,

@@ -926,7 +926,31 @@ static void startQueued(ActorSet& set, Actor& a)
 		a.loopsLeft = a.queuedLoops;
 }
 
-void actorAnimate(ActorSet& set, Actor& a, float dt)
+// The skeleton's torch group and which bones are its left arm and its upper body (once a skeleton: the torch's arm and a
+// blow's upper body play on their own times)
+static void skeletonArmsFind(const Skeleton& sk)
+{
+	if (sk.torchGroup != -2)
+		return;
+	sk.torchGroup = -1;
+	for (size_t g = 0; g < sk.groups.size(); g++)
+		if (strncasecmp(sk.groups[g].name, "Torch", sizeof(sk.groups[g].name)) == 0)
+			sk.torchGroup = (int)g;
+	sk.leftArm.assign(sk.bones.size(), 0);
+	sk.upper.assign(sk.bones.size(), 0);
+	for (size_t i = 0; i < sk.bones.size(); i++)
+	{
+		sk.leftArm[i] = strcasecmp(sk.bones[i].name, "Bip01 L Clavicle") == 0
+			|| (sk.bones[i].parent >= 0 && sk.leftArm[sk.bones[i].parent]);
+		sk.upper[i] = strcasecmp(sk.bones[i].name, "Bip01 Spine1") == 0 || (sk.bones[i].parent >= 0 && sk.upper[sk.bones[i].parent]);
+	}
+}
+
+// The animation's clock (#35: on its own, from actorAnimate): the group played and how far into it, its loops and what
+// comes after it (a queued group, an idle picked), the walk's pace, blinking, the torch's arm and the legs under a blow.
+// Footsteps and creatures' noises (updateAnimationSounds), deaths, scripts' groups and the AI read this; nothing here
+// reads the bones
+void actorAdvance(ActorSet& set, Actor& a, float dt)
 {
 	if (a.frozen)
 		dt = 0.0f;
@@ -1010,21 +1034,7 @@ void actorAnimate(ActorSet& set, Actor& a, float dt)
 
 	// A torch held out: the left arm plays the Torch group over and over on its own time (OpenMW's character.cpp:
 	// playBlendedAnimation "torch", Priority_Torch, the left arm only: above weapons, blocks and knockdowns, below deaths)
-	if (sk.torchGroup == -2)
-	{
-		sk.torchGroup = -1;
-		for (size_t g = 0; g < sk.groups.size(); g++)
-			if (strncasecmp(sk.groups[g].name, "Torch", sizeof(sk.groups[g].name)) == 0)
-				sk.torchGroup = (int)g;
-		sk.leftArm.assign(sk.bones.size(), 0);
-		sk.upper.assign(sk.bones.size(), 0);
-		for (size_t i = 0; i < sk.bones.size(); i++)
-		{
-			sk.leftArm[i] = strcasecmp(sk.bones[i].name, "Bip01 L Clavicle") == 0
-				|| (sk.bones[i].parent >= 0 && sk.leftArm[sk.bones[i].parent]);
-			sk.upper[i] = strcasecmp(sk.bones[i].name, "Bip01 Spine1") == 0 || (sk.bones[i].parent >= 0 && sk.upper[sk.bones[i].parent]);
-		}
-	}
+	skeletonArmsFind(sk);
 	bool dying = !sk.groups.empty() && strncasecmp(sk.groups[a.group].name, "Death", 5) == 0;
 	const AnimGroup* torch = a.torchOut && sk.torchGroup >= 0 && !dying ? &sk.groups[sk.torchGroup] : nullptr;
 	if (torch)
@@ -1050,6 +1060,20 @@ void actorAnimate(ActorSet& set, Actor& a, float dt)
 		if (a.legTime >= legs->stop)
 			a.legTime = legs->start + fmodf(a.legTime - legs->start, fmaxf(0.01f, legs->stop - legs->start));
 	}
+}
+
+// The bones for the clock as it stands (#35: on its own, from actorAnimate): each bone's place from its track at the
+// clock's time (the legs' and the torch's arm at theirs), the head turned and tilted to the player. Only drawing reads
+// them (the actor's box for the view test and its skins, renderingmanager.cpp), with spells' effects on a bone
+// (effectmanager.cpp) and the tests; nothing here changes the clock
+void actorPoseBones(ActorSet& set, Actor& a)
+{
+	const Skeleton& sk = actorSkeleton(set, a.skeleton);
+	skeletonArmsFind(sk);
+	const bool dying = !sk.groups.empty() && strncasecmp(sk.groups[a.group].name, "Death", 5) == 0;
+	const AnimGroup* torch = a.torchOut && sk.torchGroup >= 0 && !dying ? &sk.groups[sk.torchGroup] : nullptr;
+	const AnimGroup* legs = a.legGroup >= 0 && a.legGroup < (int)sk.groups.size() && a.mode == ANIM_ONCE && !dying && !sk.upper.empty()
+		? &sk.groups[a.legGroup] : nullptr;
 	for (size_t i = 0; i < sk.bones.size(); i++)
 	{
 		const SkelBone& b = sk.bones[i];
@@ -1116,6 +1140,13 @@ void actorAnimate(ActorSet& set, Actor& a, float dt)
 		}
 	}
 	a.poseSerial++;
+}
+
+// Advances the animation and poses the skeleton: the clock, then the bones for it (as before #35, in one)
+void actorAnimate(ActorSet& set, Actor& a, float dt)
+{
+	actorAdvance(set, a, dt);
+	actorPoseBones(set, a);
 }
 
 float actorMorphWeight(const Actor& a)

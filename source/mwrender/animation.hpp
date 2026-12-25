@@ -146,6 +146,7 @@ struct Actor
 	float poseHz = 0.0f;
 	u32 poses = 0;                     // poses made (tests)
 	u32 drawnFrame = 0;                // World::frame when the renderer last drew it (#34's pose counts: on screen or not)
+	u32 bonesFrame = 0, bonesMs = 0;   // World::frame and sysTimeMs when World::update last worked out its bones (#35)
 	float fallFor = 0.0f;              // dead, world time its death has stood short of its end (World::update's check)
 	u32 groupStarts = 0;               // groups started (tests: a fighter flipping between running and standing)
 	int legGroup = -1;                 // a blow going while the actor walks on: the legs play this movement group on their own
@@ -238,6 +239,10 @@ void actorsFree(ActorSet& set);
 // Advances the idle animation and blinking, and poses the skeleton.
 bool sprayRises(const std::string& texName);   // a torch's fire or smoke quad, by its picture
 void actorAnimate(ActorSet& set, Actor& a, float dt);
+// actorAnimate's two halves (#35): the clock (what plays and how far in: the game reads it) and the bones for it (only
+// drawing and spells' effects on a bone read them)
+void actorAdvance(ActorSet& set, Actor& a, float dt);
+void actorPoseBones(ActorSet& set, Actor& a);
 // Rewrites animated vertex positions (skinned meshes, morphing heads). Call after C3D_FrameBegin.
 void actorDeform(ActorSet& set, Actor& a);
 // How rarely (in frames) an actor squared-distance-from-the-camera away is posed and re-skinned: the far ones less
