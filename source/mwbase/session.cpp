@@ -240,6 +240,7 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	// Outdoors: follow the player into other grid cells, loading one missing neighbour per frame
 	profAddOther(PROF_O_CONTROLS, t);
 	w.streamExterior(false);
+	uiHoldBackgroundReads(w.viewLoading);
 	w.retryMissingTextures(dt);
 	// (the responses a talk read back from the card go again once it is over)
 	if (!dlg.open)

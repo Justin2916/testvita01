@@ -286,36 +286,95 @@ static u32 themeColor(const char* key, u32 fallback)
 	return it != s_def.colors.end() ? it->second : fallback;
 }
 
-// The Vita's icon pages, read once by a thread of their own while the game starts: s_iconsIn[0 .. s_iconsRead) are done, and
-// the main thread takes them over as it draws (iconsTake). No thread (the PC build): each is read when first drawn
+// The Vita's icon pages, read once by a thread of their own while the game starts; the main thread takes each over as it
+// draws (iconsTake). No thread (the PC build): each is read when first drawn.
+// The cells in view come first (#33): #31's logs had the 9.5 MB of pages read in the first seconds of play, the cell
+// loader on the same card at a sixth of its own speed. While uiHoldBackgroundReads says so (a session's cells in view
+// still coming in, World::viewLoading), the thread reads only the pages something drew from (the HUD's weapon and
+// spell, a menu opened early), then the rest once the hold ends, or after 45 s whatever it says
 struct IconIn { C3D_Tex tex; bool ok = false; };
+static const int kIconPagesTracked = 64;
 static std::vector<IconIn> s_iconsIn;
 static std::vector<std::string> s_iconFiles;
-static std::atomic<int> s_iconsRead{ 0 };
+static std::atomic<u8> s_iconReady[kIconPagesTracked];  // (the thread's word that a page's s_iconsIn is done)
+static std::vector<bool> s_iconTaken;                    // (the main thread's: taken over, or given up)
+static std::atomic<int> s_iconsReadCount{ 0 };
+static int s_iconsTakenCount = 0;
+static std::atomic<u64> s_iconsWanted{ 0 };               // pages drawn from while not in (bits)
 static std::atomic<bool> s_iconsStop{ false };
+static std::atomic<bool> s_holdReads{ false };
 static SysThread* s_iconThread = nullptr;
-static int s_iconsTaken = 0;
+
+void uiHoldBackgroundReads(bool hold)
+{
+	s_holdReads.store(hold, std::memory_order_relaxed);
+}
 
 static void iconThread(void*)
 {
-	for (size_t i = 0; i < s_iconFiles.size() && !s_iconsStop; i++)
+	const int n = std::min((int)s_iconFiles.size(), kIconPagesTracked);
+	const u64 from = sysTimeMs();
+	std::vector<bool> read(n, false);
+	int done = 0, asked = 0;
+	u64 heldMs = 0;
+	bool wasHeld = false;
+	while (done < n && !s_iconsStop)
 	{
-		s_iconsIn[i].ok = loadTex(s_iconFiles[i], &s_iconsIn[i].tex, GPU_LINEAR);
-		s_iconsRead.store((int)i + 1, std::memory_order_release);
+		int pick = -1;
+		const u64 want = s_iconsWanted.load(std::memory_order_relaxed);
+		for (int i = 0; i < n && pick < 0; i++)
+			if (!read[i] && ((want >> i) & 1))
+				pick = i;
+		if (pick >= 0)
+			asked++;
+		else if (s_holdReads.load(std::memory_order_relaxed) && sysTimeMs() - from < 45000)
+		{
+			wasHeld = true;
+			sysSleepNs(50 * 1000 * 1000);
+			heldMs += 50;
+			continue;
+		}
+		else
+			for (int i = 0; i < n && pick < 0; i++)
+				if (!read[i])
+					pick = i;
+		s_iconsIn[pick].ok = loadTex(s_iconFiles[pick], &s_iconsIn[pick].tex, GPU_LINEAR);
+		read[pick] = true;
+		done++;
+		s_iconReady[pick].store(1, std::memory_order_release);
+		s_iconsReadCount.fetch_add(1, std::memory_order_release);
 	}
+	if (wasHeld)
+		logf("ui: icon pages: %d read, %d of them asked for first; the rest waited %llu ms for the cells in view", done, asked,
+			(unsigned long long)heldMs);
 }
 
 static void iconsTake()
 {
-	for (const int ready = s_iconsRead.load(std::memory_order_acquire); s_iconsTaken < ready; s_iconsTaken++)
+	if (s_iconsTakenCount == s_iconsReadCount.load(std::memory_order_acquire))
+		return;
+	for (size_t i = 0; i < s_iconTaken.size(); i++)
 	{
-		IconIn& in = s_iconsIn[s_iconsTaken];
-		IconPage& pg = s_iconPages[s_iconsTaken];
+		if (s_iconTaken[i] || !s_iconReady[i].load(std::memory_order_acquire))
+			continue;
+		s_iconTaken[i] = true;
+		s_iconsTakenCount++;
+		IconIn& in = s_iconsIn[i];
+		IconPage& pg = s_iconPages[i];
 		if (in.ok && !pg.loaded)
 			pg.tex = in.tex, pg.loaded = true;
 		else if (in.ok)
 			C3D_TexDelete(&in.tex);
 	}
+}
+
+// (a page the thread will still bring: true, and it is asked for first)
+static bool iconOnItsWay(int page)
+{
+	if (!s_iconThread || page >= (int)s_iconTaken.size() || s_iconTaken[page])
+		return false;
+	s_iconsWanted.fetch_or(1ull << page, std::memory_order_relaxed);
+	return true;
 }
 
 static void iconsStop()
@@ -336,8 +395,13 @@ static void iconsStart()
 	s_iconFiles.clear();
 	for (auto& p : s_def.iconPages)
 		s_iconFiles.push_back(s_dataDir + "/" + p.first);
+	if (s_iconFiles.size() > (size_t)kIconPagesTracked)
+		s_iconFiles.resize(kIconPagesTracked);          // (past it: read when first drawn, as without the thread)
 	s_iconsIn.assign(s_iconFiles.size(), IconIn());
-	s_iconsRead = 0, s_iconsTaken = 0, s_iconsStop = false;
+	s_iconTaken.assign(s_iconFiles.size(), false);
+	for (auto& r : s_iconReady)
+		r.store(0, std::memory_order_relaxed);
+	s_iconsReadCount = 0, s_iconsTakenCount = 0, s_iconsWanted = 0, s_iconsStop = false;
 	s_iconThread = sysThreadCreate(iconThread, nullptr, 96 * 1024, 4, CORE_AUDIO, "mw-icons");
 }
 
@@ -866,8 +930,8 @@ bool uiIcon(int icon, float x, float y, float size)
 	IconPage& pg = s_iconPages[page];
 	if (!pg.loaded)
 	{
-		if (s_iconThread && page >= s_iconsTaken)
-			return false;                 // (on its way)
+		if (iconOnItsWay(page))
+			return false;                 // (on its way: asked for first)
 		// (one that couldn't load, linear memory full, is tried again every 60 frames, 2 or 3 s: it stayed an icon-less box
 		// all session)
 		if (pg.failedAt && s_frame - pg.failedAt < 60)

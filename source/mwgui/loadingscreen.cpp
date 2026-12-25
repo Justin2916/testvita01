@@ -190,6 +190,7 @@ static void loadingProgress(const char* line)
 void loadStartupTheme(const char* dataDir)
 {
 	UiThemeDef t;
+	uiHoldBackgroundReads(false);          // (the title's icon pages: nothing to wait for)
 	if (gameLoadUiTheme((std::string(dataDir) + "/game.json").c_str(), t))
 		uiLoadTheme(dataDir, t);
 }

@@ -1205,7 +1205,10 @@ void World::streamExterior(bool all)
 {
 	MARK("streamExterior");
 	if (current < 0 || cells[current].interior)
+	{
+		viewLoading = false;
 		return;
+	}
 	// Walked into another grid cell?
 	int gx = (int)floorf(player.feet[0] / 8192.0f), gy = (int)floorf(player.feet[1] / 8192.0f);
 	int under = gridCell(gx, gy);
@@ -1334,13 +1337,25 @@ void World::streamExterior(bool all)
 				best = ci;
 			}
 		}
+	// (the cells in view still coming in: a neighbour missing or a read under way; with all nine in, those past them
+	// still owed at the last look, below. None wanted, or no room for them: nothing more comes, nothing waits)
+	if (best >= 0 || streamJob)
+		viewLoading = true;
+	else
+		viewLoading = g_profile.sceneryCells >= 2 && sceneryOwed;
 	if (best < 0)
 	{
 		streamWanted = -1;
-		// All nine in: the cells past them, to be seen, the nearest ahead first
+		// All nine in: the cells past them, to be seen, the nearest ahead first. (roomForScenery measures the heap:
+		// asked last, as often as before)
 		if (all || streamJob || freed || streamPaused || g_profile.sceneryCells < 2 || sysTimeMs() < streamRetryAt
-			|| time < sceneryRetryAt || !roomForScenery())
+			|| time < sceneryRetryAt)
 			return;
+		if (!roomForScenery())
+		{
+			viewLoading = sceneryOwed = false;
+			return;
+		}
 		for (int dy = -g_profile.sceneryCells; dy <= g_profile.sceneryCells; dy++)
 			for (int dx = -g_profile.sceneryCells; dx <= g_profile.sceneryCells; dx++)
 			{
@@ -1355,6 +1370,8 @@ void World::streamExterior(bool all)
 					best = ci;
 				}
 			}
+		sceneryOwed = best >= 0;
+		viewLoading = best >= 0;
 		if (best >= 0)
 			startStreamJob(*this, best, true);
 		return;

@@ -33,6 +33,9 @@ float uiStickScroll();
 void uiInit();
 // Morrowind's font, window frames and item icons from the converted data (see mwgui/uitheme.hpp)
 void uiLoadTheme(const char* dataDir, const UiThemeDef& def);
+// The Vita's icon pages wait (but for those drawn from) while hold is set: a session's cells in view still loading
+// (Session::update, from World::viewLoading). Set before a session's theme loads; off for the title's
+void uiHoldBackgroundReads(bool hold);
 void uiCheckTheme();          // monitor: the font's and frames' textures still hold what was loaded
 bool uiThemeIntact();         // ... and the same as a test check
 void uiFreeTheme();
