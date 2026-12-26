@@ -4,13 +4,16 @@
 #include "platform/gpumem.hpp"
 #include "platform/pad.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <sys/stat.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "platform/linear.hpp"
 #include "components/debug/debuglog.hpp"
@@ -109,8 +112,68 @@ static void sumDraw(const void* what, size_t n, float a, float b, float c, float
 	sumBytes(&e, sizeof(e));
 }
 
+// The buttons drawn this frame and the last (their labels: tests ask what a screen offers)
+static std::vector<std::string> s_buttons, s_lastButtons;
+
+// (#37) layoutcheck, a testing file (ux0:data/vitawind/layoutcheck; on the PC VITAWIND_LAYOUTCHECK=1): every piece of
+// text a frame draws is noted with the box it takes (its width, a line's height), and at the next frame's start two that
+// cross each other by more than a third of a line, or one past the screen's edge, are logged ("layoutcheck: ..."), each
+// once a session. A rough check: it can't see a frame, a picture or what scrolling hides. UI_QUALITY.md
+struct LayoutText { float x, y, w, h; std::string s; };
+static int s_layoutOn = 0;
+static std::vector<LayoutText> s_layoutTexts;
+static std::unordered_set<std::string> s_layoutTold;
+int g_layoutProblems = 0;                // (tests: EXPECT layoutproblems)
+
+static void layoutCheck()
+{
+	if (!s_layoutOn || s_layoutTexts.empty())
+		return;
+	auto box = [](const LayoutText& t) {
+		char b[64];
+		snprintf(b, sizeof(b), "at %.0f,%.0f %.0f x %.0f", t.x, t.y, t.w, t.h);
+		return std::string(b);
+	};
+	auto tell = [&](const std::string& key, const std::string& line) {
+		if (s_layoutTold.size() >= 400 || !s_layoutTold.insert(key).second)
+			return;
+		g_layoutProblems++;
+		std::string on;
+		for (size_t i = 0; i < s_buttons.size() && i < 4; i++)
+			on += (i ? ", " : "") + s_buttons[i];
+		logf("layoutcheck: %s%s%s", line.c_str(), on.empty() ? "" : "; this screen's buttons: ", on.c_str());
+	};
+	const size_t n = std::min<size_t>(s_layoutTexts.size(), 400);
+	for (size_t i = 0; i < n; i++)
+	{
+		const LayoutText& a = s_layoutTexts[i];
+		if (kOneScreen && (a.x < -1.0f || a.y < -1.0f || a.x + a.w > 961.0f || a.y + a.h > 545.0f))
+			tell("edge|" + a.s, "\"" + a.s.substr(0, 60) + "\" " + box(a) + " goes past the screen's edge (960 x 544)");
+		for (size_t j = i + 1; j < n; j++)
+		{
+			const LayoutText& b = s_layoutTexts[j];
+			const float ox = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x), oy = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+			if (ox <= 2.0f || oy <= std::min(a.h, b.h) / 3.0f)
+				continue;
+			// (the same words a few pixels apart: a shadow or an outline, drawn so)
+			if (a.s == b.s && fabsf(a.x - b.x) <= 4.0f && fabsf(a.y - b.y) <= 4.0f)
+				continue;
+			char by[48];
+			snprintf(by, sizeof(by), " by %.0f x %.0f", ox, oy);
+			tell(a.s + "|" + b.s, "\"" + a.s.substr(0, 60) + "\" " + box(a) + " and \"" + b.s.substr(0, 60) + "\" " + box(b) + " cross" + by);
+		}
+	}
+	s_layoutTexts.clear();
+}
+
 void uiInit()
 {
+	{
+		struct stat st;
+		s_layoutOn = stat("ux0:data/vitawind/layoutcheck", &st) == 0 || getenv("VITAWIND_LAYOUTCHECK") != nullptr;
+		if (s_layoutOn)
+			logf("layoutcheck: on: text over text and past the screen's edge are logged");
+	}
 	fontEnsureMapped();
 	s_buf = C2D_TextBufNew(8192);
 	s_lineFeed = fontGetInfo(nullptr)->lineFeed;
@@ -122,8 +185,6 @@ void uiExit()
 	C2D_TextBufDelete(s_buf);
 }
 
-// The buttons drawn this frame and the last (their labels: tests ask what a screen offers)
-static std::vector<std::string> s_buttons, s_lastButtons;
 
 const std::vector<std::string>& uiLastButtons()
 {
@@ -171,6 +232,7 @@ void uiBeginFrame(const UiInput& in)
 	keyRepeat();
 	s_frame++;
 	C2D_TextBufClear(s_buf);
+	layoutCheck();                       // (#37: the frame just drawn's, before its buttons go)
 	s_lastButtons.swap(s_buttons);
 	s_buttons.clear();
 }
@@ -660,6 +722,8 @@ void uiText(float x, float y, float scale, u32 color, const std::string& s)
 	if (s.empty())
 		return;
 	sumDraw(s.data(), s.size(), x, y, scale * s_textMult, 0.0f, color);
+	if (s_layoutOn && s_layoutTexts.size() < 400 && (color >> 24) > 0x20)
+		s_layoutTexts.push_back({ x, y, uiTextWidth(s, scale), uiLineHeight(scale), s });
 	if (s_fontOn)
 	{
 		float k = fontScale(scale);
@@ -711,6 +775,11 @@ void uiTextRight(float rx, float y, float scale, u32 color, const std::string& s
 
 void uiRect(float x, float y, float w, float h, u32 color)
 {
+	// (#37, layoutcheck: what an opaque box covers isn't seen, a question's box over the screen under it)
+	if (s_layoutOn && (color >> 24) >= 0xF0 && !s_layoutTexts.empty())
+		s_layoutTexts.erase(std::remove_if(s_layoutTexts.begin(), s_layoutTexts.end(), [&](const LayoutText& t) {
+			return t.x < x + w && t.x + t.w > x && t.y < y + h && t.y + t.h > y;
+		}), s_layoutTexts.end());
 	sumDraw("r", 1, x, y, w, h, color);
 	g_uiDraws++;
 	C2D_DrawRectSolid(x, y, 0.5f, w, h, color);

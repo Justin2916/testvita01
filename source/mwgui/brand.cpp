@@ -46,6 +46,8 @@ void plate(float x, float y, float w, float h, float a)
 	uiRect(x, y, w, h, fade(kNight, a));
 }
 
+static std::string fitted(const std::string& s, float scale, float room);
+
 bool choice(float x, float y, float w, float h, const std::string& label, const std::string& note, bool focused, bool enabled)
 {
 	if (focused)
@@ -62,8 +64,10 @@ bool choice(float x, float y, float w, float h, const std::string& label, const 
 	const float lh = uiLineHeight(scale), nh = note.empty() ? 0.0f : uiLineHeight(0.58f);
 	const float top = y + (h - lh - nh) / 2;
 	text(x + 20, top, scale, !enabled ? fade(kAsh, 0.55f) : focused ? kBone : kGold, label);
+	// (#37: cut to the choice's width with "..." after it. The title's Continue told the newest save's place in full, under
+	// New game and Load game beside it when the place's name was long: the interface preview's first catch, UI_QUALITY.md)
 	if (!note.empty())
-		text(x + 20, top + lh - 2, 0.58f, enabled ? kAsh : fade(kAsh, 0.55f), note);
+		text(x + 20, top + lh - 2, 0.58f, enabled ? kAsh : fade(kAsh, 0.55f), fitted(note, 0.58f, w - 28));
 	return enabled && uiHit(x, y, w, h);
 }
 

@@ -81,6 +81,7 @@ jobs:
       - run: python tools/test/actordata_check.py
       - run: python tools/test/picturecheck.py
       - run: python tools/test/report_check.py
+      - run: python tools/test/uipreview.py
 
   vita-build:
     runs-on: ubuntu-latest

@@ -142,10 +142,63 @@ void sysThreadFree(SysThread*) {}
 
 // ---- the pad: nothing pressed (the scripted steps press the buttons), the system keyboard answers for the tester
 
+// (#37) The interface preview (tools/test/uipreview.py, UI_QUALITY.md): VITAWIND_PREVIEW_KEYS presses buttons on the
+// screens outside the scripted runs (the title, its menus), one step after so many frames: "30 A; 10 DOWN; 5 SHOT:name.bmp;
+// 5 QUIT" (A B X Y L R START SELECT UP DOWN LEFT RIGHT; SHOT saves the next frame drawn, to NATIVE_SD's folder; QUIT ends the
+// run). The game itself is the Vita's build, as ever
+bool screenshotSave(const char* path);
+static u32 s_previewDown = 0;
+static void previewStep()
+{
+	static const char* keys = getenv("VITAWIND_PREVIEW_KEYS");
+	static int wait = -1;
+	if (!keys)
+		return;
+	s_previewDown = 0;
+	for (;;)
+	{
+		while (*keys == ' ' || *keys == ';')
+			keys++;
+		if (!*keys)
+			return;
+		if (wait < 0)
+			wait = atoi(keys);
+		if (wait-- > 0)
+			return;
+		wait = -1;
+		while (*keys >= '0' && *keys <= '9')
+			keys++;
+		while (*keys == ' ')
+			keys++;
+		std::string step;
+		while (*keys && *keys != ';')
+			step += *keys++;
+		static const std::map<std::string, u32> kKeys = { { "A", KEY_A }, { "B", KEY_B }, { "X", KEY_X }, { "Y", KEY_Y },
+			{ "L", KEY_L }, { "R", KEY_R }, { "START", KEY_START }, { "SELECT", KEY_SELECT }, { "UP", KEY_DUP },
+			{ "DOWN", KEY_DDOWN }, { "LEFT", KEY_DLEFT }, { "RIGHT", KEY_DRIGHT } };
+		if (step.compare(0, 5, "SHOT:") == 0)
+		{
+			const std::string path = "ux0:data/vitawind/" + step.substr(5);
+			logf("preview: shot %s", path.c_str());
+			screenshotSave(path.c_str());
+		}
+		else if (step == "QUIT")
+		{
+			logf("preview: done");
+			logExit();
+			exit(0);
+		}
+		else if (kKeys.count(step))
+			s_previewDown |= kKeys.at(step);
+		else
+			logf("preview: step '%s' not known", step.c_str());
+	}
+}
+
 void padInit() {}
-void padScan() {}
-u32 padDown() { return 0; }
-u32 padHeld() { return 0; }
+void padScan() { previewStep(); }
+u32 padDown() { return s_previewDown; }
+u32 padHeld() { return s_previewDown; }
 u32 padUp() { return 0; }
 PadStick padLeftStick() { return { 0, 0 }; }
 PadStick padRightStick() { return { 0, 0 }; }
