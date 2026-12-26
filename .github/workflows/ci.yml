@@ -80,6 +80,7 @@ jobs:
       - run: python tools/test/canfight_check.py
       - run: python tools/test/actordata_check.py
       - run: python tools/test/picturecheck.py
+      - run: python tools/test/report_check.py
 
   vita-build:
     runs-on: ubuntu-latest

@@ -1,0 +1,64 @@
+"""The report tool against the log's own formats (#37): tools/perf/vita_log_report.py reads tools/test/data/report_sample.txt
+(real lines from a #36 run on the Vita, time stamps padded as the game writes them, and the lines #37 added) and every
+number it should find there must come out, not "-". #36's report showed "-" for its own logs: the game had padded its
+time stamps and the tool no longer read a line. Each #37 line's format is also looked for in source/, so a line the game
+words differently fails here, not on the user's next log.
+    python tools/test/report_check.py
+Exit 0 when every number is read."""
+import importlib.util
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("vita_log_report", ROOT / "tools" / "perf" / "vita_log_report.py")
+rep = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rep)
+
+# (the numbers the sample holds: a "-" in any of them is the tool not reading the game's lines)
+EXPECTED = [
+    "conditions: save loaded", "conditions: frame rate setting", "seconds of play", "fps mean", "update ms (mean)",
+    "slow frames", "cells streamed, mean ms", "view drawn % (mean)", "distant squares swapped (flicker)",
+    "after loading: view in detail s", "world: posing ms a frame", "attack check: people answered without disposition %",
+    "conditions: motion setting", "poses: bones ms a frame", "map: marker sizes ms", "card: read in pieces of",
+    "conditions: textures kept", "loose opens: all folders ms each", "startup: Data Files listed in ms",
+    # (#37's)
+    "hud: map picture first drawn ms", "hud: weapon icon first drawn ms", "interface theme kept at loads",
+    "converted opens: cells ms each", "converted opens: fp (clothes, body) ms each", "enemy blows", "enemy blows: landed %",
+    "enemy blows: s apart (mean)", "clipcheck lines", "layoutcheck problems",
+]
+# (each #37 line the report reads, as the game's source words it)
+FORMATS = {
+    "hud: first drawn after the load (from the HUD's first frame): %s": "source/mwgui/playhud.cpp",
+    "ui: the theme kept from before (font, frames, %d of %d icon pages in memory%s)": "source/mwgui/widgets.cpp",
+    "io: converted files by folder: %s": "source/components/vfs/iostats.cpp",
+    "%s%s %u (open %.1f ms each, worst %.0f, %u over 50 ms)": "source/components/vfs/iostats.cpp",
+    "combat: enemy blows in %.0f s: %d (landed %d, the dice missed %d, out of reach %d, too high or low %d, not ": "source/mwmechanics/aicombat.cpp",
+    "\"facing %d); one enemy's blows %.2f s apart on average\"": "source/mwmechanics/aicombat.cpp",
+    "combat: blow %s (%s, speed %.2f): %s;": "source/mwmechanics/aicombat.cpp",
+    "clipcheck: on (ux0:data/vitawind/clipcheck)": "source/mwworld/scene.cpp",
+    "layoutcheck: on: text over text": "source/mwgui/widgets.cpp",
+    "layoutcheck: %s%s%s": "source/mwgui/widgets.cpp",
+    "scripts: inside %s, %u runs over %.0f s, %.2f ms a run: %s": "source/components/interpreter/interpreter.cpp",
+    "data: creatures by how they move: %d walk, %d swim, %d fly, %d walk and swim, %d other;": "source/mwworld/esmstore.cpp",
+    "data: weapons: %d, %d with no speed": "source/mwworld/esmstore.cpp",
+}
+
+
+def main():
+    text = rep.report(str(ROOT / "tools" / "test" / "data" / "report_sample.txt"))
+    m = rep.report.metrics
+    missing = [k for k in EXPECTED if k not in m or m[k] is None]
+    unworded = [f"{fmt!r} in {f}" for fmt, f in FORMATS.items() if fmt not in (ROOT / f).read_text(errors="replace")]
+    for k in missing:
+        print(f"  NOT READ: {k}")
+    for u in unworded:
+        print(f"  NOT IN THE GAME ANY MORE: {u}")
+    print(f"  {len(EXPECTED) - len(missing)} of {len(EXPECTED)} numbers read; {len(FORMATS) - len(unworded)} of {len(FORMATS)} "
+          f"line formats found in the game; the report is {len(text.splitlines())} lines")
+    ok = not missing and not unworded
+    print("report_check: " + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,157 @@
+# A sample of the Vita's log for tools/test/report_check.py: lines from a #36 run on hardware (the fewest that give the
+# same report numbers, the time stamps padded as the game writes them), then lines in the formats #37 added.
+# Lines without a [time] stamp, like these, are not read.
+[       7] card: files read in 64 KB pieces (#36)
+[     138] vfs: ux0:data/vitawind/Data Files/Morrowind.bsa, 11090 files
+[     153] vfs: ux0:data/vitawind/Data Files/Tribunal.bsa, 1174 files
+[     175] vfs: ux0:data/vitawind/Data Files/Bloodmoon.bsa, 1545 files
+[     352] vfs: ux0:data/vitawind/Data Files: 23302 files (13734 in 3 archives, the rest loose) in 345 ms: archives 168, loose files 177 (the kept list, checked in the background)
+[     357] vfs: checking the kept list of loose files against the card in the background
+[    2996] textures: kept after their last cell lets them go, up to 32 MB while 40 MB of graphics memory stays free (#36)
+[    3007] world: the bones of those out of view left behind their animation's clock (offscreenposes, normal from #36), brought up to it before anything shows or reads them; the clocks themselves as ever
+[    4286] display: 1.5 fps, cpu 624.13 ms (peak 1197.8), waits 0.06 ms
+[    4992] ui: font Magic Cards, frames Morrowind (39 pieces), 19 icon pages
+[    5875] display: 0.6 fps, cpu 1582.26 ms (peak 1582.3), waits 6.74 ms
+[    6890] display: 61.1 fps, cpu 2.76 ms (peak 3.9), waits 13.37 ms
+[    7557] title: ux0:data/vitawind/saves/save_009.json
+[    8118] display: 34.2 fps, cpu 15.25 ms (peak 543.8), waits 14.33 ms
+[   34230] world: streamed ext_m3_m2 in 4954 ms (in the background), textures 6024 KB, linear free 118316 KB, heap used 69031 KB
+[   34240] save: loaded ux0:data/vitawind/saves/save_009.json, Balmora at -21280 -18210 1085
+[   35033] ui: font Magic Cards, frames Morrowind (39 pieces), 19 icon pages
+[   35081] world: streamed ext_m4_m2 in 850 ms (in the background), textures 6834 KB, linear free 117071 KB, heap used 69031 KB
+[   35150] world: the reference index (8982) built in 8.5 ms
+[   35424] frame 0: begin
+[   35424] frame 0: GPU done with the previous frame
+[   35538] frame 0: built (0% of the command buffer), submitting
+[   35538] frame 0: submitted
+[   35539] slow frame: 470.2 ms (update 355.4, 35650.3 since the last began, memory back 0.0): stream 11.7 ai 15.1 scripts 253.7 other 33.4 fx 2.5 greet 34.5 sound 4.3 tail 1.9 aim 1.7 viewmodel 28.7 draw sky 72.0 draw cull 2.1 draw distant 2.2
+[   35590] frame 2: built (0% of the command buffer), submitting
+[   35591] frame 2: submitted
+[   36086] profile per frame: update 24.60ms (world 1.13 player 0.35 stream 0.60 ai 1.89 scripts 12.07 other 2.42 detect 0.15 fx 0.68 greet 1.52 sound 3.02 tail 0.77) actors drawn 3.47ms, batches 46 drawn 482 culled, 3D off
+[   36086] profile world: weather 0.02 choosing 0.02 actors 1.05 (posing 0.79: 30.2 poses a frame, 26.2 us each) doors 0.00 the rest 0.04 ms a frame; 47.9 actors near; cpu check 167 us
+[   36086] profile poses a frame: people on screen 1.0 near, 0.7 poses 0.19 ms (262 us each: clock 2, bones 261); people out of view 10.0 near, 7.6 poses 0.22 ms (29 us each: clock 5, bones 25); creatures on screen 0.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures out of view 30.9 near, 22.0 poses 0.38 ms (18 us each: clock 3, bones 15)
+[   36086] profile poses: motion setting 2 (60, 60 and 30 a second: the 16 most in view, the rest ahead, the rest); came into view 0 times (0 not posed by the world yet), their bones 0 ms old on average (most 0 ms), 0 of them from before that frame
+[   36086] profile draw: wait 0.02 sky 3.10 cull 0.15 opaque 0.27 distant 1.88 layers 0.18 actors 3.47 blend 0.60 extras 0.08 hud 0.83 bottom 0.00 map 0.00 ms, ui draws top 159 bottom 0, calls disp 0 rays 12 floors 76 steps 9 objects 711, replay 0/0
+[   36086] view distance 300% (drawn 300%, full, limit 40, 40, full view), frame work 9.23ms, gpu work 76 draws 32609 triangles a frame
+[   36086] distant: far cells swapped for their square 0 times; a far cell drawn past the near view's end in 0 of 24 frames
+[   36086] fps 24.0 cpu 0.00ms gpu 0.00ms linearFree 115060KB heapUsed 69031KB gpu commands peak 0%
+[   36570] slow frame: 30.4 ms (update 9.2, 19.6 since the last began, memory back 0.0): ai 2.5 scripts 1.6 sound 2.6
+[   36660] map: the world map picture in: its thread said it was done 1123 ms after it started, and ended 0 ms after that (0 frames went on meanwhile); the join 0.0 ms, handed over in 0.0 ms
+[   36669] map: the places' marker sizes worked out in 8.5 ms (95 places, 4089 cells, 2750 of them outdoors)
+[   36670] map: the minimap's first drawing with the picture 9.3 ms
+[   36722] world: streamed ext_m4_m3 in 1640 ms (in the background), textures 9557 KB, linear free 114831 KB, heap used 69031 KB
+[   37113] profile per frame: update 11.49ms (world 1.95 player 0.37 stream 0.60 ai 2.05 scripts 1.77 other 1.16 detect 0.12 fx 0.71 greet 0.11 sound 2.13 tail 0.53) actors drawn 4.01ms, batches 349 drawn 318 culled, 3D off
+[   37113] profile world: weather 0.02 choosing 0.02 actors 1.86 (posing 1.57: 33.8 poses a frame, 46.3 us each) doors 0.00 the rest 0.05 ms a frame; 50.2 actors near; cpu check 166 us
+[   37113] profile poses a frame: people on screen 5.7 near, 4.9 poses 1.06 ms (218 us each: clock 3, bones 215); people out of view 5.3 near, 4.3 poses 0.12 ms (28 us each: clock 3, bones 25); creatures on screen 0.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures out of view 31.0 near, 24.6 poses 0.39 ms (16 us each: clock 3, bones 13)
+[   37113] profile poses: motion setting 2 (60, 60 and 30 a second: the 16 most in view, the rest ahead, the rest); came into view 10 times (0 not posed by the world yet), their bones 6 ms old on average (most 55 ms), 1 of them from before that frame
+[   37113] profile draw: wait 0.01 sky 0.12 cull 0.71 opaque 1.04 distant 0.78 layers 0.36 actors 4.01 blend 0.73 extras 0.08 hud 1.39 bottom 0.00 map 0.00 ms, ui draws top 191 bottom 0, calls disp 0 rays 11 floors 113 steps 21 objects 55, replay 0/0
+[   37114] view distance 293% (drawn 300%, full, limit 40, 40, full view), frame work 12.03ms, gpu work 412 draws 111156 triangles a frame
+[   37114] distant: far cells swapped for their square 0 times; a far cell drawn past the near view's end in 0 of 39 frames
+[   37114] fps 38.3 cpu 0.00ms gpu 0.00ms linearFree 113572KB heapUsed 69031KB gpu commands peak 0%
+[   37258] world: streamed ext_m2_m2 in 535 ms (in the background), textures 9813 KB, linear free 113497 KB, heap used 69031 KB
+[   37588] slow frame: 38.2 ms (update 23.3, 24.5 since the last began, memory back 1.8): stream 12.8 ai 3.3 scripts 2.0 sound 2.1 draw opaque 2.2
+[   38115] profile per frame: update 14.49ms (world 2.97 player 0.42 stream 1.55 ai 2.48 scripts 2.07 other 1.94 detect 0.11 fx 0.94 greet 0.14 sound 1.40 tail 0.46) actors drawn 6.21ms, batches 428 drawn 467 culled, 3D off
+[   38115] profile world: weather 0.02 choosing 0.02 actors 2.85 (posing 2.53: 34.7 poses a frame, 72.9 us each) doors 0.00 the rest 0.08 ms a frame; 63.3 actors near; cpu check 166 us
+[   38115] profile poses a frame: people on screen 11.8 near, 9.9 poses 2.09 ms (212 us each: clock 3, bones 209); people out of view 0.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures on screen 0.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures out of view 31.0 near, 24.8 poses 0.43 ms (17 us each: clock 2, bones 15)
+[   38116] profile poses: motion setting 2 (60, 60 and 30 a second: the 16 most in view, the rest ahead, the rest); came into view 1 times (1 not posed by the world yet), their bones 0 ms old on average (most 0 ms), 0 of them from before that frame
+[   38116] profile draw: wait 0.01 sky 0.13 cull 0.34 opaque 2.20 distant 0.90 layers 0.78 actors 6.21 blend 0.99 extras 0.09 hud 1.42 bottom 0.00 map 0.00 ms, ui draws top 192 bottom 0, calls disp 0 rays 19 floors 229 steps 20 objects 61, replay 0/0
+[   38116] view distance 280% (drawn 300%, full, limit 40, 40, full view), frame work 14.62ms, gpu work 840 draws 220979 triangles a frame
+[   38116] distant: far cells swapped for their square 0 times; a far cell drawn past the near view's end in 0 of 35 frames
+[   38116] fps 34.8 cpu 0.00ms gpu 0.00ms linearFree 111244KB heapUsed 69031KB gpu commands peak 0%
+[   38593] slow frame: 26.9 ms (update 12.8, 28.0 since the last began, memory back 0.0): world 3.0 ai 4.3 scripts 2.2 fx 1.6 draw opaque 2.4
+[   39137] profile per frame: update 13.34ms (world 2.91 player 0.43 stream 0.50 ai 2.48 scripts 2.14 other 1.50 detect 0.15 fx 1.13 greet 0.15 sound 1.43 tail 0.51) actors drawn 6.60ms, batches 428 drawn 759 culled, 3D off
+[   39137] profile world: weather 0.02 choosing 0.03 actors 2.78 (posing 2.44: 36.0 poses a frame, 67.8 us each) doors 0.00 the rest 0.08 ms a frame; 72.4 actors near; cpu check 167 us
+[   39137] profile poses a frame: people on screen 12.0 near, 10.1 poses 2.01 ms (199 us each: clock 3, bones 195); people out of view 1.0 near, 0.8 poses 0.01 ms (8 us each: clock 3, bones 5); creatures on screen 0.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures out of view 31.0 near, 25.1 poses 0.43 ms (17 us each: clock 2, bones 15)
+[   39137] profile poses: motion setting 2 (60, 60 and 30 a second: the 16 most in view, the rest ahead, the rest); came into view 0 times (0 not posed by the world yet), their bones 0 ms old on average (most 0 ms), 0 of them from before that frame
+[   39138] profile draw: wait 0.01 sky 0.12 cull 0.39 opaque 2.23 distant 0.88 layers 0.82 actors 6.60 blend 1.03 extras 0.09 hud 1.25 bottom 0.00 map 0.00 ms, ui draws top 203 bottom 0, calls disp 0 rays 22 floors 316 steps 17 objects 62, replay 0/0
+[   39138] view distance 265% (drawn 300%, full, limit 40, 40, full view), frame work 13.78ms, gpu work 848 draws 226053 triangles a frame
+[   39138] distant: far cells swapped for their square 0 times; a far cell drawn past the near view's end in 0 of 37 frames
+[   39138] fps 36.3 cpu 0.00ms gpu 0.00ms linearFree 109315KB heapUsed 69031KB gpu commands peak 0%
+[   40632] world: the reference index (10913) built in 11.0 ms
+[   42743] world: the reference index (12237) built in 11.7 ms
+[   44109] terrain: after the first load of the game in ext_m3_m3: around you 5.1 s (9 cells), in front 7.8 s (8), all in view 9.9 s (25)
+[   44143] terrain: after crossing into ext_m3_m3: around you 0.0 s (9 cells), in front 0.0 s (8), all in view 0.0 s (25)
+[   45104] ai: attack on sight looked at 18693 times (4377 people, 14316 creatures); 4377 of the people's answered without the disposition (100%)
+[   45222] io: loose files by folder: converter vitawind 116 (open 27.1 ms each, worst 874, 3 over 50 ms; read 2213 ms); music 2 (open 78.4 ms each, worst 130, 1 over 50 ms; read 817 ms); textures 9 (open 3.5 ms each, worst 19, 0 over 50 ms; read 90 ms); converter textures 1 (open 1.8 ms each, worst 2, 0 over 50 ms; read 5 ms); sound 3 (open 8.5 ms each, worst 17, 0 over 50 ms; read 71 ms)
+[   45223] textures: 646 loaded (14471 KB, 5022 ms), 0 of them read again after being let go (0 KB, 0 ms: within 10 s 0, a minute 0, 5 minutes 0, later 0); 0 let go (0 KB); 14814 KB held. Session: 646 loaded (14471 KB), 0 again (0 KB, 0 ms), 0 remembered as let go
+[   55116] ai: attack on sight looked at 26320 times (6016 people, 20304 creatures); 6016 of the people's answered without the disposition (100%)
+[   55338] io: loose files by folder: sound 3 (open 1.9 ms each, worst 2, 0 over 50 ms; read 96 ms)
+[   65120] ai: attack on sight looked at 27090 times (6192 people, 20898 creatures); 6192 of the people's answered without the disposition (100%)
+[   77196] save: loaded ux0:data/vitawind/saves/save_009.json, Balmora at -21280 -18210 1085
+[   77851] ui: font Magic Cards, frames Morrowind (39 pieces), 19 icon pages
+[   77889] ai: attack on sight looked at 13204 times (3020 people, 10184 creatures); 3020 of the people's answered without the disposition (100%)
+[   79374] map: the world map picture in: its thread said it was done 1119 ms after it started, and ended 0 ms after that (0 frames went on meanwhile); the join 0.0 ms, handed over in 0.0 ms
+[   82949] io: loose files by folder: converter vitawind 23 (open 63.1 ms each, worst 787, 3 over 50 ms; read 1302 ms); music 1 (open 7.1 ms each, worst 7, 0 over 50 ms; read 247 ms); sound 4 (open 18.5 ms each, worst 62, 1 over 50 ms; read 107 ms)
+[   82950] textures: 4 loaded (1685 KB, 772 ms), 0 of them read again after being let go (0 KB, 0 ms: within 10 s 0, a minute 0, 5 minutes 0, later 0); 0 let go (0 KB); 12609 KB held. Session: 650 loaded (16156 KB), 0 again (0 KB, 0 ms), 0 remembered as let go
+[   82950] textures kept: 512 taken again without a read (10649 KB), 0 given back (0 KB); 130 kept (2204 KB), graphics memory 98827 KB free. Session: 512 taken again (10649 KB), 0 given back
+[   93164] io: loose files by folder: sound 3 (open 1.8 ms each, worst 2, 0 over 50 ms; read 92 ms)
+[   93164] textures kept: 130 taken again without a read (2137 KB), 0 given back (0 KB); 0 kept (0 KB), graphics memory 91573 KB free. Session: 642 taken again (12786 KB), 0 given back
+[  103295] heap: 76750KB used, 66830KB peak, 113424KB in the biggest free block, 6425KB in holes, 12699 objects in memory (12981 slots), distant block 9224KB
+[  103295] threads: 83 made so far, 0 given no C library state at first
+[  120338] save: loaded ux0:data/vitawind/saves/save_022.json, Ald-ruhn at -14702 56537 3246
+[  120994] ui: font Magic Cards, frames Morrowind (39 pieces), 19 icon pages
+[  123024] textures: 133 loaded (3843 KB, 2475 ms), 0 of them read again after being let go (0 KB, 0 ms: within 10 s 0, a minute 0, 5 minutes 0, later 0); 0 let go (0 KB); 8521 KB held. Session: 783 loaded (19999 KB), 0 again (0 KB, 0 ms), 0 remembered as let go
+[  123024] textures kept: 236 taken again without a read (4477 KB), 0 given back (0 KB); 406 kept (8523 KB), graphics memory 113409 KB free. Session: 878 taken again (17263 KB), 0 given back
+[  133197] textures: 107 loaded (2123 KB, 2256 ms), 0 of them read again after being let go (0 KB, 0 ms: within 10 s 0, a minute 0, 5 minutes 0, later 0); 0 let go (0 KB); 13165 KB held. Session: 890 loaded (22122 KB), 0 again (0 KB, 0 ms), 0 remembered as let go
+[  133197] textures kept: 115 taken again without a read (2404 KB), 0 given back (0 KB); 291 kept (6058 KB), graphics memory 90008 KB free. Session: 993 taken again (19667 KB), 0 given back
+[  161490] save: loaded ux0:data/vitawind/saves/save_009.json, Balmora at -21280 -18210 1085
+[  162235] ui: font Magic Cards, frames Morrowind (39 pieces), 19 icon pages
+[  163738] map: the places' marker sizes worked out in 8.4 ms (95 places, 4089 cells, 2750 of them outdoors)
+[  163738] map: the minimap's first drawing with the picture 9.1 ms
+[  181432] heap: 77987KB used, 68068KB peak, 113424KB in the biggest free block (probed 78 s ago), 11328KB in holes, 12699 objects in memory (12981 slots), distant block 9224KB
+[  181432] threads: 163 made so far, 0 given no C library state at first
+[  241940] heap: 80031KB used, 70141KB peak, 113424KB in the biggest free block (probed 138 s ago), 9284KB in holes, 13181 objects in memory (13483 slots), distant block 9224KB
+[  241940] threads: 179 made so far, 0 given no C library state at first
+[  280705] travel: Vivec, High Fane in 1533 ms, feet 12 219 -512
+[  287178] travel: Vivec, Temple in 2096 ms, feet 32302 -99596 1054
+[  293196] world: the reference index (16517) built in 16.8 ms
+[  304322] heap: 85453KB used, 74509KB peak, 113424KB in the biggest free block (probed 201 s ago), 3990KB in holes, 17252 objects in memory (17658 slots), distant block 9224KB
+[  304322] threads: 206 made so far, 0 given no C library state at first
+[  344397] io: loose files by folder: sound 1 (open 5.3 ms each, worst 5, 0 over 50 ms; read 32 ms)
+[  361039] world: the reference index (18161) built in 19.1 ms
+[  364502] heap: 87235KB used, 76672KB peak, 113424KB in the biggest free block (probed 261 s ago), 3192KB in holes, 18068 objects in memory (18498 slots), distant block 9224KB
+[  364502] threads: 217 made so far, 0 given no C library state at first
+[  374600] io: loose files by folder: music 1 (open 1.8 ms each, worst 2, 0 over 50 ms; read 181 ms)
+[  383096] world: streamed ext_4_m10 in 209 ms (in the background), textures 17301 KB, linear free 91126 KB, heap used 85781 KB
+[  383863] world: streamed ext_2_m10 in 767 ms (in the background), textures 17301 KB, linear free 91119 KB, heap used 85781 KB
+[  384725] textures: 12 loaded (177 KB, 52 ms), 0 of them read again after being let go (0 KB, 0 ms: within 10 s 0, a minute 0, 5 minutes 0, later 0); 0 let go (0 KB); 18093 KB held. Session: 1315 loaded (34150 KB), 0 again (0 KB, 0 ms), 0 remembered as let go
+[  384725] textures kept: 45 taken again without a read (585 KB), 0 given back (0 KB); 560 kept (11691 KB), graphics memory 88355 KB free. Session: 2133 taken again (40810 KB), 0 given back
+[  392595] ai: attack on sight looked at 14612 times (6788 people, 7824 creatures); 6788 of the people's answered without the disposition (100%)
+[  394766] textures: 2 loaded (63 KB, 14 ms), 0 of them read again after being let go (0 KB, 0 ms: within 10 s 0, a minute 0, 5 minutes 0, later 0); 0 let go (0 KB); 18139 KB held. Session: 1317 loaded (34213 KB), 0 again (0 KB, 0 ms), 0 remembered as let go
+[  394766] textures kept: 3 taken again without a read (43 KB), 0 given back (0 KB); 563 kept (11709 KB), graphics memory 92075 KB free. Session: 2136 taken again (40853 KB), 0 given back
+[  402605] ai: attack on sight looked at 17200 times (7600 people, 9600 creatures); 7600 of the people's answered without the disposition (100%)
+[  407974] slow frame: 27.9 ms (update 12.4, 22.1 since the last began, memory back 0.0): ai 2.0 scripts 2.6 other 4.5 aim 3.3 draw opaque 3.9 draw blend 2.3
+[  407974] profile per frame: update 9.72ms (world 0.46 player 0.34 stream 0.92 ai 0.81 scripts 2.50 other 1.28 detect 0.00 fx 1.24 greet 0.09 sound 1.43 tail 0.64) actors drawn 1.37ms, batches 737 drawn 1908 culled, 3D off
+[  407974] profile world: weather 0.01 choosing 0.02 actors 0.39 (posing 0.31: 7.6 poses a frame, 41.1 us each) doors 0.00 the rest 0.04 ms a frame; 46.0 actors near; cpu check 167 us
+[  407974] profile poses a frame: people on screen 1.0 near, 0.8 poses 0.15 ms (201 us each: clock 2, bones 199); people out of view 7.0 near, 5.3 poses 0.13 ms (24 us each: clock 2, bones 22); creatures on screen 0.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures out of view 2.0 near, 1.5 poses 0.03 ms (20 us each: clock 2, bones 18)
+[  407974] profile poses: motion setting 2 (60, 60 and 30 a second: the 16 most in view, the rest ahead, the rest); came into view 0 times (0 not posed by the world yet), their bones 0 ms old on average (most 0 ms), 0 of them from before that frame
+[  407975] profile draw: wait 1.05 sky 0.11 cull 0.56 opaque 3.85 distant 0.86 layers 0.63 actors 1.37 blend 2.29 extras 0.52 hud 1.12 bottom 0.00 map 0.00 ms, ui draws top 245 bottom 0, calls disp 0 rays 27 floors 203 steps 0 objects 55, replay 0/0
+[  407975] view distance 237% (drawn 300%, full, limit 40, 40, full view), frame work 9.91ms, gpu work 824 draws 422695 triangles a frame
+[  407975] distant: far cells swapped for their square 0 times; a far cell drawn past the near view's end in 40 of 40 frames
+[  407975] fps 39.9 cpu 0.00ms gpu 0.00ms linearFree 92075KB heapUsed 87724KB gpu commands peak 0%
+[  408574] display: 39.7 fps (capped 40), cpu 19.73 ms (peak 24.4), waits 5.21 ms; held 1 refresh 20, 2 21, 3 0, 4+ 0, late 0, clock reset 0
+[  408975] slow frame: 33.2 ms (update 7.6, 16.8 since the last began, memory back 0.0): scripts 2.2 sound 2.3 draw wait 4.2 draw cull 3.4 draw opaque 3.9 draw blend 2.3
+[  408992] profile per frame: update 6.96ms (world 0.09 player 0.34 stream 0.91 ai 0.51 scripts 2.24 other 0.73 detect 0.00 fx 0.00 greet 0.00 sound 1.55 tail 0.58) actors drawn 1.31ms, batches 737 drawn 1908 culled, 3D off
+[  408992] profile world: weather 0.01 choosing 0.02 actors 0.02 (posing 0.00: 0.0 poses a frame, 0.0 us each) doors 0.00 the rest 0.03 ms a frame; 46.0 actors near; cpu check 167 us
+[  408992] profile poses a frame: people on screen 1.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); people out of view 7.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures on screen 0.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0); creatures out of view 2.0 near, 0.0 poses 0.00 ms (0 us each: clock 0, bones 0)
+[  408992] profile poses: motion setting 2 (60, 60 and 30 a second: the 16 most in view, the rest ahead, the rest); came into view 0 times (0 not posed by the world yet), their bones 0 ms old on average (most 0 ms), 0 of them from before that frame
+[  408993] profile draw: wait 2.42 sky 0.11 cull 0.52 opaque 3.82 distant 0.86 layers 0.61 actors 1.31 blend 2.27 extras 0.52 hud 0.98 bottom 0.00 map 0.00 ms, ui draws top 329 bottom 0, calls disp 0 rays 27 floors 45 steps 0 objects 45, replay 0/0
+[  408993] view distance 245% (drawn 300%, full, limit 40, 40, full view), frame work 6.93ms, gpu work 824 draws 422695 triangles a frame
+[  408993] distant: far cells swapped for their square 0 times; a far cell drawn past the near view's end in 41 of 41 frames
+[  408993] fps 39.8 cpu 0.00ms gpu 0.00ms linearFree 92075KB heapUsed 87724KB gpu commands peak 0%
+[  409575] display: 40.0 fps (capped 40), cpu 18.19 ms (peak 21.7), waits 6.79 ms; held 1 refresh 20, 2 20, 3 0, 4+ 0, late 0, clock reset 0
+[  409945] threads: 230 made this session, 0 given no C library state at first
+[   80001] ui: the theme kept from before (font, frames, 19 of 19 icon pages in memory)
+[   80005] data: creatures by how they move: 180 walk, 40 swim, 25 fly, 12 walk and swim, 3 other; 260 of 260 with it recorded by the converter (#37 or later)
+[   80005] data: weapons: 485, 0 with no speed
+[   82100] hud: first drawn after the load (from the HUD's first frame): map picture 2310 ms, weapon icon 40 ms, spell icon 2900 ms, magic at work nothing to show
+[   90000] io: converted files by folder: cells 120 (open 6.1 ms each, worst 210, 3 over 50 ms); fp 32 (open 20.2 ms each, worst 581, 2 over 50 ms)
+[   90100] clipcheck: on (ux0:data/vitawind/clipcheck)
+[   90200] clipcheck: ordinator wander (person) at 31000 -90000 1200, 900 from you: a surface 40 above its feet;
+[   90200] clipcheck: 1 of 30 people and creatures near you looked wrong
+[   90300] layoutcheck: on: text over text and past the screen's edge are logged
+[   90400] layoutcheck: "Continue" at 46,420 100 x 30 and "New game" at 90,422 104 x 30 cross by 56 x 28; this screen's buttons: Load
+[   91000] combat: blow kagouti (no weapon, speed 1.00): out of reach; 180 apart (reach 128), 20 above (within 128), 1500 ms after its last
+[   95000] combat: enemy blows in 10 s: 6 (landed 2, the dice missed 2, out of reach 1, too high or low 1, not facing 0); one enemy's blows 1.85 s apart on average
+[   95100] scripts: 13.2 ms this frame (855 running); slowest: boneScript 11.4 ms, VampireCheck 0.3 ms, OutsideBanner 0.1 ms on furn_bannerd_welcome_01
+[   95100] scripts: inside boneScript, 300 runs over 20 s, 0.40 ms a run: GetItemCount 80% (3.0 a run, 0.11 ms each), GetJournalIndex 10% (1.0 a run, 0.04 ms each)

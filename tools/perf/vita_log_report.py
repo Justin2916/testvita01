@@ -87,8 +87,12 @@ def report(path):
     kept_line, keep_textures = None, None
     # (#36: a cell's objects read for a script, as Vivec's first frame did: ms, the card's part, the text's)
     script_reads = []
+    # (#37's: the HUD's parts' first drawing after a load; the theme kept; the enemy blows; clipcheck; layoutcheck; converted
+    # files' opens by folder; inside the slowest script; the data's summary)
+    hud_first, theme_kept, blows, blow_each, blow_gap = [], 0, [0] * 6, 0, []
+    clip_lines, layout_lines, conv_folders, script_inside, data_summary = [], [], defaultdict(lambda: [0, 0.0, 0]), None, []
     for ln in lines:
-        m = re.match(r"\[(\d+)\] (.*)", ln)
+        m = re.match(r"\[\s*(\d+)\] (.*)", ln)
         if not m:
             continue
         t, s = int(m[1]), m[2]
@@ -150,6 +154,41 @@ def report(path):
                     f[0] += int(mm[2])
                     f[1] += int(mm[2]) * float(mm[3])
                     f[2] += int(mm[4])
+        if s.startswith("io: converted files by folder: "):
+            for part in s[len("io: converted files by folder: "):].split("; "):
+                mm = re.match(r"(.+?) (\d+) \(open ([\d.]+) ms each, worst \d+, (\d+) over 50 ms", part)
+                if mm:
+                    f = conv_folders[mm[1]]
+                    f[0] += int(mm[2])
+                    f[1] += int(mm[2]) * float(mm[3])
+                    f[2] += int(mm[4])
+        if s.startswith("hud: first drawn after the load"):
+            parts = {}
+            for k in ("map picture", "weapon icon", "spell icon", "magic at work"):
+                mm = re.search(re.escape(k) + r" (\d+) ms", s)
+                parts[k] = int(mm[1]) if mm else None
+            hud_first.append(parts)
+        if s.startswith("ui: the theme kept from before"):
+            theme_kept += 1
+        if s.startswith("combat: enemy blows in "):
+            mm = re.search(r": (\d+) \(landed (\d+), the dice missed (\d+), out of reach (\d+), too high or low (\d+), not "
+                           r"facing (\d+)\); one enemy's blows ([\d.]+) s apart", s)
+            if mm:
+                for i in range(6):
+                    blows[i] += int(mm[i + 1])
+                if float(mm[7]) > 0:
+                    blow_gap.append(float(mm[7]))
+        if s.startswith("combat: blow "):
+            blow_each += 1
+        if s.startswith("clipcheck: ") and not s.startswith("clipcheck: on"):
+            clip_lines.append(s)
+        if s.startswith("layoutcheck: ") and not s.startswith("layoutcheck: on"):
+            layout_lines.append(s)
+        if s.startswith("scripts: inside "):
+            script_inside = s[len("scripts: "):]
+        if s.startswith("data: ") and ("creatures by how they move" in s or "weapons" in s and "speed" in s
+                                       or "swimming" in s):
+            data_summary.append(s[len("data: "):])
         if s.startswith("diagnostic: the bones of those out of view left behind") or \
                 s.startswith("world: the bones of those out of view left behind"):
             offscreen_on = True
@@ -515,6 +554,29 @@ def report(path):
                                                                                        key=lambda kv: -kv[1][0])))
     if map_check_on:
         out.append(f"mapcheck on: {map_check[0]} places compared with the way before #35, {map_check[1]} different")
+    # (#37's)
+    for i, h in enumerate(hud_first):
+        out.append(f"hud first drawn after load {i + 1} (ms from its first frame): " + ", ".join(
+            f"{k} {'-' if v is None else v}" for k, v in h.items()))
+    if theme_kept:
+        out.append(f"interface theme kept at {theme_kept} loads (icons not read again)")
+    if conv_folders:
+        out.append("converted files opened, by folder: " + "; ".join(
+            f"{k} {v[0]} ({v[1] / v[0]:.1f} ms each, {v[2]} over 50 ms)" for k, v in sorted(conv_folders.items(),
+                                                                                       key=lambda kv: -kv[1][0])))
+    if sum(blows):
+        n = sum(blows)
+        out.append(f"enemy blows: {n} (landed {blows[0]}, the dice missed {blows[1]}, out of reach {blows[2]}, too high or low "
+                   f"{blows[3]}, not facing {blows[4]})" + (f"; one enemy's blows {st.mean(blow_gap):.2f} s apart on average"
+                                                            if blow_gap else "") + (f"; {blow_each} logged one by one (blowlog)" if blow_each else ""))
+    if script_inside:
+        out.append(f"scriptprofile: {script_inside}")
+    for d in data_summary:
+        out.append(f"data: {d}")
+    if clip_lines:
+        out.append(f"clipcheck: {len(clip_lines)} lines" + "".join("\n  " + c for c in clip_lines[:25]))
+    if layout_lines:
+        out.append(f"layoutcheck: {len(layout_lines)} problems" + "".join("\n  " + c for c in layout_lines[:25]))
     if icons_line:
         out.append(f"icon pages: {icons_line}")
     out.extend(placed_lines)
@@ -593,6 +655,22 @@ def report(path):
         "loose opens: all folders ms each": round(sum(v[1] for v in loose_folders.values())
                                                   / max(1, sum(v[0] for v in loose_folders.values())), 1)
         if loose_folders else None,
+        "hud: map picture first drawn ms": hud_first[0]["map picture"] if hud_first else None,
+        "hud: weapon icon first drawn ms": hud_first[0]["weapon icon"] if hud_first else None,
+        "hud: spell icon first drawn ms": hud_first[0]["spell icon"] if hud_first else None,
+        "hud: magic at work first drawn ms": hud_first[0]["magic at work"] if hud_first else None,
+        "interface theme kept at loads": theme_kept if any("ui: font " in ln for ln in lines) else None,
+        "converted opens: cells ms each": round(conv_folders["cells"][1] / conv_folders["cells"][0], 1)
+        if conv_folders and conv_folders["cells"][0] else None,
+        "converted opens: fp (clothes, body) ms each": round(conv_folders["fp"][1] / conv_folders["fp"][0], 1)
+        if conv_folders and conv_folders["fp"][0] else None,
+        "converted opens: over 50 ms": sum(v[2] for v in conv_folders.values()) if conv_folders else None,
+        "enemy blows": sum(blows) if sum(blows) else None,
+        "enemy blows: landed %": round(100 * blows[0] / sum(blows)) if sum(blows) else None,
+        "enemy blows: out of reach or too high/low %": round(100 * (blows[2] + blows[3]) / sum(blows)) if sum(blows) else None,
+        "enemy blows: s apart (mean)": round(st.mean(blow_gap), 2) if blow_gap else None,
+        "clipcheck lines": len(clip_lines) if any("clipcheck: on" in ln for ln in lines) else None,
+        "layoutcheck problems": len(layout_lines) if any("layoutcheck: on" in ln for ln in lines) else None,
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,
