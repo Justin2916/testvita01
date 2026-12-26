@@ -7,6 +7,7 @@
 //                   out of view); whatever reads the bones calls actorBonesCatchUp first
 // Each prints every actor's clock after every posing and its bones wherever they are read; posecheck.py requires the
 // two to print the same, bit for bit
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -134,6 +135,10 @@ static void printClock(int step, int k, const Actor& a)
 int main(int argc, char** argv)
 {
 	const bool lazy = argc > 1 && strcmp(argv[1], "lazy") == 0;
+	// (#36) a posing rate, a second (each People's movement setting poses at 60, 30, 15 or 10, by how near and how much in
+	// view: platform/console.cpp's kPose): the time between posings that rate's, give or take a frame's unevenness. 0,
+	// none given: 16 to 120 ms, every rate at once
+	const float rate = argc > 2 ? (float)atof(argv[2]) : 0.0f;
 	std::mt19937 rng(35);              // (the events: the same in both)
 	std::mt19937 when(3535);           // (lazy: which posings make the bones too, and which steps read them)
 	ActorSet set;
@@ -161,7 +166,7 @@ int main(int argc, char** argv)
 	for (int step = 0; step < 6000; step++)
 	{
 		// a frame: 16 ms to 120 ms, now and then a long one (a load, a save)
-		float dt = (16 + rng() % 105) / 1000.0f;
+		float dt = rate > 0.0f ? (90 + rng() % 61) / (100.0f * rate) : (16 + rng() % 105) / 1000.0f;
 		if (rng() % 500 == 0)
 			dt = 0.7f;
 		for (int k = 0; k < nActors; k++)
@@ -217,7 +222,7 @@ int main(int argc, char** argv)
 			}
 		}
 	}
-	fprintf(stderr, "%s: %u reads of the bones, %u posings left the bones behind, %u brought up to the clock to be read\n",
-		lazy ? "lazy" : "full", reads, behind, caught);
+	fprintf(stderr, "%s%s: %u reads of the bones, %u posings left the bones behind, %u brought up to the clock to be read\n",
+		lazy ? "lazy" : "full", rate > 0.0f ? (" at " + std::to_string((int)rate) + " a second").c_str() : "", reads, behind, caught);
 	return 0;
 }

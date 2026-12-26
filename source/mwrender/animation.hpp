@@ -245,7 +245,7 @@ void actorAnimate(ActorSet& set, Actor& a, float dt);
 // drawing and spells' effects on a bone read them)
 void actorAdvance(ActorSet& set, Actor& a, float dt);
 void actorPoseBones(ActorSet& set, Actor& a);
-// #35's ux0:data/vitawind/offscreenposes (g_offscreenPoses, off unless the file is there): World::update moves every
+// #35's offscreenposes, the normal way from #36 (g_offscreenPoses; ux0:data/vitawind/nooffscreenposes turns it off): World::update moves every
 // actor's clock on as ever but leaves the bones of one not drawn the frame before (worked out again four times a second
 // all the same: its box for the view test stays near its shape). Whatever reads the bones calls this first, so none is
 // read behind its clock: the renderer before it decides on an actor near the view and before it draws one, a spell's

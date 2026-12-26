@@ -1142,7 +1142,7 @@ void actorPoseBones(ActorSet& set, Actor& a)
 	a.poseSerial++;
 }
 
-bool g_offscreenPoses = false;
+bool g_offscreenPoses = true;     // (engine.cpp: off with ux0:data/vitawind/nooffscreenposes)
 OffscreenPoseCounts g_offscreenCounts;
 
 bool actorBonesCatchUp(ActorSet& set, Actor& a, u32 frame)

@@ -143,7 +143,8 @@ def report(path):
                     f[0] += int(mm[2])
                     f[1] += int(mm[2]) * float(mm[3])
                     f[2] += int(mm[4])
-        if s.startswith("diagnostic: the bones of those out of view left behind"):
+        if s.startswith("diagnostic: the bones of those out of view left behind") or \
+                s.startswith("world: the bones of those out of view left behind"):
             offscreen_on = True
         if s.startswith("offscreenposes: "):
             mm = re.search(r"left behind (\d+) times, worked out again a quarter of a second on (\d+) times; brought up to the "
