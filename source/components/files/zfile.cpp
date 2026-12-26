@@ -170,6 +170,7 @@ FILE* zopen(const char* path)
 		const bool packed = raw && fread(head, 1, 8, raw) == 8 && memcmp(head, "MWZ1", 4) == 0;
 		cost.open = sysTick() - t0;
 		ioEnd(IO_CEL, raw ? 8 : 0, cost, overlapped);
+		ioNoteConverted(path, cost.open);         // (#37: by folder too, "io: converted files by folder")
 		if (!raw)
 			return nullptr;
 		if (packed)

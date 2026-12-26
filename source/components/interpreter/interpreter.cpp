@@ -9,10 +9,16 @@
 #include <cstring>
 #include <strings.h>
 #include <unordered_set>
+#include <unordered_map>
+#include <string>
+#include <vector>
+#include <sys/stat.h>
 
 #include "components/debug/debuglog.hpp"
 #include "mwworld/worldimp.hpp"
 #include "components/interpreter/interpreterhelpers.hpp"
+
+static float timedCall(Ctx& c, const Node& n);     // (#37: scriptprofile, below)
 
 int scriptFunctionId(const std::string& name)
 {
@@ -386,7 +392,7 @@ float eval(Ctx& c, const Node& n)
 		float* v = remoteVar(c, n.a, n.b);
 		return v ? *v : 0.0f;
 	}
-	case N_CALL: return call(c, n);
+	case N_CALL: return timedCall(c, n);
 	case N_NEG: return -eval(c, n.kids[0]);
 	case N_OP:
 	{
@@ -444,6 +450,49 @@ void assign(Ctx& c, const Node& target, float value)
 	}
 }
 
+// (#37) scriptprofile, a testing file (ux0:data/vitawind/scriptprofile present; the scripts run as ever): the script that
+// was slowest the first time a frame's scripts took over 8 ms is looked into from then on, each command it runs timed
+// (with the commands in its arguments), "scripts: inside <name>" with each slow-frame line. Only that script's commands
+// are timed: the others cost nothing more
+static int s_profOn = -1;
+static std::string s_profName;
+static bool s_profThis = false;          // (the script running now is that one)
+struct ProfCmd { u64 ticks = 0; u32 n = 0; };
+static std::unordered_map<const char*, ProfCmd> s_profCmds;
+static u64 s_profRunTicks = 0, s_profSince = 0;
+static u32 s_profRuns = 0;
+
+static float timedCall(Ctx& c, const Node& n)
+{
+	if (!s_profThis)
+		return call(c, n);
+	const u64 at = sysTick();
+	const float v = call(c, n);
+	ProfCmd& p = s_profCmds[n.b.c_str()];
+	p.ticks += sysTick() - at;
+	p.n++;
+	return v;
+}
+
+static void profTell()
+{
+	if (s_profName.empty() || !s_profRuns)
+		return;
+	std::vector<std::pair<const char*, ProfCmd>> top(s_profCmds.begin(), s_profCmds.end());
+	std::sort(top.begin(), top.end(), [](const auto& x, const auto& y) { return x.second.ticks > y.second.ticks; });
+	std::string what;
+	for (size_t k = 0; k < top.size() && k < 6; k++)
+	{
+		char part[160];
+		snprintf(part, sizeof(part), "%s%s %.0f%% (%.1f a run, %.2f ms each)", k ? ", " : "", top[k].first ? top[k].first : "?",
+			s_profRunTicks ? top[k].second.ticks * 100.0f / s_profRunTicks : 0.0f, (float)top[k].second.n / s_profRuns,
+			top[k].second.ticks * 1000.0f / kSysTickHz / top[k].second.n);
+		what += part;
+	}
+	logf("scripts: inside %s, %u runs over %.0f s, %.2f ms a run: %s", s_profName.c_str(), s_profRuns,
+		(sysTick() - s_profSince) / (float)kSysTickHz, s_profRunTicks * 1000.0f / kSysTickHz / s_profRuns, what.c_str());
+}
+
 static void exec(Ctx& c, const Node& block)
 {
 	for (const Node& s : block.kids)
@@ -453,7 +502,7 @@ static void exec(Ctx& c, const Node& block)
 		switch (s.kind)
 		{
 		case N_SET: assign(c, s.kids[0], eval(c, s.kids[1])); break;
-		case N_CALL: call(c, s); break;
+		case N_CALL: timedCall(c, s); break;
 		case N_RET: c.returned = true; return;
 		case N_IF:
 		{
@@ -515,9 +564,12 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 			const u64 at = sysTick();
 			extern bool g_scriptRunning;
 			g_scriptRunning = true;
+			s_profThis = !s_profName.empty() && w.scripts[i].script && w.scripts[i].script->name == s_profName;
 			exec(c, scriptBody(*w.scripts[i].script));       // (read back from the card if it isn't in)
 			g_scriptRunning = false;
 			const u64 took = sysTick() - at;
+			if (s_profThis)
+				s_profRunTicks += took, s_profRuns++, s_profThis = false;
 			if (took > slow[2].ticks)
 			{
 				slow[2] = { took, (int)i };
@@ -544,6 +596,19 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 				what += part;
 			}
 		logf("scripts: %.1f ms this frame (%d running); slowest: %s", all * 1000.0f / kSysTickHz, (int)w.scripts.size(), what.c_str());
+		if (s_profOn < 0)
+		{
+			struct stat st;
+			s_profOn = stat("ux0:data/vitawind/scriptprofile", &st) == 0;
+		}
+		if (s_profOn && s_profName.empty() && slow[0].inst >= 0 && slow[0].inst < (int)w.scripts.size() && w.scripts[slow[0].inst].script)
+		{
+			s_profName = w.scripts[slow[0].inst].script->name;
+			s_profSince = now;
+			logf("scripts: scriptprofile: looking into %s from now on", s_profName.c_str());
+		}
+		else
+			profTell();
 	}
 }
 

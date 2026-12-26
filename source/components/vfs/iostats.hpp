@@ -33,6 +33,10 @@ u64 ioThreadTicks();
 // converter's): how often each is opened and what the opens cost, to see whether a folder of thousands of files is slow
 // to open in (logged with the 10 s summary, "io: loose files by folder")
 void ioNoteLoose(const char* path, u64 openTicks, u64 readTicks);
+// (#37) A converted file opened (zopen: a cell's files, a piece of clothing or body, a skeleton ...), by its folder in the
+// converter's (cells, fp ...; cells' 64 subfolders as one): its opens' times, "io: converted files by folder", with how many
+// opened while another file was being opened or read
+void ioNoteConverted(const char* path, u64 openTicks);
 
 // Every 10 s from the main loop: "io: <thread> ..." for each thread that read since the last
 void ioLogSummary();

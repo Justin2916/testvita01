@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <sys/stat.h>
+#include <unordered_map>
 
 #include "components/debug/debuglog.hpp"
 #include "mwmechanics/canfight.hpp"
@@ -96,6 +99,52 @@ bool Session::combatMove(int ri, Cell& cell, float dist, float facing, bool rang
 			actorPlay(set, *a, stanceGroup(set, *a, "RunForward", w.game.object(r.weapon)).c_str(), ANIM_LOOP);
 	}
 	return true;
+}
+
+// (#37) The blow log, a measurement only: each melee blow an enemy aims at the player, how it ended (landed, the dice missed,
+// out of reach, too high or low, not facing the player) and the time since that enemy's last; every 10 s of play
+// with blows a summary line ("combat: enemy blows ..."), and with ux0:data/vitawind/blowlog present a line for each
+// ("combat: blow ..."). For #38's comparison with OpenMW's timing; nothing here changes what happens
+static void blowNote(World& w, int ri, const Object* wpn, int how, float dist, float reach, float dz, float level, float chance)
+{
+	static int s_each = -1;
+	static int s_count[5] = {};
+	static float s_cycleSum = 0.0f, s_since = -1.0f;
+	static int s_cycles = 0;
+	static std::unordered_map<int, float> s_last;
+	static const char* const kHow[5] = { "landed", "the dice missed", "out of reach", "too high or low", "not facing" };
+	if (s_each < 0)
+	{
+		struct stat st;
+		s_each = stat("ux0:data/vitawind/blowlog", &st) == 0;
+	}
+	const Ref& r = w.refs[ri];
+	auto it = s_last.find(ri);
+	const float since = it != s_last.end() && w.time > it->second && w.time - it->second < 30.0f ? w.time - it->second : -1.0f;
+	s_last[ri] = w.time;
+	s_count[how]++;
+	if (since > 0.0f)
+		s_cycleSum += since, s_cycles++;
+	if (s_each)
+		logf("combat: blow %s (%s, speed %.2f): %s; %.0f apart (reach %.0f), %.0f above (within %.0f)%s%s", r.id.c_str(),
+			wpn ? wpn->id.c_str() : "no weapon", wpn ? wpn->speed : 1.0f, kHow[how], dist, reach, dz, level,
+			chance >= 0.0f ? (", chance " + std::to_string((int)chance) + "%").c_str() : "",
+			since > 0.0f ? (", " + std::to_string((int)(since * 1000.0f)) + " ms after its last").c_str() : "");
+	if (s_since < 0.0f || w.time < s_since)
+		s_since = w.time;
+	if (w.time - s_since >= 10.0f)
+	{
+		int n = 0;
+		for (int c : s_count)
+			n += c;
+		logf("combat: enemy blows in %.0f s: %d (landed %d, the dice missed %d, out of reach %d, too high or low %d, not "
+			"facing %d); one enemy's blows %.2f s apart on average", w.time - s_since, n, s_count[0], s_count[1], s_count[2],
+			s_count[3], s_count[4], s_cycles ? s_cycleSum / s_cycles : 0.0f);
+		memset(s_count, 0, sizeof(s_count));
+		s_cycleSum = 0.0f, s_cycles = 0, s_since = w.time;
+		if (s_last.size() > 256)
+			s_last.clear();
+	}
 }
 
 void Session::npcCombat(int ri, float dt)
@@ -481,10 +530,19 @@ void Session::npcCombat(int ri, float dt)
 		}
 		// (OpenMW's getHitContact: within the reach of the edges, the height apart under the reach, inside the hit cone.
 		// It was 40 past the reach and 57 degrees round)
-		else if (dist < reach && fabsf(w.player.feet[2] - r.pos[2]) < meleeAt && fabsf(angleDiff(want, r.rot[2])) < hitAngle(w))
-			npcStrike(ri);
-		else if (a)
-			attackFollowThrough(*set, *a, frand());      // a blow at nothing: a strength all the same
+		else
+		{
+			// (#37: the same test, its parts kept for the blow log)
+			const float dz = w.player.feet[2] - r.pos[2];
+			const bool inReach = dist < reach, level = inReach && fabsf(dz) < meleeAt;
+			const bool facing = level && fabsf(angleDiff(want, r.rot[2])) < hitAngle(w);
+			if (facing)
+				npcStrike(ri);
+			else if (a)
+				attackFollowThrough(*set, *a, frand());      // a blow at nothing: a strength all the same
+			blowNote(w, ri, wpn, facing ? (lastStrikeLanded ? 0 : 1) : !inReach ? 2 : !level ? 3 : 4, dist, reach, dz, meleeAt,
+				facing ? lastStrikeChance : -1.0f);
+		}
 	}
 	w.syncActor(ri);
 }

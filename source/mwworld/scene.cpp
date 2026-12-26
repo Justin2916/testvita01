@@ -1234,6 +1234,8 @@ int s_watchLoads = 0;                     // loads of this run of the game
 int s_watchLastPlace = -1;                // the cell the player was in at the last frame played, indoors or out
 }
 
+static int s_watchSaidFor = -1;       // the cell whose line was written last (watchSay)
+
 static void watchSay(const World& w, const char* how)
 {
 	TerrainWatch& t = s_watch;
@@ -1244,6 +1246,7 @@ static void watchSay(const World& w, const char* how)
 	logf("terrain: %s %s: around you %s (9 cells), in front %s (%d), all in view %s (%d)%s", t.kind,
 		w.cells[t.centre].file.c_str(), ms(t.aroundMs, a), ms(t.frontMs, f), (int)t.front.size(), ms(t.allMs, l),
 		(int)t.all.size(), how);
+	s_watchSaidFor = t.centre;
 	t.centre = -1;
 }
 
@@ -1261,9 +1264,12 @@ static void watchTick(const World& w, bool played)
 	{
 		if (t.centre >= 0)
 			watchSay(w, ", went indoors before");
+		s_watchSaidFor = -1;
 		return;
 	}
-	if (t.centre != here)
+	// (#37: a cell already told of isn't watched again until the player leaves it or a load comes: #36 started a new
+	// watch on the very next frame, everything already in, and wrote a 0.0 s line every frame)
+	if (t.centre != here && (here != s_watchSaidFor || s_watchNext))
 	{
 		if (t.centre >= 0)
 			watchSay(w, ", went on before");
@@ -1293,6 +1299,8 @@ static void watchTick(const World& w, bool played)
 					t.front.push_back(ci);
 			}
 	}
+	if (t.centre < 0)
+		return;                          // (told already: nothing watched until the player moves on)
 	const u32 now = (u32)(sysTimeMs() - t.began);
 	// (as the streaming's own test, and a cell with nothing to draw, open sea, is in once it was read)
 	auto in = [&](int ci) {
@@ -1333,10 +1341,81 @@ void World::terrainWatchArrived()
 	s_watchNextAt = sysTimeMs();
 }
 
+// (#37) clipcheck, a testing file (ux0:data/vitawind/clipcheck present; nothing else changes): every 5 s, each person
+// and creature within 4000 units of the player, measured against the collision around it, logged when something looks
+// wrong: a surface inside its body (the floor above its feet, between them and its middle), standing below the floor
+// under it, a walker hanging over the floor, a creature's model reaching under the ground (its box's bottom below the
+// floor). For the user's report of an ordinator in a Vivec bridge and a netch in the ground but its top: placement,
+// the floor found, or the model's height
+static void clipTick(World& w)
+{
+	static int s_on = -1;
+	static float s_next = 0.0f;
+	if (s_on < 0)
+	{
+		struct stat st;
+		s_on = stat("ux0:data/vitawind/clipcheck", &st) == 0;
+		if (s_on)
+			logf("clipcheck: on (ux0:data/vitawind/clipcheck)");
+	}
+	if (!s_on || (w.time < s_next && w.time + 10.0f > s_next))
+		return;
+	s_next = w.time + 5.0f;
+	const float* p = w.player.feet;
+	int looked = 0, odd = 0;
+	for (int ri = 0; ri < (int)w.refs.size(); ri++)
+	{
+		const Ref& r = w.refs[ri];
+		if (r.actor < 0 || r.dead || !r.enabled || !w.active(ri))
+			continue;
+		const float dx = r.pos[0] - p[0], dy = r.pos[1] - p[1];
+		if (dx * dx + dy * dy > 4000.0f * 4000.0f)
+			continue;
+		looked++;
+		const ActorDef& def = w.game.actors[r.actor];
+		const float s = r.scale > 0.0f ? r.scale : 1.0f;
+		// the floor under it as the game finds it (from a little above its feet down), and any surface inside its body
+		float below = -1e9f, inside = -1e9f;
+		for (LoadedCell* l : w.loaded)
+		{
+			float z;
+			if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 40.0f, r.pos[2] - 600.0f, &z))
+				below = fmaxf(below, z);
+			if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 64.0f * s, r.pos[2] + 15.0f, &z))
+				inside = fmaxf(inside, z);
+		}
+		const bool flies = def.creature && (def.afloat & 0x20), swims = def.creature && (def.afloat & 0x10) && w.underWater(r.pos[2]);
+		std::string what;
+		if (inside > -1e8f)
+			what += " a surface " + std::to_string((int)(inside - r.pos[2])) + " above its feet;";
+		if (below > -1e8f && below > r.pos[2] + 10.0f)
+			what += " " + std::to_string((int)(below - r.pos[2])) + " below the floor under it;";
+		if (below > -1e8f && !flies && !swims && !r.falling && !w.actorLevitating(r) && r.pos[2] - below > 40.0f)
+			what += " " + std::to_string((int)(r.pos[2] - below)) + " over the floor;";
+		if (def.creature && def.hasBox && below > -1e8f)
+		{
+			const float bottom = r.pos[2] + r.boxLift - def.box[4] * s;
+			if (bottom < below - 20.0f)
+				what += " its model " + std::to_string((int)(below - bottom)) + " into the ground (its box's bottom " +
+					std::to_string((int)(def.box[4] * s)) + " under where it stands, drawn " + std::to_string((int)r.boxLift) + " up);";
+		}
+		if (below < -1e8f)
+			what += " no floor under it;";
+		if (what.empty())
+			continue;
+		odd++;
+		logf("clipcheck: %s (%s%s) at %.0f %.0f %.0f, %.0f from you:%s", r.id.c_str(), def.creature ? "creature" : "person",
+			flies ? ", flies" : swims ? ", swims" : "", r.pos[0], r.pos[1], r.pos[2], sqrtf(dx * dx + dy * dy), what.c_str());
+	}
+	if (odd)
+		logf("clipcheck: %d of %d people and creatures near you looked wrong", odd, looked);
+}
+
 void World::streamExterior(bool all)
 {
 	MARK("streamExterior");
 	watchTick(*this, !all);
+	clipTick(*this);
 	if (current < 0 || cells[current].interior)
 		return;
 	// Walked into another grid cell?

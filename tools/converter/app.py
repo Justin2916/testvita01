@@ -218,6 +218,39 @@ STEPS = [("  placed 0/", "Putting the world together", 20), ("placeable at", "Re
 WAIT = 5
 
 
+
+def folder_summary(made):
+    """(#37) How the made folder's files lie: for each folder in it and in data, the files directly in it, its subfolders and
+    the most files in one of them. Opening a file on the Vita takes longer the more there are in its folder (#36's log: a
+    piece of clothing 20 ms one run, 200 the next), so this says where that could be. Written after the step times."""
+    lines = []
+    def count(d):
+        files = subs = 0
+        most = (0, "")
+        try:
+            for e in os.scandir(d):
+                if e.is_file():
+                    files += 1
+                elif e.is_dir():
+                    subs += 1
+                    n = sum(1 for x in os.scandir(e.path) if x.is_file())
+                    most = max(most, (n, e.name))
+        except OSError:
+            return None
+        return files, subs, most
+    tops = [made / "data", made / "Data Files"]
+    for top in tops:
+        if not top.is_dir():
+            continue
+        for d in [top, *sorted(p for p in top.iterdir() if p.is_dir())]:
+            c = count(d)
+            if c is None or (not c[0] and not c[1]):
+                continue
+            files, subs, (most, name) = c
+            rel = d.relative_to(made).as_posix()
+            lines.append(f"{rel}: {files} files" + (f", {subs} folders (the most in one: {most}, {name})" if subs else ""))
+    return "\nFolders (files directly in each):\n" + "".join(x + "\n" for x in lines) if lines else ""
+
 class Estimate:
     """How far a conversion is and how long is left, from what it says and when. Nothing here knows the edition of the game
     or the computer: the world's share done and the time it took give this computer's speed, with as many processes as work
@@ -384,7 +417,8 @@ class Conversion:
             self.log.write_text(
                 f"Converted in {took(now - how.began)}.\n{platform.platform()}, {crew.most_jobs()} cores, {self.jobs} used at the end, "
                 f"{crew.free_mb() or 0} MB of memory free now\n\nThe world: {how.worked:.0f} s x processes (this computer / the "
-                f"Mac: {how.slow:.2f})\n" + "".join(f"{name}: {a:.0f} s ({b} s on the Mac)\n" for a, b, name in steps), encoding="utf-8")
+                f"Mac: {how.slow:.2f})\n" + "".join(f"{name}: {a:.0f} s ({b} s on the Mac)\n" for a, b, name in steps)
+                + folder_summary(self.out.parent), encoding="utf-8")
         return not self.error
 
     copy_done, copy_whole, copy_error, stopped_copy = 0, 1, None, False

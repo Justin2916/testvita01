@@ -467,6 +467,7 @@ void Session::npcStrike(int ri)
 	float chance = roundf(attackTermOf(attackSkill(w, ri, wpn), w.actorAttribute(ri, ATTR_AGILITY), w.actorAttribute(ri, ATTR_LUCK),
 		r.fatigue, r.fatigueMax, w.actorEffect(ri, 117), w.actorEffect(ri, 47)) - playerDefense(helpless));
 	BlowRoll roll = rollBlow(chance, false, false);
+	lastStrikeChance = chance, lastStrikeLanded = roll.lands;
 	// (a missed blow follows through as the weakest)
 	if (Actor* a = w.actorOf(ri))
 		attackFollowThrough(*w.actorsOf(ri), *a, roll.lands ? charge : 0.0f);

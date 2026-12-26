@@ -139,6 +139,8 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	float playerSwing(float charge, const PlayerInput& in);   // the blow's strength for its follow-through (0: a miss)
 	void npcCombat(int ref, float dt);
 	void npcStrike(int ref);
+	float lastStrikeChance = 0.0f;      // (#37: the blow log's, aicombat.cpp: npcStrike's last chance and whether it landed)
+	bool lastStrikeLanded = false;
 	void npcWander(int ref, float dt);
 	bool npcTalkStand(int ref, float dt);
 	void npcPackage(int ref, float dt);          // travel / follow / escort / activate packages

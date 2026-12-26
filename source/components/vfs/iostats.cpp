@@ -108,6 +108,42 @@ const int kFolders = 16;
 Folder s_folders[kFolders];
 int s_folderCount = 0;
 SysLock s_folderLock = {};
+// (#37) the converted files' opens, the same way
+Folder s_conv[kFolders];
+int s_convCount = 0;
+}
+
+void ioNoteConverted(const char* path, u64 openTicks)
+{
+	// the converter's data folder's first folder under it ("cells", "fp"), else the file's own folder's name
+	char name[24] = "other";
+	const char* at = strstr(path, "/data/");
+	at = at ? at + 6 : nullptr;
+	if (at)
+	{
+		const char* end = strchr(at, '/');
+		if (!end)
+			snprintf(name, sizeof(name), "folder itself");
+		else
+			snprintf(name, sizeof(name), "%.*s", (int)(end - at) < 23 ? (int)(end - at) : 23, at);
+	}
+	SysLockGuard<SysLock> g(&s_folderLock);
+	int i = 0;
+	while (i < s_convCount && strcmp(s_conv[i].name, name) != 0)
+		i++;
+	if (i == s_convCount)
+	{
+		if (s_convCount == kFolders)
+			i = kFolders - 1;
+		else
+			snprintf(s_conv[s_convCount++].name, sizeof(Folder::name), "%s", name);
+	}
+	Folder& f = s_conv[i];
+	f.opens++;
+	f.openTicks += openTicks;
+	f.worst = openTicks > f.worst ? openTicks : f.worst;
+	if (sysTicksToMs(openTicks) > 50.0f)
+		f.slow++;
 }
 
 void ioNoteLoose(const char* path, u64 openTicks, u64 readTicks)
@@ -172,6 +208,21 @@ static void logFolders()
 	}
 	if (!line.empty())
 		logf("io: loose files by folder: %s", line.c_str());
+	line.clear();
+	for (int i = 0; i < s_convCount; i++)
+	{
+		Folder& f = s_conv[i];
+		if (!f.opens)
+			continue;
+		char b[160];
+		snprintf(b, sizeof(b), "%s%s %u (open %.1f ms each, worst %.0f, %u over 50 ms)", line.empty() ? "" : "; ", f.name, f.opens,
+			sysTicksToMs(f.openTicks) / f.opens, sysTicksToMs(f.worst), f.slow);
+		line += b;
+		f.opens = f.slow = 0;
+		f.openTicks = f.worst = 0;
+	}
+	if (!line.empty())
+		logf("io: converted files by folder: %s", line.c_str());
 }
 
 void ioLogSummary()

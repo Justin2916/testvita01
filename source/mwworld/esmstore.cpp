@@ -15,6 +15,7 @@
 #include "mwworld/esmhelpers.hpp"
 #include "mwdialogue/dialoguemanagerimp.hpp"
 #include "mwscript/scriptstore.hpp"
+#include "mwmechanics/canfight.hpp"
 
 std::string lower(const std::string& s)
 {
@@ -1340,6 +1341,35 @@ bool gameLoad(GameData& g, const char* path)
 		(int)g.objects.size(), (int)g.scripts.size(), (int)g.topics.size(), (int)g.journals.size(),
 		(int)g.sounds.size(), (int)g.voices.size(), mallinfo().uordblks / 1024, (unsigned)(Atom::poolBytes() / 1024),
 		(unsigned)(CardText::heapBytes() / 1024));
+	// (#37) What the data holds that the game's choices go by, counted once (a few thousand records, well under a
+	// millisecond): creatures by how they move (mwmechanics/canfight.hpp creatureMoveFlags), whether the converter recorded
+	// it (from #37: 0x80; before, a creature with none read as a walker), weapons with no speed. #36's tests passed while the
+	// data lacked what they checked: this says what the user's own data has
+	{
+		int walk = 0, swim = 0, fly = 0, walkSwim = 0, other = 0, recorded = 0, creatures = 0, noSpeed = 0, weapons = 0;
+		for (const ActorDef& a : g.actors)
+		{
+			if (!a.creature)
+				continue;
+			creatures++;
+			recorded += (a.afloat & 0x80) != 0;
+			const unsigned f = creatureMoveFlags(a.afloat) & 0x70u;
+			if (f == 0x40u) walk++;
+			else if (f == 0x10u) swim++;
+			else if (f == 0x20u) fly++;
+			else if (f == 0x50u) walkSwim++;
+			else other++;
+		}
+		for (auto& o : g.objects)
+			if (o.second.recType == REC_WEAP)
+			{
+				weapons++;
+				noSpeed += o.second.speed <= 0.0f;
+			}
+		logf("data: creatures by how they move: %d walk, %d swim, %d fly, %d walk and swim, %d other; %d of %d with it "
+			"recorded by the converter (#37 or later)", walk, swim, fly, walkSwim, other, recorded, creatures);
+		logf("data: weapons: %d, %d with no speed", weapons, noSpeed);
+	}
 	return true;
 }
 
