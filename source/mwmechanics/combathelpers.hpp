@@ -21,7 +21,7 @@ static const float kArmorSlotBaseWeight[11] = { 5, 30, 10, 10, 15, 20, 5, 5, 15,
 // distance less each one's collision box half length, Session::actorHalfLength; the player's 28.5, base_anim.nif's box)
 static const float kPlayerHalfLength = 28.5f;
 
-bool waterCreatureCanFight(World& w, int ri);
+bool creatureCanFight(World& w, int ri);      // (#36: the water's rules, mwmechanics/canfight.hpp)
 int weaponSkill(const Object* w);
 std::string blowGroup(const ActorSet& set, const Actor& a, Ref& r, const Object* w);
 void attackFollowThrough(ActorSet& set, Actor& a, float strength);

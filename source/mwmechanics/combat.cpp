@@ -28,29 +28,37 @@
 #include "components/debug/profile.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/combathelpers.hpp"
+#include "mwmechanics/canfight.hpp"
 #include "mwmechanics/fightterm.hpp"
 #include "mwmechanics/magiceffects.hpp"
 
 static const float kHeldLightShare = 0.5f;           // a held torch's colour on its holder (Actor::heldLight), against OpenMW
 
-// OpenMW's canFight for a creature that only swims (isPureWaterCreature: it swims, and neither walks, flies nor goes
-// on two legs): it can fight the player only when they wade, a quarter of their height under the surface
-// (World::isWading; the swim depth is 0.9 of it, fSwimHeightScale), or stand in reach and in sight. One that can't
-// doesn't start a fight (Actors::engageCombat), and gives up the one it's in (AiCombat::attack)
-bool waterCreatureCanFight(World& w, int ri)
+// Whether a creature can fight the player where the player is (#36: mwmechanics/canfight.hpp, OpenMW's canFight for the
+// water). Before #36 only one that only swims was held back: a cliff racer dived after a swimming player. One that can't
+// doesn't start a fight (Actors::engageCombat), and in one it backs off if it and the player have swung at each other,
+// else gives the fight up (AiCombat::attack, npcCombat)
+bool creatureCanFight(World& w, int ri)
 {
 	const Ref& r = w.refs[ri];
-	if (r.recType != REC_CREA || (w.game.actors[r.actor].afloat & 0x71) != 0x10)
+	if (r.recType != REC_CREA)
 		return true;
 	const Player& p = w.player;
-	if (w.underWater(p.feet[2] + 95.0f * 0.25f / 0.9f))
-		return true;
-	float reach = kCombatDistance * 0.9f + 40.0f;
-	float dx = p.feet[0] - r.pos[0], dy = p.feet[1] - r.pos[1];
-	if (dx * dx + dy * dy > reach * reach || fabsf(p.feet[2] - r.pos[2]) > reach)
-		return false;
-	float eyeA[3] = { r.pos[0], r.pos[1], r.pos[2] + 100.0f }, eyeB[3] = { p.feet[0], p.feet[1], playerEyeZ(p) };
-	return w.lineOfSight(eyeA, eyeB);
+	CanFightIn in;
+	in.flags = w.game.actors[r.actor].afloat;
+	// (World::isWading and isSwimming: a quarter and nine tenths of the player's height under the surface; this engine's
+	// swim depth, 95, is the nine tenths, fSwimHeightScale)
+	in.playerWading = w.underWater(p.feet[2] + 95.0f * 0.25f / 0.9f);
+	in.playerSwimming = p.swimming || w.underWater(p.feet[2] + 95.0f);
+	in.playerOnWater = p.waterWalk && !in.playerSwimming && w.underWater(p.feet[2] + 2.0f) && !w.underWater(p.feet[2] - 2.0f);
+	const float reach = kCombatDistance * 0.9f + 40.0f;
+	const float dx = p.feet[0] - r.pos[0], dy = p.feet[1] - r.pos[1];
+	if (dx * dx + dy * dy <= reach * reach && fabsf(p.feet[2] - r.pos[2]) <= reach)
+	{
+		float eyeA[3] = { r.pos[0], r.pos[1], r.pos[2] + 100.0f }, eyeB[3] = { p.feet[0], p.feet[1], playerEyeZ(p) };
+		in.inReachAndSight = w.lineOfSight(eyeA, eyeB);
+	}
+	return canFightHere(in);
 }
 
 // The weapon's own "up" sound, drawing it, by its type (OpenMW's weapon type table)
@@ -1060,7 +1068,7 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				npcDuel(i, dt);
 			// (never one on the player's side: a summon or a companion with a high Fight follows instead; OpenMW keeps the
 			// player's followers out of picking a fight with them)
-			else if (aggressive && !r.ally && !menu && !calm && npcAware(i) && w.lineOfSight(head, eye) && waterCreatureCanFight(w, i))
+			else if (aggressive && !r.ally && !menu && !calm && npcAware(i) && w.lineOfSight(head, eye) && creatureCanFight(w, i))
 			{
 				r.aggressor = true;
 				makeHostile(i);

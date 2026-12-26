@@ -48,6 +48,8 @@ struct Ref
 	int flee = -1;                // AI flee set by scripts (-1: the record's)
 	int alarm = -1;               // AI alarm set by scripts
 	bool attacked = false;        // GetAttacked: someone hit them
+	bool swungAtPlayer = false;   // (#36) swung at the player in the fight under way (OpenMW's hit attempt actor): one that
+	                              // can't fight there then backs off rather than give up (npcCombat)
 	float start[4] = {};          // where the level placed it (x, y, z, yaw): SetAtStart / GetStartingPos
 	float startRot[2] = {};       // and its x / y rotation there
 	float boxStart[6] = {};       // its box there (min, max): a moving object's box follows it

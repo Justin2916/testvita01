@@ -104,10 +104,19 @@ void Session::npcCombat(int ri, float dt)
 	const Object* wpn = w.game.object(r.weapon);
 	float dx = w.player.feet[0] - r.pos[0], dy = w.player.feet[1] - r.pos[1];
 	float dist = sqrtf(dx * dx + dy * dy);
-	if (dist > kHostileGiveUp || playerDead || !waterCreatureCanFight(w, ri))
+	// (#36) A creature that can't fight the player where the player is (in the water, out of its reach: mwmechanics/
+	// canfight.hpp): it backs off if it or the player has swung at the other in this fight, else gives it up (OpenMW's
+	// AiCombat::attack: hitAttemptMatchesTarget either way, ActionFlee)
+	const bool canFight = creatureCanFight(w, ri);
+	const bool backOff = !canFight && (r.swungAtPlayer || w.playerHitAttempt == ri);
+	if (dist > kHostileGiveUp || playerDead || (!canFight && !backOff))
 	{
+		if (!canFight && !playerDead && dist <= kHostileGiveUp)
+			logf("combat: %s gives up: it can't fight the player there (in the water or on it), and neither has swung at "
+				"the other", r.id.c_str());
 		r.ai = AI_IDLE;
 		r.fleeing = false;
+		r.swungAtPlayer = false;
 		if (Actor* a = w.actorOf(ri))
 			a->showWeapon = false;
 		return;
@@ -126,7 +135,7 @@ void Session::npcCombat(int ri, float dt)
 	// OpenMW's vanillaRateFlee: Flee 100 and up always flees; else (1 - health share) x fAIFleeHealthMult + Flee x
 	// fAIFleeFleeMult, plus the distance bias (iFightDistanceBase - fFightDistanceMultiplier x distance) when not 0;
 	// it flees at 100 or more (the action choice is made again every second or so)
-	const float fleeRating = fleeRatingOf(ri, dist);
+	const float fleeRating = backOff ? 100.0f : fleeRatingOf(ri, dist);
 	if (!r.fleeing && fleeRating >= 100.0f)
 	{
 		r.fleeing = true;
@@ -135,7 +144,7 @@ void Session::npcCombat(int ri, float dt)
 		npcSayTopic(ri, "Flee");
 		r.hitAt = -1.0f;
 		r.castSpell = -1;
-		logf("combat: %s flees", r.id.c_str());
+		logf("combat: %s flees%s", r.id.c_str(), backOff ? " (it can't fight the player there: in the water or on it)" : "");
 	}
 	if (r.fleeing)
 	{
@@ -378,6 +387,7 @@ void Session::npcCombat(int ri, float dt)
 				length = g.stop - g.start;
 			}
 			r.hitAt = w.time + windup;
+			r.swungAtPlayer = true;
 			r.shooting = ranged;
 			r.castSpell = -1;
 			r.attackTimer = length + 0.4f + frand() * 0.8f / fmaxf(0.5f, wpn ? wpn->speed : 1.0f);
