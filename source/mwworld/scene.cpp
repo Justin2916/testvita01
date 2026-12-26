@@ -1130,6 +1130,7 @@ bool World::enterCell(int index)
 	current = index;
 	if (!cells[index].interior)
 	{
+		terrainWatchArrived();
 		streamExterior(true);
 		// The arrival is in the cell under the feet, which streamExterior made the current one: a spot asked for in
 		// one cell but standing in the next (a Mark cast just over a border keeps the cell left) is whole once that
@@ -1201,9 +1202,134 @@ static void handOverWalkers(World& w, int index, const LevelCell& here)
 	}
 }
 
+// (#36) How soon the land comes in, three ways, after each load, each arrival through a door and each crossing into
+// another cell: the ground around the player (their own cell and the eight next to it, drawn in full: they are walked
+// on), what is in front (every cell of the view within 60 degrees of where the player faced when it started, in full
+// or as scenery past the loaded) and all the cells in view. Each counted from the moment it started: a load from its
+// "save: loaded" line, the rest from the frame the cell under the player changed. One line when all three are in, or
+// when the player went on before, or after 60 s. A load says what kind: the first of this run of the game, the place
+// the player was already in (a reload), or somewhere else. Read only: it changes nothing that loads
+namespace
+{
+struct TerrainWatch
+{
+	int centre = -1;              // the cell it is for; -1: none
+	u64 began = 0;
+	const char* kind = "";
+	std::vector<int> around, front, all;
+	u32 aroundMs = 0, frontMs = 0, allMs = 0;      // 0: not yet
+	float yaw = 0.0f;
+};
+TerrainWatch s_watch;
+const char* s_watchNext = nullptr;        // the kind of the next one, given by a load or an arrival
+u64 s_watchNextAt = 0;
+int s_watchLoads = 0;                     // loads of this run of the game
+int s_watchLastPlace = -1;                // the cell the player was in at the last frame played, indoors or out
+}
+
+static void watchSay(const World& w, const char* how)
+{
+	TerrainWatch& t = s_watch;
+	if (t.centre < 0 || t.centre >= (int)w.cells.size())
+		return;
+	auto ms = [](u32 v, char* b) { if (v) snprintf(b, 16, "%.1f s", v / 1000.0f); else snprintf(b, 16, "not yet"); return b; };
+	char a[16], f[16], l[16];
+	logf("terrain: %s %s: around you %s (9 cells), in front %s (%d), all in view %s (%d)%s", t.kind,
+		w.cells[t.centre].file.c_str(), ms(t.aroundMs, a), ms(t.frontMs, f), (int)t.front.size(), ms(t.allMs, l),
+		(int)t.all.size(), how);
+	t.centre = -1;
+}
+
+static void watchTick(const World& w, bool played)
+{
+	// (only the frames played: a load's own call and a door's are already in the place they go to, and the next frame
+	// starts its watch)
+	if (!played)
+		return;
+	TerrainWatch& t = s_watch;
+	const int here = w.current;
+	if (here >= 0)
+		s_watchLastPlace = here;
+	if (here < 0 || w.cells[here].interior)
+	{
+		if (t.centre >= 0)
+			watchSay(w, ", went indoors before");
+		return;
+	}
+	if (t.centre != here)
+	{
+		if (t.centre >= 0)
+			watchSay(w, ", went on before");
+		const LevelCell& c = w.cells[here];
+		t = TerrainWatch();
+		t.centre = here;
+		t.kind = s_watchNext ? s_watchNext : "after crossing into";
+		t.began = s_watchNext && s_watchNextAt ? s_watchNextAt : sysTimeMs();
+		s_watchNext = nullptr;
+		t.yaw = w.player.yaw;
+		const float fx = sinf(t.yaw), fy = cosf(t.yaw);
+		const int r = std::max(1, g_profile.sceneryCells);
+		for (int dy = -r; dy <= r; dy++)
+			for (int dx = -r; dx <= r; dx++)
+			{
+				const int ci = w.gridCell(c.gx + dx, c.gy + dy);
+				if (ci < 0)
+					continue;
+				t.all.push_back(ci);
+				if (abs(dx) <= 1 && abs(dy) <= 1)
+					t.around.push_back(ci);
+				// (the cell's middle seen from the player's feet)
+				const float mx = (c.gx + dx) * 8192.0f + 4096.0f - w.player.feet[0];
+				const float my = (c.gy + dy) * 8192.0f + 4096.0f - w.player.feet[1];
+				const float d = sqrtf(mx * mx + my * my);
+				if ((dx || dy) && d > 1.0f && (mx * fx + my * fy) / d > 0.5f)
+					t.front.push_back(ci);
+			}
+	}
+	const u32 now = (u32)(sysTimeMs() - t.began);
+	// (as the streaming's own test, and a cell with nothing to draw, open sea, is in once it was read)
+	auto in = [&](int ci) {
+		const LoadedCell* f = w.cells[ci].far;
+		return w.cells[ci].live || (f && (!f->merged.empty() || f->cell.batches.empty()));
+	};
+	auto allIn = [&](const std::vector<int>& v, bool live) {
+		for (int ci : v)
+			if (live ? !w.cells[ci].live : !in(ci))
+				return false;
+		return true;
+	};
+	if (!t.aroundMs && allIn(t.around, true))
+		t.aroundMs = std::max(now, 1u);
+	if (!t.frontMs && allIn(t.front, false))
+		t.frontMs = std::max(now, 1u);
+	if (!t.allMs && allIn(t.all, false))
+		t.allMs = std::max(now, 1u);
+	if (t.aroundMs && t.frontMs && t.allMs)
+		watchSay(w, "");
+	else if (now > 60000)
+		watchSay(w, ", 60 s on");
+}
+
+void World::terrainWatchLoaded()
+{
+	s_watchNext = s_watchLoads == 0 ? "after the first load of the game in" : current == s_watchLastPlace
+		? "after reloading in the same place," : "after loading somewhere else,";
+	s_watchNextAt = sysTimeMs();
+	s_watchLoads++;
+	watchSay(*this, ", a load came before");      // (a load starts it over, the same cell or not)
+}
+
+void World::terrainWatchArrived()
+{
+	watchSay(*this, ", a door came before");
+	s_watchNext = "after arriving in";
+	s_watchNextAt = sysTimeMs();
+}
+
 void World::streamExterior(bool all)
 {
 	MARK("streamExterior");
+	watchTick(*this, !all);
 	if (current < 0 || cells[current].interior)
 		return;
 	// Walked into another grid cell?

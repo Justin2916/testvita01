@@ -615,6 +615,7 @@ bool read(const std::string& path, std::vector<u8>& out)
 		cost.open = t1 - t0;
 		cost.read = sysTick() - t1;
 		ioEnd(IO_LOOSE, ok ? (u32)n : 0, cost, overlapped);
+		ioNoteLoose(e.loose.c_str(), cost.open, cost.read);
 		return ok;
 	}
 	Archive& a = *s_archives[e.archive];

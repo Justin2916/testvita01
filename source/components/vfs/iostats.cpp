@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <strings.h>
+#include <cctype>
 
 #include "components/debug/debuglog.hpp"
 
@@ -99,8 +101,82 @@ u64 ioThreadTicks()
 	return sysThreadSlot().ioTicks;
 }
 
+namespace
+{
+struct Folder { char name[24] = {}; u32 opens = 0, slow = 0; u64 openTicks = 0, readTicks = 0, worst = 0; };
+const int kFolders = 16;
+Folder s_folders[kFolders];
+int s_folderCount = 0;
+SysLock s_folderLock = {};
+}
+
+void ioNoteLoose(const char* path, u64 openTicks, u64 readTicks)
+{
+	// (the folder under Data Files, or the converter's "files/" folder and its first under it)
+	char name[24] = "other";
+	const char* at = nullptr;
+	const char* prefix = "";
+	for (const char* p = path; *p; p++)
+		if (strncasecmp(p, "Data Files/", 11) == 0)
+			at = p + 11, prefix = "";
+		else if (strncmp(p, "/files/", 7) == 0)
+			at = p + 7, prefix = "converter ";
+	if (at)
+	{
+		const char* end = strchr(at, '/');
+		if (!end)
+			snprintf(name, sizeof(name), "%sfolder itself", prefix);
+		else
+		{
+			int len = (int)(end - at);
+			snprintf(name, sizeof(name), "%s%.*s", prefix, len, at);
+			for (char* c = name; *c; c++)
+				*c = (char)tolower((unsigned char)*c);
+		}
+	}
+	SysLockGuard<SysLock> g(&s_folderLock);
+	int i = 0;
+	while (i < s_folderCount && strcmp(s_folders[i].name, name) != 0)
+		i++;
+	if (i == s_folderCount)
+	{
+		if (s_folderCount == kFolders)
+			i = kFolders - 1;                     // (the last stands for the rest)
+		else
+			snprintf(s_folders[s_folderCount++].name, sizeof(Folder::name), "%s", name);
+	}
+	Folder& f = s_folders[i];
+	f.opens++;
+	f.openTicks += openTicks;
+	f.readTicks += readTicks;
+	f.worst = openTicks > f.worst ? openTicks : f.worst;
+	if (sysTicksToMs(openTicks) > 50.0f)
+		f.slow++;
+}
+
+static void logFolders()
+{
+	std::string line;
+	SysLockGuard<SysLock> g(&s_folderLock);
+	for (int i = 0; i < s_folderCount; i++)
+	{
+		Folder& f = s_folders[i];
+		if (!f.opens)
+			continue;
+		char b[160];
+		snprintf(b, sizeof(b), "%s%s %u (open %.1f ms each, worst %.0f, %u over 50 ms; read %.0f ms)", line.empty() ? "" : "; ",
+			f.name, f.opens, sysTicksToMs(f.openTicks) / f.opens, sysTicksToMs(f.worst), f.slow, sysTicksToMs(f.readTicks));
+		line += b;
+		f.opens = f.slow = 0;
+		f.openTicks = f.readTicks = f.worst = 0;
+	}
+	if (!line.empty())
+		logf("io: loose files by folder: %s", line.c_str());
+}
+
 void ioLogSummary()
 {
+	logFolders();
 	static const char* const kKinds[IO_KINDS] = { "archive", "loose", "cell" };
 	const int n = s_rowCount.load();
 	for (int i = 0; i < n; i++)

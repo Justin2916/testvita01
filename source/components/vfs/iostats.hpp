@@ -29,5 +29,10 @@ void ioEnd(IoKind kind, u32 bytes, const IoCost& cost, bool overlapped);
 // much of it was the card (the "ai: ... took" and "distant: ..." lines)
 u64 ioThreadTicks();
 
+// (#36) A loose file read, by the folder it is in (Data Files' own top folder, textures, icons, sound ..., or the
+// converter's): how often each is opened and what the opens cost, to see whether a folder of thousands of files is slow
+// to open in (logged with the 10 s summary, "io: loose files by folder")
+void ioNoteLoose(const char* path, u64 openTicks, u64 readTicks);
+
 // Every 10 s from the main loop: "io: <thread> ..." for each thread that read since the last
 void ioLogSummary();

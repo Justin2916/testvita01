@@ -1927,6 +1927,7 @@ bool World::applySave(const char* path)
 	for (size_t i = 0; i < refs.size(); i++)
 		if (active(i))
 			syncActor(i);
+	terrainWatchLoaded();
 	logf("save: loaded %s, %s at %.0f %.0f %.0f%s", path, cellName().c_str(), player.feet[0], player.feet[1],
 		player.feet[2], skipped ? " (some entries no longer match the data)" : "");
 	return true;

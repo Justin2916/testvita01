@@ -12,6 +12,28 @@ from collections import Counter, defaultdict
 NUM = r"(-?[\d.]+)"
 
 
+def terrain_metrics(terrain, around_before=None, all_before=None):
+    """#36's land times: the first load's three, and the median of the crossings' (None: not in this log). A log from
+    before #36 has no terrain lines: around you is then the last of the nine loaded cells' arrival and all in view the
+    view in detail, both counted from the save loaded as #36 counts them; in front it can't tell"""
+    out = {}
+    first = next((t for t in terrain if t["kind"].startswith("after ") and "load" in t["kind"]), None)
+    for k, name in (("around", "around you"), ("front", "in front"), ("all", "all in view")):
+        out[f"after loading: {name} s"] = first[k] if first else None
+    if not terrain:
+        out["after loading: around you s"], out["after loading: all in view s"] = around_before, all_before
+    cross = [t for t in terrain if t["kind"] == "after crossing into"]
+    for k, name in (("around", "around you"), ("front", "in front"), ("all", "all in view")):
+        v = sorted(t[k] for t in cross if t[k] is not None)
+        out[f"crossings: {name} s (median)"] = v[len(v) // 2] if v else None
+    out["crossings measured (finished)"] = f"{len(cross)} ({sum(1 for t in cross if not t['cut'])})" if cross else None
+    kinds = {"after the first load of the game in": "first load", "after reloading in the same place": "reload, same place",
+             "after loading somewhere else": "load, new place"}
+    loads = [kinds.get(t["kind"], t["kind"]) for t in terrain if "load" in t["kind"]]
+    out["conditions: kind of load"] = ", ".join(dict.fromkeys(loads)) or None
+    return out
+
+
 def pct(xs, p):
     if not xs:
         return float("nan")
@@ -47,7 +69,7 @@ def report(path):
     loaded_save, startup_list = None, None      # (the conditions --compare shows: the save loaded; the file list's start)
     distant_swaps, distant_part, distant_frames = 0, 0, 0     # (#31's flicker count)
     threads_made, libc_retries = None, None     # (#32: threads made, and those given no C library state at first)
-    loaded_at, detail_lines = None, []          # (the save's arrival, and each cell arriving after it: when the view was whole)
+    loaded_at, detail_lines, detail_kinds, around_at = None, [], [], None          # (the save's arrival, and each cell arriving after it: when the view was whole)
     # (#33's: the world update's parts and the main thread's fixed check; the icon pages' wait; the creatures placed by
     # scripts. #32's far water and #33's hill test: their lines went in #34)
     world_parts, cpu_check, icons_line, placed_lines = defaultdict(list), [], None, []
@@ -60,6 +82,8 @@ def report(path):
     # marker sizes and the mapcheck)
     pose_split, motion, came, offscreen, offscreen_on = [], Counter(), [0, 0, 0, 0.0], [0] * 7, False
     map_sizes, map_check, map_check_on = [], [0, 0], False
+    # (#36's: the land's three times after each load, door and crossing; the card's read pieces; loose opens by folder)
+    terrain, read_pieces, loose_folders = [], None, defaultdict(lambda: [0, 0.0, 0])
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -100,6 +124,25 @@ def report(path):
             map_check[0] += int(mm[1]) if mm else 0
         elif s.startswith("mapcheck: DIFFERENT"):
             map_check[1] += 1
+        if s.startswith("terrain: "):
+            mm = re.match(r"terrain: (.*?) (ext_\S+): around you (not yet|[\d.]+ s) \(9 cells\), in front (not yet|[\d.]+ s) "
+                          r"\((\d+)\), all in view (not yet|[\d.]+ s) \((\d+)\)(.*)", s)
+            if mm:
+                sec = lambda v: None if v == "not yet" else float(v[:-2])
+                terrain.append({"kind": mm[1].rstrip(","), "cell": mm[2], "around": sec(mm[3]), "front": sec(mm[4]),
+                                "all": sec(mm[6]), "cut": mm[8].strip(", ")})
+        if s.startswith("card: files read in 64 KB pieces"):
+            read_pieces = "64 KB"
+        elif s.startswith("diagnostic: files read in the C library's 1 KB pieces"):
+            read_pieces = "1 KB (smallreads)"
+        if s.startswith("io: loose files by folder: "):
+            for part in s[len("io: loose files by folder: "):].split("; "):
+                mm = re.match(r"(.+?) (\d+) \(open ([\d.]+) ms each, worst \d+, (\d+) over 50 ms", part)
+                if mm:
+                    f = loose_folders[mm[1]]
+                    f[0] += int(mm[2])
+                    f[1] += int(mm[2]) * float(mm[3])
+                    f[2] += int(mm[4])
         if s.startswith("diagnostic: the bones of those out of view left behind"):
             offscreen_on = True
         if s.startswith("offscreenposes: "):
@@ -172,6 +215,9 @@ def report(path):
             loaded_at = t
         if loaded_at is not None and s.startswith("world: ") and (" in sight in " in s or s.split()[1:2] == ["streamed"]):
             detail_lines.append(t)
+            if s.split()[1:2] == ["streamed"] and not any(" in sight in " in x for x in detail_kinds):
+                around_at = t                 # (the last of the nine loaded before the first past them: logs before #36)
+            detail_kinds.append(s)
         if s.startswith("distant: far cells swapped"):
             mm = re.search(r"swapped for their square (\d+) times; a far cell drawn past the near view's end in (\d+) of (\d+)", s)
             if mm:
@@ -439,6 +485,14 @@ def report(path):
         out.append(f"offscreenposes on: bones left behind {o[0]} times, worked out again {o[1]}; brought up to the clock {o[2]} "
                    f"before the view test, {o[3]} after it (none expected), {o[4]} for effects; {o[5]} checked for being left "
                    f"out wrongly, {o[6]} were (none expected)")
+    for tr in terrain:
+        f = lambda v: "not yet" if v is None else f"{v} s"
+        out.append(f"terrain {tr['kind']} {tr['cell']}: around you {f(tr['around'])}, in front {f(tr['front'])}, all in view "
+                   f"{f(tr['all'])}" + (f" ({tr['cut']})" if tr['cut'] else ""))
+    if loose_folders:
+        out.append("loose files opened, by folder: " + "; ".join(
+            f"{k} {v[0]} ({v[1] / v[0]:.1f} ms each, {v[2]} over 50 ms)" for k, v in sorted(loose_folders.items(),
+                                                                                       key=lambda kv: -kv[1][0])))
     if map_check_on:
         out.append(f"mapcheck on: {map_check[0]} places compared with the way before #35, {map_check[1]} different")
     if icons_line:
@@ -500,6 +554,15 @@ def report(path):
         "offscreenposes: brought up after the view test": offscreen[3] if offscreen_on else None,
         "map: marker sizes ms": round(max(map_sizes), 1) if map_sizes else None,
         "mapcheck: differences": map_check[1] if map_check_on else None,
+        **terrain_metrics(terrain, round((around_at - loaded_at) / 1000, 1) if around_at and loaded_at else None,
+                          detail_s),
+        "card: read in pieces of": read_pieces,
+        "loose opens: textures (count)": loose_folders["textures"][0] if loose_folders else None,
+        "loose opens: textures ms each": round(loose_folders["textures"][1] / loose_folders["textures"][0], 1)
+        if loose_folders and loose_folders["textures"][0] else None,
+        "loose opens: all folders ms each": round(sum(v[1] for v in loose_folders.values())
+                                                  / max(1, sum(v[0] for v in loose_folders.values())), 1)
+        if loose_folders else None,
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,
