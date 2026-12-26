@@ -714,6 +714,7 @@ bool actorPlay(ActorSet& set, Actor& a, const char* group, AnimMode mode)
 	if (a.frozen || a.scripted)
 		return true;
 
+	char s_plain[40], s_swimTag[48];       // (#37: a weapon's movement's names in the water, below; group may point here)
 	// Swimming: the water's versions of walking every way, standing, being hit and dying (when the skeleton has them;
 	// a death while down or out: SwimDeathKnockDown / SwimDeathKnockOut, as OpenMW's hitStateToDeathState, else
 	// SwimDeath). Moving back or sideways in the water played the land groups
@@ -728,17 +729,43 @@ bool actorPlay(ActorSet& set, Actor& a, const char* group, AnimMode mode)
 			{ "DeathKnockDown", "SwimDeathKnockDown", "SwimDeath" }, { "DeathKnockOut", "SwimDeathKnockOut", "SwimDeath" },
 			{ "KnockDown", "SwimKnockDown" }, { "KnockOut", "SwimKnockOut" },
 			{ "TurnLeft", "SwimTurnLeft" }, { "TurnRight", "SwimTurnRight" } };
+		// (#37) A weapon's version of a movement, as a fight asks for it (RunForward1h, WalkBack2c, IdleHH: mwmechanics/
+		// combathelpers.hpp stanceGroup), swims as the plain one does: the swimming version with that weapon's ending when
+		// the skeleton has one, else the plain swimming one. It ran: people chasing the player with a weapon out ran
+		// through deep water on the land's legs. (OpenMW: the movement group in the water, swimming)
+		const size_t len = strlen(group);
+		const char* tag = nullptr;
+		if (len > 2 && len < sizeof(s_plain))
+			for (const char* t : { "1h", "2c", "2w", "hh", "1s" })
+				if (strcasecmp(group + len - 2, t) == 0)
+				{
+					memcpy(s_plain, group, len - 2);
+					s_plain[len - 2] = 0;
+					tag = group + len - 2;
+					break;
+				}
 		for (auto& s : kSwim)
-			if (strcasecmp(group, s[0]) == 0)
+		{
+			const bool plain = strcasecmp(group, s[0]) == 0, tagged = tag && strcasecmp(s_plain, s[0]) == 0;
+			if (!plain && !tagged)
+				continue;
+			if (tagged)
 			{
-				for (int k = 1; k < 3 && s[k]; k++)
-					if (actorFindGroup(actorSkeleton(set, a.skeleton), s[k]) >= 0)
-					{
-						group = s[k];
-						break;
-					}
-				break;
+				snprintf(s_swimTag, sizeof(s_swimTag), "%s%s", s[1], tag);
+				if (actorFindGroup(actorSkeleton(set, a.skeleton), s_swimTag) >= 0)
+				{
+					group = s_swimTag;
+					break;
+				}
 			}
+			for (int k = 1; k < 3 && s[k]; k++)
+				if (actorFindGroup(actorSkeleton(set, a.skeleton), s[k]) >= 0)
+				{
+					group = s[k];
+					break;
+				}
+			break;
+		}
 	}
 	int g = actorFindGroup(actorSkeleton(set, a.skeleton), group);
 	if (g < 0)
