@@ -114,6 +114,16 @@ bool Engine::prepare()
 	// Morrowind's Data Files indexed, then the GPU's memory, and the diagnostic screen in it: from here on the Vita shows
 	// the log as it grows
 	struct stat st;
+#ifdef __vita__
+	// (#36: files read in 64 KB pieces, platform/vita/stdio.cpp; ux0:data/vitawind/smallreads present, the C library's own
+	// 1 KB as before, for comparison runs. Before anything is read)
+	{
+		extern bool g_bigReads;
+		g_bigReads = stat("ux0:data/vitawind/smallreads", &st) != 0;
+		logf(g_bigReads ? "card: files read in 64 KB pieces (#36)"
+			: "diagnostic: files read in the C library's 1 KB pieces as before #36 (smallreads): loading slower");
+	}
+#endif
 	const char* dataFilesDir = kDataFilesDir;
 	if (stat(kDataFilesDir, &st) != 0 && stat(kOpenMwDataFilesDir, &st) == 0)
 		dataFilesDir = kOpenMwDataFilesDir;

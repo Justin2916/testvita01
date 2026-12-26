@@ -56,8 +56,8 @@ add_executable(vitawind ${GAME_SOURCES} ${VITA_SHADER_HEADER})
 target_include_directories(vitawind PRIVATE source source/legacy ${CMAKE_BINARY_DIR}/generated)
 # (the shader compiler: vitashark over the console's own libshacccg.suprx, loaded when a shader isn't compiled yet;
 # its extension hooks through taiHEN)
-# (--wrap=__sfp: the lock newlib leaves out, source/platform/vita/stdio.cpp)
-target_link_options(vitawind PRIVATE -Wl,--wrap=__sfp)
+# (--wrap=__sfp: the lock newlib leaves out; --wrap=fopen: a 64 KB buffer for files read; source/platform/vita/stdio.cpp)
+target_link_options(vitawind PRIVATE -Wl,--wrap=__sfp -Wl,--wrap=fopen)
 target_link_libraries(vitawind
   vitashark SceShaccCgExt SceShaccCg_stub taihen_stub SceKernelModulemgr_stub
   SceGxm_stub SceDisplay_stub SceCtrl_stub SceTouch_stub SceAudio_stub ScePower_stub SceRtc_stub
