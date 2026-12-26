@@ -67,7 +67,8 @@ Details, and what each comparison is worth, are in BUILD_PERFORMANCE_HISTORY.md.
    couple of full circles.
 5. Make one New save on the Saves screen, then quit through the menu.
 
-Run it once on "40, full view" and once on "60, view adapts". Send both logs. For #30, start the game twice before the
+Run it once on "40, full view" and once on "60, view adapts". Send both logs. (From #36 there is no "60, view adapts":
+the standard runs are Frame rate limit 40 and 30, at Very high, View 300%.) For #30, start the game twice before the
 first run: the first start writes the kept file list, so the second start's startup time is the one to compare.
 
 ## Comparing builds (from #31 on)
@@ -92,12 +93,136 @@ restart the game.
 | `threadtest` | At startup, before the title, makes 600 short threads one after another, each opening a file, and logs `threads: test: ...`. Adds a second or two to the start. | Before the one start meant for this check (from #32). | Right after that start, before the route. |
 | `fightcheck` | The attack on sight's shortcut (#34) checked against the full sum every time it is taken. Logs `diagnostic: the attack on sight's shortcut checked ...` at startup, `fightcheck: N shortcuts worked out in full as well, D disagreed` every 10 s, and a `fightcheck: DISAGREE on ...` line for each disagreement (the first 20; none are expected, and the full sum is used for it). The check costs what the shortcut saves, so the game is no faster than #33 while it is there. | Before one start meant for this check (from #34): play the route once with it. | After that run, before the timed routes: their numbers are taken without it. |
 | `mapcheck` | The corner map's marker sizes (#35) worked out the way before #35 as well, and compared. Logs `diagnostic: the map's marker sizes checked ...` at startup, `mapcheck: N places compared with the way before #35 (T ms that way): all the same` after each load, and a `mapcheck: DIFFERENT for "..."` line for each place that differs (the first 20; none are expected, and the old count is used for it). That run keeps the old ~0.6 s pause a few seconds after each load. | Before one start meant for this check (from #35): one load outdoors is enough. | After that run, before the timed routes. |
-| `offscreenposes` | A test to try (#35), not normal play: the bones of people and creatures not drawn the frame before are left behind their animation's clock (worked out again 4 times a second all the same), and brought up to it before anything shows or reads them. The clocks, and so everything that plays and when (idles, walking, deaths, scripts' animations, footsteps and creatures' noises), run as ever. Logs `diagnostic: the bones of those out of view left behind ...` at startup and an `offscreenposes:` line each second: how often bones were left, brought up before the view test, after it (none expected), for effects, and how many were checked for being left out of the view wrongly and were (none expected). | Only after the ordinary #35 runs: one run at 40 with it, from the same save. | Right after that run. Without it the game is exactly as without Step B. |
+| `offscreenposes` | #35's test file. From #36 what it tried is normal play, so the file does nothing: see `nooffscreenposes`. | - | Delete it whenever convenient. |
+| `nooffscreenposes` | (#36) Switches off what is normal from #36: every person's and creature's bones are worked out at their own rate, in view or not, as before #36. Logs `diagnostic: every actor's bones worked out at its own rate as before #36 (nooffscreenposes)` at startup. Without the file the log says `world: the bones of those out of view left behind their animation's clock (offscreenposes, normal from #36)` and keeps its `offscreenposes:` safety counts each second (both "wrongly" counts 0 expected). | For one comparison run at 40, after the ordinary #36 runs, from the same save. | Right after that run. |
+| `smallreads` | (#36) Files are read from the card in the C library's 1 KB pieces, as before #36, not 64 KB. Logs `diagnostic: files read in the C library's 1 KB pieces as before #36 (smallreads): loading slower`. Loading is expected to be slower with it. | For one comparison run (a fresh start and its first load is enough), after the ordinary #36 runs. | Right after that run. |
+| `fixedcellorder` | (#36) The cells around the player are read in the fixed order before #36 (north, east, south, west, then the corners; the ring by distance and the walking direction) and not nearest and in front first. Logs `diagnostic: cells read in the order before #36 (fixedcellorder)`. | For one comparison run, after the ordinary #36 runs: a fresh load and a walk. | Right after that run. |
+| `nokeeptextures` | (#36) Pictures are let go as soon as no cell holds them, as before #36, not kept for a reload. Logs `diagnostic: textures let go as soon as no cell holds them, as before #36 (nokeeptextures)`. Only reloads and loads elsewhere are affected. | For one comparison run with a same-place reload and a load elsewhere, after the ordinary #36 runs. | Right after that run. |
 | `showfar` | Removed in #34: does nothing now. (#32: drew the far cells reddish and the distant land greenish.) | - | Delete it whenever convenient. |
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #35 (prepared, not yet built)
+## Build #36 (prepared, not yet built)
+
+Each change is its own commit, so each can be measured apart; each new behaviour has a switch-off file (see the table)
+for a comparison run.
+
+### Why full detail took 19.4 s in #35 (investigation)
+
+**Confirmed, from the logs and the code:**
+- No timer is involved. The 25 cells around you are read one at a time on one thread, and the last of them was in at
+  19.4 s.
+- Most files were read from the card in **1 KB pieces**. The C library's file buffer (newlib's) is sized from what the
+  card says its block size is, and the Vita's SDK said nothing, so it fell back to 1 KB; every read then goes to the
+  card a kilobyte at a time. The game's own card test has measured this in every log since #31: **1.96 MB/s through
+  the C library against 10.4 MB/s** for the direct reads the archives use. Cells, people, clothes, loose files, icons,
+  sounds, the world map and the interface's font all went through it. (The SDK has since fixed this upstream with 64 KB;
+  our CI's SDK evidently doesn't have the fix yet. Its own table on the Vita: 1 KB 2.6 MB/s, 16 KB 9.9, 64 KB 11.1.)
+- The first cell is read at 0.85 s but appears only at 3.9 s, when the loading screen ends. The second is read while
+  the icons (9.5 MB), the sounds and the world map's picture (513 KB taking 4.6 s) are read too, at 0.37 MB/s. The rest
+  came at 0.35-0.9 s each.
+- The 8 cells next to yours were always read in the same order (north, east, south, west, then the corners), whichever
+  way you faced; the ring beyond by distance and the walking direction.
+
+**Suspected:** some runs land in a "slow pattern" where everything just after the load is 2-3 times slower (a clothes
+file 5.1 s to open against 0.27 s). Why is not known; the background file check had finished long before, and the
+startup card test doesn't predict it.
+
+### Changes
+
+- **Files read in 64 KB pieces** (`platform/vita/stdio.cpp`): every file opened for reading gets a 64 KB buffer, so
+  the card is asked for 64 KB at a time. Readers that set their own buffer keep it. Switch off: `smallreads`.
+- **Nearest and in front first** (`mwworld/scene.cpp`): the cells around you are read in the order of how near they
+  are and how much they are in front of you, then the ring beyond the same way. Switch off: `fixedcellorder`.
+- **The land measured three ways** (a new `terrain:` line after each load, door and crossing): *around you* (the 9
+  cells), *in front* (cells within 60 degrees of where you face) and *all in view*, with the kind of load (the first of
+  the game, a reload in the same place, a load elsewhere, a door). `io: loose files by folder` says where loose-file
+  opening time goes.
+- **Pictures kept for a reload** (`mwrender/objects.cpp`): a picture no cell holds any more is kept, up to 32 MB in
+  all, while at least 40 MB of graphics memory stays free (oldest let go first, and at once when memory is short), and
+  taken back without a card read when a cell asks for it again. The `textures kept:` line counts it. Switch off:
+  `nokeeptextures`.
+- **offscreenposes is normal play.** What #35's test file did is now how the game runs, whatever the People's movement
+  setting (the PC check runs at each of its posing rates). Its safety counts stay in the log for the next builds.
+  Switch off: `nooffscreenposes`.
+- **Creatures and the water** (`mwmechanics/canfight.hpp`): as in OpenMW, a creature that can only fly (a cliff racer)
+  or only walk (a guar, a kagouti) can't fight you while you swim, and one that can only walk can't fight you while you
+  walk on the water; one in reach and in sight still can. It gives up then, or backs off if one of you has swung at the
+  other. Creatures that can swim (a mudcrab, a dreugh, a slaughterfish) and those on two legs (daedra, undead) follow as
+  before. The slaughterfish's own rule is unchanged (it also bites a player in reach and in sight who isn't wading:
+  this engine's since #27; OpenMW's lets it bite only a wading one). Before, only creatures that can only swim were held
+  back, and a cliff racer dived after you. The log says `combat: X gives up: it can't fight the player there` or
+  `combat: X flees (it can't fight the player there)`.
+- **Picture settings:** Keep it smooth removed (the view never closes in by itself; Frame rate limit alone holds the
+  speed); View distance up to 400% and the master: Small things and People follow it in proportion and can still be set
+  apart; Small things no longer multiplied by View behind the scenes. Your settings are converted once, the picture the
+  same (300/300/300 becomes 300/310/300). See VITA.md, Picture.
+- **Extras:** the build number on the title screen, in the game menu and in the log's first line (with the commit). The
+  log's stamps count from the game's start: they were the console's own clock wrapped at 100,000,000 ms, which a Vita
+  left on for 28 hours passed mid-session (98,032,845 then 1,425,537: it seemed to restart). The big-memory notes now
+  go through the log's own writer: they wrote straight to the file from any thread and cut into other lines (a line's
+  start lost, or a line twice).
+- **Vivec's slow first frame (investigation):** the two slow scripts each read another cell's objects from the card on
+  their first run (`vivec__jeanne__trader`, 117 objects, 302-339 ms, and `old_mournhold__bazaar_sewers`, 199 objects,
+  294-337 ms; setting them out took only 14-15 ms of it). Those reads go through the C library, so 64 KB pieces should
+  shorten them (estimate). `world: read X objects` now says the card's part and the text's, and `, for a script`; the
+  report adds `cells read for a script`. The sky's first drawing (0.49 s) is not looked into yet.
+
+### Expected, not measured (estimates)
+
+- Cells, people and clothes reading faster from the card; how much depends on how much of their time was the reading
+  (against opening the files and setting them out), so full detail sooner by an unknown share.
+- Same-place reloads reading few pictures again (#35's long session: ~900 pictures, 18 MB, ~5 s of card time).
+- The update about 2 ms a frame cheaper at 40 with offscreenposes (as #35's run).
+- Picture settings: the same picture and speed as #35 at Very high.
+
+### To test
+
+Settings for every timed run: Quality **Very high** (View 300%, Small things 310%, People 300%, Smoothest), Far detail
+off. The Picture page should show 300 / 310 / 300 after the first start.
+
+1. **Ordinary runs (no testing files):** the ring route from save_009 once at Frame rate limit **40** and once at
+   **30**. Before each, start the game fresh and load save_009 (*the first load of the game*); after standing still,
+   load save_009 again from the menu (*a reload in the same place*); then load a save made somewhere else (*a load
+   elsewhere*), then go back to save_009 and do the route. The `terrain:` lines time all three.
+2. **Comparison runs**, one file at a time, at 40, from the same save, after the ordinary runs (create the file before
+   starting the game, delete it right after the run): `smallreads` (a fresh start and the first load is enough),
+   `fixedcellorder` (a fresh load and a walk), `nokeeptextures` (a reload in the same place and a load elsewhere),
+   `nooffscreenposes` (the route).
+3. **offscreenposes in normal play:** longer play outside the route, fights, crowds (Vivec, Balmora's market), turning
+   quickly, round corners, creatures over hills, and each People's movement setting once (Light, Smooth, Smoothest).
+   Watch for anyone missing, popping in late or posed wrongly. The log's `offscreenposes:` "wrongly" counts should stay 0.
+4. **Creatures and the water:** swim with a cliff racer, a guar or a kagouti after you (they should give up, or back
+   off if you had traded blows); with a mudcrab, a slaughterfish or a dreugh (they should still come); with a daedra or
+   a skeleton (they should still come).
+5. **Settings:** move View distance and see Small things and People move with it, then back; set Small things on its
+   own; check the presets.
+6. **Build number:** the title screen and the game menu say build 36; the log's first line says `Vita-Wind build 36`.
+
+Compare (`--compare` with #35's 40 run): `after loading: around you s`, `in front s`, `all in view s` (#35's "full
+detail" was 19.4 s for all in view; around you 12.3 s), `card: read in pieces of`, the loads' kinds, `textures kept:
+taken again without a read`, `cells read for a script`, the posing and update ms, and the slow frames. **Note:** #35's
+runs used offscreenposes only in the one test run, and "60, view adapts" no longer exists, so compare #36's 40 run with
+#35's offscreenposes run for the frame times, and with #35's ordinary 40 run for the loading.
+
+## Build #35 (tested on the Vita)
+
+Tested: the ring route from save_009, once at 40 and once at 60 (one each this time, not two), once at 40 with
+`offscreenposes` and once with `mapcheck`; and a long session in Vivec in normal play.
+
+**Results, confirmed (from the logs):**
+- **The corner map's pause is gone.** Its first drawing took 9-13 ms, down from 570-590 ms. `mapcheck` compared 95
+  places with the way before #35: 0 different.
+- **`offscreenposes`, at 40, against the ordinary run at 40:** posing 2.62 to 0.78 ms a frame; the whole world update
+  12.43 to 10.33 ms; seconds under 30 frames a second 8 to 4; late frames 544 to 313. Its safety counts were all 0
+  (nobody drawn on an old pose, nobody left out wrongly), and no problem was seen in play. One run each, so the frame
+  counts are an indication.
+- **Full detail after the load came at 19.4 s in every run**, the nine cells around you at 12.3 s. #36's investigation
+  found why (see #36).
+- In the long session: reloading in the same place read about 900 pictures (18 MB, about 5 s of card time) that had
+  been in memory a moment before; the first frame after the load in Vivec took 1.2 s (two scripts 0.64 s, the sky's
+  first drawing 0.49 s).
+
 
 Each change is its own commit, so each can be measured apart.
 

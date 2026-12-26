@@ -156,24 +156,44 @@ In the menus L and R change tabs, and Triangle on an item or a spell puts it on 
 
 ### Picture
 
-Options > Picture (`PictureDials` in `platform/console.hpp`), in hundredths of the 3DS version's distances. Measured in
-Balmora on a Vita, all with 4x antialiasing (2026-12-16):
+Options > Picture (`PictureDials` in `platform/console.hpp`). From #36 each of the three distances is a share of the
+original game's farthest view, 7,168 units, which drew everything that far: 100% is the original's for all three.
 
-| Quality | View | Small things | People | Movement | Frames a second |
-|---|---|---|---|---|---|
-| Light | 100% | 100% | 100% | Light | not measured with antialiasing |
-| Balanced | 140% | 150% | 150% | Smooth | not measured |
-| High | 200% | 200% | 200% | Smooth | 59.9 |
-| Very high (the default) | 300% | 300% | 300% | Smoothest | 50 to 60 |
-| Ultra | 600% | 300% | 300% | Smoothest | about 51 |
+- **View distance** (60% to 400%) is the master. Moving it moves Small things and People in proportion, and each keeps
+  its share of View, so moving View back returns them to where they were, even if one met its limit on the way. Either
+  of the two can still be set on its own; that sets its new share. Past the nine loaded cells (8,192 units or more
+  away) the view is the distant land.
+- **Small things** (20% to 400%): the smallest clutter is drawn to 7,168 x this, bigger things (carts, houses) farther,
+  as their size allows. Before #36 it was also multiplied by View behind the scenes (300% and 300% drew clutter to
+  22,500 units); now it isn't. Only the fog of the weather shortens it.
+- **People** (50% to 400%): people are drawn to 7,168 x this, but never past the loaded cells, which they stand in:
+  8,000 units, reached at about 112%. Above that the dial sets how far their hands and faces stay in full detail
+  (1,800 units x the dial), as it did above 133% before #36.
+
+| Quality | View | Small things | People | Movement |
+|---|---|---|---|---|
+| Light | 100% | 40% | 90% | Light |
+| Balanced | 140% | 70% | 150% | Smooth |
+| High | 200% | 140% | 200% | Smooth |
+| Very high (the default) | 300% | 310% | 300% | Smoothest |
+| Ultra | 400% | 400% | 400% | Smoothest |
+
+Balanced, High and Very high draw what they did in #35; Light and Ultra changed (Ultra's View was 600%, more than the
+original game's farthest view by six). A settings file from before #36 is put in these terms once, at the first start,
+the picture kept the same (`pictureFromBefore36`: 300/300/300 becomes 300/310/300), and the file then says
+`pictureversion=36`.
+
+**The view never closes in by itself (#36).** Keep it smooth and the Frame rate line ("60, view adapts", "40, full view")
+are gone: what is set is what is drawn, and **Frame rate limit** (20, 30, 40, 45, 50 or 60 a second) alone holds the
+speed. The 3DS's View distance Min / Mid / Max / Auto stays only in the 3DS's own menu.
 
 Far detail, off unless asked for and not part of Quality, brings one or two more rings of cells in at full detail, to be seen
 only (`World::scenery`: no people, scripts or collision; their batches joined, `cellMerge`). Measured with 300% near Seyda
-Neen: 58 frames a second with it off, 51 with one ring, 50 with two. Keep it smooth takes it away first. What the hills hide is
-never drawn (`horizonHides`): that alone saved 4 ms of a frame there.
+Neen: 58 frames a second with it off, 51 with one ring, 50 with two. Small things there keep their distance from before
+#36. What the hills hide is never drawn (`horizonHides`): that alone saved 4 ms of a frame there.
 
-Otherwise, past the nine loaded cells, the view is the distant land: coarse terrain and the big buildings. Small things and people stop
-at the loaded cells, so more than 300% would change nothing for them. Antialiasing is read as the game starts.
+The build number (`source/version.hpp`) shows on the title screen and in the game menu, and the log's first line names
+it with its commit. Antialiasing is read as the game starts.
 
 ### While developing
 
@@ -214,8 +234,18 @@ no disposition 0 to 100 may reach it. It also checks the full sum is the one use
 `python tools/test/maplabels_check.py` (#35, run by CI) checks the world map's marker sizes, counted once
 (`source/mwgui/maplabels.hpp`), against the count before #35 over awkward cell names and made-up worlds.
 `python tools/test/posecheck.py` (#35, run by CI, after `tools/test/native/build.py`) runs the game's own animation code
-on made-up skeletons twice, posing as before and leaving the bones behind their clock as the `offscreenposes` test does,
-and requires every clock and every read of the bones to come out the same.
+on made-up skeletons twice, posing as before and leaving the bones behind their clock as offscreenposes does (normal play
+from #36), and requires every clock and every read of the bones to come out the same. From #36 it runs at each posing
+rate the People's movement settings use (60, 30, 15 and 10 a second) as well as at the frame rate, so the saving is
+checked for Light, Smooth and Smoothest alike.
+
+`python tools/test/canfight_check.py` (#36, run by CI) checks the rule for creatures and the water
+(`source/mwmechanics/canfight.hpp`) against OpenMW's own, written out in the script, over all 256 movement flags a
+creature's record can carry and every place the player can be: dry land, wading, swimming, standing on the water.
+
+`python tools/test/picturecheck.py` (#36, run by CI) checks the Picture dials (`source/platform/console.cpp`): every
+setting #35's menu could hold put in #36's terms with the same clutter distance, View moving the other two in proportion
+and back, and the distances they come to.
 
 ## The PC test build
 
