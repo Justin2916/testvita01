@@ -1202,6 +1202,8 @@ static void handOverWalkers(World& w, int index, const LevelCell& here)
 	}
 }
 
+bool g_facingCellOrder = true;     // (#36: the cells in front first; ux0:data/vitawind/fixedcellorder, as before)
+
 // (#36) How soon the land comes in, three ways, after each load, each arrival through a door and each crossing into
 // another cell: the ground around the player (their own cell and the eight next to it, drawn in full: they are walked
 // on), what is in front (every cell of the view within 60 degrees of where the player faced when it started, in full
@@ -1419,20 +1421,29 @@ void World::streamExterior(bool all)
 	// one ahead counting up to 1500 nearer (at a run). A fixed order (north, east, south, west, then the corners) gave an Old 3DS's room for two or three
 	// neighbours to whichever came first in it, often behind the player, and the cell ahead came only once walked into
 	float speed = sqrtf(streamHeading[0] * streamHeading[0] + streamHeading[1] * streamHeading[1]);
+	// (#36) The Vita: the way the player looks counts too, up to `facing` nearer for a cell straight ahead (its middle
+	// from the feet); one behind counts that much farther off. Asked each time a cell is picked, so a turn changes what
+	// comes next at once. The eight next to the player 2000 (the nearest edge still leads: a cell one is about to walk
+	// into comes first wherever one looks), those past them 4000 (one in sight ahead before one as near behind).
+	// ux0:data/vitawind/fixedcellorder present: the order as before #36 (north, east, south, west, the corners; past
+	// them by distance and the way walked only)
+	const bool facingOrder = streamThreaded && g_facingCellOrder;
+	const float fwd[2] = { sinf(player.yaw), cosf(player.yaw) };
+	float facing = 0.0f;
 	auto score = [&](int ci, float* edge) {
 		float x0 = cells[ci].gx * 8192.0f, y0 = cells[ci].gy * 8192.0f;
 		float ox = fmaxf(fmaxf(x0 - player.feet[0], player.feet[0] - (x0 + 8192.0f)), 0.0f);
 		float oy = fmaxf(fmaxf(y0 - player.feet[1], player.feet[1] - (y0 + 8192.0f)), 0.0f);
 		*edge = sqrtf(ox * ox + oy * oy);
 		float s = *edge;
-		if (speed > 50.0f)
-		{
-			float dx = x0 + 4096.0f - player.feet[0], dy = y0 + 4096.0f - player.feet[1], d = sqrtf(dx * dx + dy * dy);
-			if (d > 1.0f)
-				s -= 1500.0f * fminf(1.0f, speed / 300.0f) * (dx * streamHeading[0] + dy * streamHeading[1]) / (d * speed);
-		}
+		float dx = x0 + 4096.0f - player.feet[0], dy = y0 + 4096.0f - player.feet[1], d = sqrtf(dx * dx + dy * dy);
+		if (speed > 50.0f && d > 1.0f)
+			s -= 1500.0f * fminf(1.0f, speed / 300.0f) * (dx * streamHeading[0] + dy * streamHeading[1]) / (d * speed);
+		if (facing > 0.0f && d > 1.0f)
+			s -= facing * (dx * fwd[0] + dy * fwd[1]) / d;
 		return s;
 	};
+	facing = facingOrder ? 2000.0f : 0.0f;
 	int best = -1, nearest = -1;
 	float bestScore = 1e9f, nearestEdge = 1e9f;
 	for (int dy = -1; dy <= 1; dy++)
@@ -1449,7 +1460,7 @@ void World::streamExterior(bool all)
 			}
 			// (the fixed order the quest runs were tuned with, unless streamAhead: in the Hlaalu questline the other order
 			// moved the timing so that the player fell through the Council Manor's floor, to be looked into)
-			if (!streamAhead || !g_profile.streamWaitsForBlock)
+			if ((!streamAhead || !g_profile.streamWaitsForBlock) && !facingOrder)
 			{
 				static const int ord[3][3] = { { 7, 2, 6 }, { 3, 9, 1 }, { 5, 0, 4 } };   // [dy+1][dx+1]: N E S W, then NE NW SE SW
 				s = (float)ord[dy + 1][dx + 1];
@@ -1467,6 +1478,7 @@ void World::streamExterior(bool all)
 		if (all || streamJob || freed || streamPaused || g_profile.sceneryCells < 2 || sysTimeMs() < streamRetryAt
 			|| time < sceneryRetryAt || !roomForScenery())
 			return;
+		facing = facingOrder ? 4000.0f : 0.0f;
 		for (int dy = -g_profile.sceneryCells; dy <= g_profile.sceneryCells; dy++)
 			for (int dx = -g_profile.sceneryCells; dx <= g_profile.sceneryCells; dx++)
 			{

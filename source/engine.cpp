@@ -160,6 +160,12 @@ bool Engine::prepare()
 			logf("diagnostic: the map's marker sizes checked against the way before #35 (mapcheck): the pause after a load stays");
 		// (#35, a test to try, off unless ux0:data/vitawind/offscreenposes is there: the bones of those not on screen
 		// left behind their clock, which moves on as ever; mwrender/animation.hpp)
+		// (#36: the cells in front and nearest first, mwworld/scene.cpp; ux0:data/vitawind/fixedcellorder present, the
+		// order as before #36, for comparison runs)
+		extern bool g_facingCellOrder;
+		g_facingCellOrder = stat("ux0:data/vitawind/fixedcellorder", &st) != 0;
+		logf(g_facingCellOrder ? "world: cells read nearest and in front first (#36)"
+			: "diagnostic: cells read in the order before #36 (fixedcellorder): north, east, south, west, then the corners");
 		g_offscreenPoses = stat("ux0:data/vitawind/offscreenposes", &st) == 0;
 		if (g_offscreenPoses)
 			logf("diagnostic: the bones of those out of view left behind their animation's clock (offscreenposes), brought "
