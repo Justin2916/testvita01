@@ -137,6 +137,16 @@ void Session::drawPlayHud()
 	const float kTiny = 0.5f, kSmall = 0.62f, kNote = 0.68f;
 	HudClock clock;
 	clock.mark(HP_OVER);
+	// (#37) The parts' first drawing whole after the load (windowmanagerstate.hpp hudFirst): part, has something to show, shown
+	if (!hudFirstAt)
+		hudFirstAt = sysTick();
+	auto hudPart = [this](int part, bool needed, bool shown) {
+		if (hudFirstTold || hudFirst[part] >= 0)
+			return;
+		hudFirstNeeded[part] = hudFirstNeeded[part] || needed;
+		if (needed && shown)
+			hudFirst[part] = (int)((sysTick() - hudFirstAt) * 1000 / kSysTickHz);
+	};
 	// ---- over the whole view, under everything else
 	if (w.stats.werewolf && !thirdPerson)
 	{
@@ -319,13 +329,15 @@ void Session::drawPlayHud()
 		static Called called;
 		slot(x, slotY, kSlot);
 		const char* hand = wo ? nullptr : hudHandArt();
+		bool weaponIcon = false;
 		if (hand)
 		{
 			const auto& art = w.game.art.hud.find(hand)->second;
 			uiArt(art.file, art.w, art.h, x + 6 * size, slotY + 6 * size, kSlot - 12 * size, kSlot - 12 * size);
 		}
-		else if (!(wo && uiIcon(wo->iconIx, x + 5 * size, slotY + 5 * size, kSlot - 10 * size)))
+		else if (!(wo && (weaponIcon = uiIcon(wo->iconIx, x + 5 * size, slotY + 5 * size, kSlot - 10 * size))))
 			text(x + kSlot / 2, slotY + kSlot / 2 - uiLineHeight(kSmall) / 2, kSmall, kAsh, wo ? wo->name.str().substr(0, 4) : "Fist", 0);
+		hudPart(1, wo != nullptr, weaponIcon);
 		const std::string name = wo ? wo->name.str() : w.game.gmstLabel("sskillhandtohand", "Hand-to-hand");
 		if (float a = shownFor(called, name, w.time))
 			text(x, slotY - uiLineHeight(kNote) - 4, kNote, tone(kBone, a), name);
@@ -345,6 +357,7 @@ void Session::drawPlayHud()
 			auto me = w.game.magicEffects.find(sp->second.effects[0].effect);
 			drawn = me != w.game.magicEffects.end() && me->second.iconIx >= 0 && uiIcon(me->second.iconIx, x + 10 * size, slotY + 10 * size, kSlot - 20 * size);
 		}
+		hudPart(2, have && !sp->second.effects.empty(), drawn);
 		if (have && !drawn)
 			text(x + kSlot / 2, slotY + kSlot / 2 - uiLineHeight(kSmall) / 2, kSmall, col::link, sp->second.name.substr(0, 4), 0);
 		if (float a = shownFor(called, have ? sp->second.name : "", w.time))
@@ -364,6 +377,7 @@ void Session::drawPlayHud()
 		const u64 d0 = sysTick();
 		drawMapView(mx, my, kMapSize, kMapSize, 1.25f, false, w.current >= 0 && w.cells[w.current].interior);
 		// (#34: with the hand-over's line, where a slow map frame's time went)
+		hudPart(0, !w.game.map.file.empty(), mapLoaded);
 		if (mapLoaded && !mapFirstDrawTold)
 		{
 			mapFirstDrawTold = true;
@@ -384,10 +398,12 @@ void Session::drawPlayHud()
 	clock.mark(HP_EFFECTS);
 	std::vector<ActiveEffect> magic = hudEffects();
 	hudEffectIcons = 0;
+	int effectIcons = 0;                   // (#37: with an icon to draw)
 	for (size_t k = 0; k < magic.size() && k < 12; k++)
 	{
 		auto me = w.game.magicEffects.find(magic[k].effect);
 		const float is = roundf(26 * words), ix = mx - 10 - is - (k % 6) * (is + 4), iy = foot - is - (k / 6) * (is + 4);
+		effectIcons += me != w.game.magicEffects.end() && me->second.iconIx >= 0;
 		if (me == w.game.magicEffects.end() || me->second.iconIx < 0 || !uiIcon(me->second.iconIx, ix, iy, is))
 			continue;
 		hudEffectIcons++;
@@ -402,6 +418,24 @@ void Session::drawPlayHud()
 			effectTip = { what, left + " (" + sh.source + ")" };
 			effectTipUntil = w.time + 3.0f;
 			playSound(-1, "Menu Click");
+		}
+	}
+	hudPart(3, effectIcons > 0, hudEffectIcons == effectIcons);
+	if (!hudFirstTold)
+	{
+		const int since = (int)((sysTick() - hudFirstAt) * 1000 / kSysTickHz);
+		bool waiting = false;
+		for (int p = 0; p < 4; p++)
+			waiting = waiting || (hudFirstNeeded[p] && hudFirst[p] < 0);
+		if (!waiting || since > 30000)
+		{
+			hudFirstTold = true;
+			static const char* const kPart[4] = { "map picture", "weapon icon", "spell icon", "magic at work" };
+			std::string line;
+			for (int p = 0; p < 4; p++)
+				line += std::string(p ? ", " : "") + kPart[p] + " " + (hudFirst[p] >= 0 ? std::to_string(hudFirst[p]) + " ms"
+					: hudFirstNeeded[p] ? "not in 30 s" : "nothing to show");
+			logf("hud: first drawn after the load (from the HUD's first frame): %s", line.c_str());
 		}
 	}
 	if (w.time < effectTipUntil && !effectTip.empty())

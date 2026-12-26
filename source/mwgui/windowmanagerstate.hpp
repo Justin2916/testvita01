@@ -47,6 +47,12 @@ struct WindowManagerState
 	u64 mapAskedAt = 0, mapDoneSeenAt = 0;
 	u32 mapEndFrames = 0;
 	bool mapFirstDrawTold = false;
+	// (#37) When the HUD's parts were first drawn whole after the load, in ms from its first frame (-1 not yet): the map's
+	// picture, the weapon's icon, the spell's, the magic at work's. "hud: first drawn" once every part with something to
+	// show has been, or 30 s on
+	u64 hudFirstAt = 0;
+	int hudFirst[4] = { -1, -1, -1, -1 };
+	bool hudFirstNeeded[4] = {}, hudFirstTold = false;
 	// The map screen: zoom step (kMapZooms), the view's centre in map pixels, panned by D-pad or finger
 	static constexpr int kMapZoomSteps = 5;
 	int mapZoomIdx = 0;

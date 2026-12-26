@@ -5,6 +5,8 @@
 #include "platform/pad.hpp"
 
 #include <atomic>
+#include <memory>
+#include <sys/stat.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -286,36 +288,63 @@ static u32 themeColor(const char* key, u32 fallback)
 	return it != s_def.colors.end() ? it->second : fallback;
 }
 
-// The Vita's icon pages, read once by a thread of their own while the game starts: s_iconsIn[0 .. s_iconsRead) are done, and
-// the main thread takes them over as it draws (iconsTake). No thread (the PC build): each is read when first drawn
-struct IconIn { C3D_Tex tex; bool ok = false; };
-static std::vector<IconIn> s_iconsIn;
+// The Vita's icon pages, read once by a thread of their own while the game starts, and the main thread takes each over as it
+// draws (iconsTake). (#37) In page order, but a page something is drawing from and doesn't have yet (the HUD's weapon, its
+// spell, the magic at work) is read next (s_iconWant): #36 read all 19 in order, the HUD's last. No thread (the PC build):
+// each is read when first drawn
+struct IconIn { C3D_Tex tex; bool ok = false; std::atomic<bool> done{ false }; bool taken = false; };
+static std::unique_ptr<IconIn[]> s_iconsIn;
 static std::vector<std::string> s_iconFiles;
-static std::atomic<int> s_iconsRead{ 0 };
+static std::atomic<int> s_iconWant{ -1 };
 static std::atomic<bool> s_iconsStop{ false };
 static SysThread* s_iconThread = nullptr;
-static int s_iconsTaken = 0;
+static int s_iconsLeft = 0;              // (not taken over yet)
 
 static void iconThread(void*)
 {
-	for (size_t i = 0; i < s_iconFiles.size() && !s_iconsStop; i++)
+	const int n = (int)s_iconFiles.size();
+	for (int next = 0, read = 0; read < n && !s_iconsStop; read++)
 	{
+		int i = s_iconWant.exchange(-1);
+		if (i < 0 || i >= n || s_iconsIn[i].done.load(std::memory_order_relaxed))
+		{
+			while (next < n && s_iconsIn[next].done.load(std::memory_order_relaxed))
+				next++;
+			if (next >= n)
+				break;
+			i = next;
+		}
 		s_iconsIn[i].ok = loadTex(s_iconFiles[i], &s_iconsIn[i].tex, GPU_LINEAR);
-		s_iconsRead.store((int)i + 1, std::memory_order_release);
+		s_iconsIn[i].done.store(true, std::memory_order_release);
 	}
 }
 
 static void iconsTake()
 {
-	for (const int ready = s_iconsRead.load(std::memory_order_acquire); s_iconsTaken < ready; s_iconsTaken++)
+	if (s_iconsLeft <= 0)
+		return;
+	for (size_t i = 0; i < s_iconFiles.size() && i < s_iconPages.size(); i++)
 	{
-		IconIn& in = s_iconsIn[s_iconsTaken];
-		IconPage& pg = s_iconPages[s_iconsTaken];
+		IconIn& in = s_iconsIn[i];
+		if (in.taken || !in.done.load(std::memory_order_acquire))
+			continue;
+		in.taken = true;
+		s_iconsLeft--;
+		IconPage& pg = s_iconPages[i];
 		if (in.ok && !pg.loaded)
 			pg.tex = in.tex, pg.loaded = true;
 		else if (in.ok)
 			C3D_TexDelete(&in.tex);
 	}
+}
+
+// (#37) Whether a page is still on its way from the thread (asked for next if so)
+static bool iconOnItsWay(int page)
+{
+	if (!s_iconThread || page >= (int)s_iconFiles.size() || s_iconsIn[page].taken)
+		return false;
+	s_iconWant.store(page, std::memory_order_relaxed);
+	return true;
 }
 
 static void iconsStop()
@@ -336,8 +365,8 @@ static void iconsStart()
 	s_iconFiles.clear();
 	for (auto& p : s_def.iconPages)
 		s_iconFiles.push_back(s_dataDir + "/" + p.first);
-	s_iconsIn.assign(s_iconFiles.size(), IconIn());
-	s_iconsRead = 0, s_iconsTaken = 0, s_iconsStop = false;
+	s_iconsIn.reset(new IconIn[s_iconFiles.size()]);
+	s_iconsLeft = (int)s_iconFiles.size(), s_iconWant = -1, s_iconsStop = false;
 	s_iconThread = sysThreadCreate(iconThread, nullptr, 96 * 1024, 4, CORE_AUDIO, "mw-icons");
 }
 
@@ -358,14 +387,31 @@ void uiFreeTheme()
 	s_wrapCache.clear();
 }
 
+// (#37) The theme in memory is this one's files (the title's, then every game loaded from the same folder): kept, its icon
+// pages too, the thread reading any it hasn't yet. #36 let all of them go and read them again at every load: 19 pages, 4.75
+// MB, 2.5 to 5.8 s, and the HUD's icons came in last. ux0:data/vitawind/reloadicons present: read again, as #36 did
+static bool themeIsInMemory(const char* dataDir, const UiThemeDef& def)
+{
+	struct stat st;
+	if (stat("ux0:data/vitawind/reloadicons", &st) == 0)
+		return false;
+	return s_dataDir == dataDir && s_def.fontFile == def.fontFile && s_def.fontLine == def.fontLine && s_def.atlasFile == def.atlasFile
+		&& s_def.iconPages == def.iconPages && s_def.iconSize == def.iconSize && s_def.iconPage == def.iconPage
+		&& s_fontOn == (!def.fontFile.empty() && def.fontLine > 0.0f) && s_atlasOn == !def.atlasFile.empty()
+		&& s_iconPages.size() == def.iconPages.size() && uiThemeIntact();     // (its memory changed: read again)
+}
+
 void uiLoadTheme(const char* dataDir, const UiThemeDef& def)
 {
-	uiFreeTheme();
+	const bool kept = themeIsInMemory(dataDir, def);
+	if (!kept)
+		uiFreeTheme();
 	s_def = def;
 	s_artDir = dataDir;
 	s_dataDir = dataDir;
+	s_wrapCache.clear();
 	std::string dir = std::string(dataDir) + "/";
-	if (!def.fontFile.empty() && def.fontLine > 0.0f && loadTex(dir + def.fontFile, &s_fontTex, GPU_LINEAR, true))
+	if (kept ? s_fontOn : (!def.fontFile.empty() && def.fontLine > 0.0f && loadTex(dir + def.fontFile, &s_fontTex, GPU_LINEAR, true)))
 	{
 		s_fontOn = true;
 		memset(s_asciiHas, 0, sizeof(s_asciiHas));
@@ -376,10 +422,21 @@ void uiLoadTheme(const char* dataDir, const UiThemeDef& def)
 				s_asciiHas[g.first] = true;
 			}
 	}
-	if (!def.atlasFile.empty())
-		s_atlasOn = loadTex(dir + def.atlasFile, &s_atlasTex, GPU_NEAREST, true);
-	s_iconPages.resize(def.iconPages.size());
-	iconsStart();
+	if (!kept)
+	{
+		if (!def.atlasFile.empty())
+			s_atlasOn = loadTex(dir + def.atlasFile, &s_atlasTex, GPU_NEAREST, true);
+		s_iconPages.resize(def.iconPages.size());
+		iconsStart();
+	}
+	else
+	{
+		int in = 0;
+		for (auto& p : s_iconPages)
+			in += p.loaded;
+		logf("ui: the theme kept from before (font, frames, %d of %d icon pages in memory%s)", in, (int)s_iconPages.size(),
+			s_iconThread && s_iconsLeft > 0 ? ", the rest on their way" : "");
+	}
 	// Morrowind.ini colours
 	col::text = themeColor("normal", col::text);
 	col::textOver = themeColor("normal_over", col::textOver);
@@ -866,8 +923,8 @@ bool uiIcon(int icon, float x, float y, float size)
 	IconPage& pg = s_iconPages[page];
 	if (!pg.loaded)
 	{
-		if (s_iconThread && page >= s_iconsTaken)
-			return false;                 // (on its way)
+		if (iconOnItsWay(page))
+			return false;                 // (on its way: read next)
 		// (one that couldn't load, linear memory full, is tried again every 60 frames, 2 or 3 s: it stayed an icon-less box
 		// all session)
 		if (pg.failedAt && s_frame - pg.failedAt < 60)
