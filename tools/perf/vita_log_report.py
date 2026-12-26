@@ -85,6 +85,8 @@ def report(path):
     # (#36's: the land's three times after each load, door and crossing; the card's read pieces; loose opens by folder)
     terrain, read_pieces, loose_folders = [], None, defaultdict(lambda: [0, 0.0, 0])
     kept_line, keep_textures = None, None
+    # (#36: a cell's objects read for a script, as Vivec's first frame did: ms, the card's part, the text's)
+    script_reads = []
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -348,6 +350,10 @@ def report(path):
             tex_lines.append(s)
         elif s.startswith("textures kept: ") and "Session:" in s:
             kept_line = s
+        elif s.startswith("world: read ") and " objects (" in s:
+            mm = re.match(r"world: read (\S+) objects \(\d+\) in (\d+) ms(?: \(card ([\d.]+), text ([\d.]+)\))?(, for a script)?", s)
+            if mm and mm[5]:
+                script_reads.append((mm[1], int(mm[2]), float(mm[3]), float(mm[4])))
         elif s.startswith("distant: big objects"):
             distant_keep.append(s)
         elif s.startswith("vfs: ") and ("loose files" in s or "kept list" in s or "Data Files changed" in s):
@@ -426,6 +432,10 @@ def report(path):
                        f"{within[1]}, under 5 minutes {within[2]}, longer {within[3]}")
         if kept_line:
             out.append("textures kept (#36): " + kept_line[len("textures kept: "):])
+    if script_reads:
+        out.append(f"cells' objects read for a script (#36): {len(script_reads)}, {sum(r[1] for r in script_reads)} ms in all "
+                   f"(card {sum(r[2] for r in script_reads):.0f}, text {sum(r[3] for r in script_reads):.0f}); slowest "
+                   + ", ".join(f"{r[0]} {r[1]} ms" for r in sorted(script_reads, key=lambda r: -r[1])[:3]))
     else:
         out.append("textures read again: missing (before #30)")
     out.append("distant objects kept: " + ("\n  " + "\n  ".join(distant_keep) if distant_keep else "missing (before #30)"))
@@ -574,6 +584,9 @@ def report(path):
         if tex_lines and re.search(r"again \(\d+ KB, (\d+) ms\)", tex_lines[-1]) else None,
         "textures kept: taken again without a read (session)": int(re.search(r"Session: (\d+) taken again", kept_line)[1])
         if kept_line else None,
+        "cells read for a script: count": len(script_reads) if script_reads else None,
+        "cells read for a script: ms each": round(sum(r[1] for r in script_reads) / len(script_reads)) if script_reads else None,
+        "cells read for a script: card ms each": round(sum(r[2] for r in script_reads) / len(script_reads)) if script_reads else None,
         "loose opens: textures (count)": loose_folders["textures"][0] if loose_folders else None,
         "loose opens: textures ms each": round(loose_folders["textures"][1] / loose_folders["textures"][0], 1)
         if loose_folders and loose_folders["textures"][0] else None,

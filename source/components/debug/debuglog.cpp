@@ -16,6 +16,14 @@
 #include <unistd.h>
 
 static FILE* s_log;
+// (#36) Each line's stamp: milliseconds since the log was opened. It was the console's own clock (time since it was
+// switched on) wrapped at 100,000,000 ms, which a Vita left on for 28 hours passed mid-session: the stamps fell from
+// 98,032,845 to 1,425,537 and seemed to restart
+static u64 s_logStart = 0;
+static unsigned long long logStamp()
+{
+	return sysTimeMs() - s_logStart;
+}
 // A write to the card costs 12 to 25 ms on hardware, more than a frame: in play the lines gather in memory (s_pending) and
 // a thread of its own writes them twice a second
 // (logBuffered); a stall the watchdog sees, a crash and the quit write them at once
@@ -68,6 +76,18 @@ static void gather(const char* line)
 	}
 	sysUnlock(&s_pendingLock);
 }
+// (#36) A line made in a `new` (the memory notes below), with the others: it was written straight to the file, from any
+// thread, while the log's own thread wrote the gathered lines to it too, and the two cut into each other (a line's start
+// lost, or one twice, the first cut short). Gathering takes no memory (the two buffers are the log's own)
+static void logLine(const char* stamped)
+{
+	if (!s_log)
+		return;
+	gather(stamped);
+	if (!s_buffered || !s_writer)
+		writePending();
+}
+
 static volatile size_t s_failedSize = 0;        // the last `new` that found no room (operator new below)
 static void* volatile s_failedSite = nullptr;
 
@@ -86,7 +106,7 @@ static void watchdogNote(const char* fmt, ...)
 	va_end(args);
 	if (FILE* f = fopen("ux0:data/vitawind/watchdog.txt", "a"))
 	{
-		fprintf(f, "[%8llu] %s\n", sysTimeMs() % 100000000ULL, line);
+		fprintf(f, "[%8llu] %s\n", logStamp(), line);
 		fclose(f);
 	}
 	logf("watchdog: %s", line);
@@ -130,7 +150,7 @@ static void crashNote(const char* what, u32 pc, u32 lr, u32 far)
 		(unsigned long)pc, (unsigned long)lr, (unsigned long)far, g_mainAt, g_workerAt, !sysIsMainThread() ? "streaming" : "main");
 	if (FILE* f = fopen("ux0:data/vitawind/crash.txt", "a"))
 	{
-		fprintf(f, "[%8llu] %s\n", sysTimeMs() % 100000000ULL, line);
+		fprintf(f, "[%8llu] %s\n", logStamp(), line);
 		fclose(f);
 	}
 	// ... and in the log, already open: with the heap gone, fopen (which allocates) can't open crash.txt, and an
@@ -138,7 +158,7 @@ static void crashNote(const char* what, u32 pc, u32 lr, u32 far)
 	writePending();
 	if (s_log)
 	{
-		fprintf(s_log, "[%8llu] crash: %s\n", sysTimeMs() % 100000000ULL, line);
+		fprintf(s_log, "[%8llu] crash: %s\n", logStamp(), line);
 		fflush(s_log);
 	}
 }
@@ -148,13 +168,11 @@ static void outOfMemory()
 	// The reserve first: `new` tries again with it free, and the main loop gives memory back (g_memoryLow)
 	if (memoryReserveSpend())
 	{
-		if (s_log)
-		{
-			fprintf(s_log, "[%8llu] memory: out of heap, the reserve spent: a new of %u bytes from %08lx (%s thread, main at %s)\n",
-				sysTimeMs() % 100000000ULL, (unsigned)s_failedSize, (unsigned long)s_failedSite,
-				!sysIsMainThread() ? "streaming" : "main", g_mainAt);
-			fflush(s_log);
-		}
+		char line[200];
+		snprintf(line, sizeof(line), "[%8llu] memory: out of heap, the reserve spent: a new of %u bytes from %08lx (%s thread, main at %s)\n",
+			logStamp(), (unsigned)s_failedSize, (unsigned long)s_failedSite, !sysIsMainThread() ? "streaming" : "main", g_mainAt);
+		logLine(line);
+		writePending();
 		return;
 	}
 	// The streaming thread: wait a little for the main thread to give memory back (g_memoryLow), then try again
@@ -200,13 +218,11 @@ static void noteBigNew(size_t n, void* site)
 		{
 			s_sites[k].site = site;
 			s_sites[k].most = n;
-			if (s_log)
-			{
-				fprintf(s_log, "[%8llu] memory: new of %u KB from %08lx (%s thread, main at %s, %u KB used)\n",
-					sysTimeMs() % 100000000ULL, (unsigned)(n / 1024), (unsigned long)site,
-					!sysIsMainThread() ? "streaming" : "main", g_mainAt, (unsigned)(mallinfo().uordblks / 1024));
-				fflush(s_log);
-			}
+			char line[200];
+			snprintf(line, sizeof(line), "[%8llu] memory: new of %u KB from %08lx (%s thread, main at %s, %u KB used)\n",
+				logStamp(), (unsigned)(n / 1024), (unsigned long)site, !sysIsMainThread() ? "streaming" : "main", g_mainAt,
+				(unsigned)(mallinfo().uordblks / 1024));
+			logLine(line);
 		}
 		inside = false;
 	}
@@ -306,6 +322,7 @@ void logInit()
 {
 	mkdir("ux0:data", 0777);
 	mkdir("ux0:data/vitawind", 0777);
+	s_logStart = sysTimeMs();
 	s_log = fopen("ux0:data/vitawind/log.txt", "w");
 	if (s_log)
 		setvbuf(s_log, s_logBuf, _IOFBF, sizeof(s_logBuf));
@@ -390,8 +407,7 @@ void logf(const char* fmt, ...)
 	va_start(args, fmt);
 	vsnprintf(line, sizeof(line), fmt, args);
 	va_end(args);
-	u64 now = sysTimeMs();
-	unsigned long long t = now % 100000000ULL;
+	unsigned long long t = logStamp();
 	keepRecent(t, line);
 	if (s_log)
 	{

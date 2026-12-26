@@ -1,4 +1,5 @@
 // Loading screens, the logos and the title screen (mwgui/loadingscreen.hpp)
+#include "version.hpp"
 #include "platform/sys.hpp"
 #include "platform/pad.hpp"
 #include <citro2d.h>
@@ -428,6 +429,7 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 			left = (kW - items.size() * mw) / 2;
 		plate(0, my - 12, kW, mh + 24, 0.72f);
 		uiRect(0, my - 12, kW, 2, fade(kBronze, 0.6f));
+		Brand::text(kW - kMargin, kH - 34, 0.5f, fade(kAsh, 0.6f), "Build " + std::to_string(kVitaWindBuild), 1);
 		if (!loading)
 		{
 			const int n = (int)items.size();

@@ -1,6 +1,7 @@
 // The game (Engine): start-up, the title screen, loading, input and the frame loop, shared by the Vita build and the PC
 // test build. Each build's entry file (source/platform/vita/main.cpp, tools/test/native/main_native.cpp) is a few lines:
 // what differs between them goes through platform/platform.hpp and the platform's headers, so the two can't drift apart.
+#include "version.hpp"
 #include "platform/sys.hpp"
 #include "platform/gpumem.hpp"
 #include "platform/pad.hpp"
@@ -137,6 +138,7 @@ bool Engine::prepare()
 	C2D_Init(4096);
 	C2D_Prepare();
 	linearLockInit();
+	logf("Vita-Wind build %d (commit %s)", kVitaWindBuild, VITAWIND_COMMIT);
 	logf("Vita-Wind start, heap %lu KB, GPU memory %lu KB, CDRAM %lu KB", (unsigned long)(sysHeapBytes() / 1024),
 		(unsigned long)(gpuMemTotal() / 1024), (unsigned long)(cdramTotal() / 1024));
 	logf("console: %s CPU, %s heap (%d objects, %u KB of sounds kept)", g_profile.slowCpu ? "slow" : "fast",

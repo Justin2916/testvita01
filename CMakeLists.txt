@@ -58,6 +58,10 @@ target_include_directories(vitawind PRIVATE source source/legacy ${CMAKE_BINARY_
 # its extension hooks through taiHEN)
 # (--wrap=__sfp: the lock newlib leaves out; --wrap=fopen: a 64 KB buffer for files read; source/platform/vita/stdio.cpp)
 target_link_options(vitawind PRIVATE -Wl,--wrap=__sfp -Wl,--wrap=fopen)
+# (#36) the commit the build is made from, for the log's first line (source/version.hpp): -DVITAWIND_COMMIT=<sha>
+if(VITAWIND_COMMIT)
+  target_compile_definitions(vitawind PRIVATE VITAWIND_COMMIT="${VITAWIND_COMMIT}")
+endif()
 target_link_libraries(vitawind
   vitashark SceShaccCgExt SceShaccCg_stub taihen_stub SceKernelModulemgr_stub
   SceGxm_stub SceDisplay_stub SceCtrl_stub SceTouch_stub SceAudio_stub ScePower_stub SceRtc_stub

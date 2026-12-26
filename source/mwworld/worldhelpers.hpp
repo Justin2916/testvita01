@@ -23,6 +23,7 @@ struct ParsedRefs
 	std::deque<Ref> refs;
 	std::vector<PathPoint> points;
 	std::vector<std::pair<int, int>> edges;
+	u64 readTicks = 0, parseTicks = 0;   // (#36) the card's part of parseRefs (the file opened, read and unpacked) and the text's
 };
 
 static const int kMonthDays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };

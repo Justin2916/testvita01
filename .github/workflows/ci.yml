@@ -100,7 +100,8 @@ jobs:
           # (what CMakeLists.txt links beyond the SDK: zlib, the shader compiler and its taiHEN hooks; no one is there to
           # answer pacman's "Proceed?")
           VDPM_NONINTERACTIVE=1 "$VITASDK/bin/vdpm" install zlib taihen vitaShaRK SceShaccCgExt
-      - run: cmake -S . -B build-vita
+      # (the commit goes into the log's first line: source/version.hpp)
+      - run: cmake -S . -B build-vita -DVITAWIND_COMMIT=$(git rev-parse --short=10 HEAD)
       - run: cmake --build build-vita -j 4
       - uses: actions/upload-artifact@v4
         with:

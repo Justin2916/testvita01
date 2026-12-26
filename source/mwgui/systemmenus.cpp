@@ -1,5 +1,6 @@
 // The Vita's other menus, on its whole display: the game menu, the options with the buttons' page, questions and messages, what
 // a chest or a body holds. The tabbed ones are in menus.cpp
+#include "version.hpp"
 #include <algorithm>
 #include <citro2d.h>
 #include <cmath>
@@ -64,6 +65,7 @@ void Session::drawWideGameMenu()
 	B::text(sx, 212, 0.72f, B::kGold, w.game.gmstLabel("slevel", "Level") + " " + std::to_string(w.stats.level) + (c ? " " + c->name : std::string()));
 	B::text(sx, 244, 0.72f, B::kAsh, w.game.cellLabel(w.cellName()));
 	B::text(sx, 270, 0.72f, B::kAsh, dateText());
+	B::text(sx, B::kH - 76, 0.55f, B::fade(B::kAsh, 0.7f), "Vita-Wind build " + std::to_string(kVitaWindBuild));
 	B::hints({ { B::CROSS, "Choose" }, { B::CIRCLE, "Return to game" } }, B::kName);
 	if (hit < 0 && !(in.down & KEY_B))
 		return;

@@ -513,7 +513,10 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 			}
 			Ctx c{ w, host, (int)i, ref >= 0 || !w.scripts[i].item.empty() ? ref : w.scripts[i].target, dt };
 			const u64 at = sysTick();
+			extern bool g_scriptRunning;
+			g_scriptRunning = true;
 			exec(c, scriptBody(*w.scripts[i].script));       // (read back from the card if it isn't in)
+			g_scriptRunning = false;
 			const u64 took = sysTick() - at;
 			if (took > slow[2].ticks)
 			{

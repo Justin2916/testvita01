@@ -200,9 +200,12 @@ bool parseRefs(const World& w, int cellIndex, ParsedRefs& out, int level)
 	const LevelCell& lc = w.cells[cellIndex];
 	std::string p = cellPath(w.dataDir, lc.file, ".json");
 	const char* path = p.c_str();
+	const u64 readAt = sysTick();
 	char* text = readText(path);
+	const u64 parseAt = sysTick();
 	cJSON* root = text ? cJSON_Parse(text) : nullptr;
 	free(text);
+	out.readTicks = parseAt - readAt, out.parseTicks = sysTick() - parseAt;
 	if (!root)
 	{
 		logf("world: cannot read %s", path);

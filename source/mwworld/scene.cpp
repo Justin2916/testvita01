@@ -293,6 +293,8 @@ bool World::cellExits(int ci, std::vector<DoorExit>& out)
 	return true;
 }
 
+bool g_scriptRunning = false;          // (#36) a script is running (scriptsRun): what read a cell's objects, in the log
+
 bool World::ensureRefs(int cellIndex)
 {
 	if (cellIndex >= 0)
@@ -307,8 +309,11 @@ bool World::ensureRefs(int cellIndex)
 	LevelCell& lc = cells[cellIndex];
 	lc.reads++;
 	lc.askedBack |= time - lc.droppedAt < 60.0f;
-	logf("world: read %s objects (%d) in %llu ms%s", lc.file.c_str(), lc.refCount, sysTimeMs() - start,
-		lc.askedBack ? ", kept longer now (asked back soon after it went)" : "");
+	// (#36: the card's part and the text's: a script's first run in Vivec read two cells' objects for 0.3 s each, on
+	// the first frame after the load)
+	logf("world: read %s objects (%d) in %llu ms (card %.1f, text %.1f)%s%s", lc.file.c_str(), lc.refCount, sysTimeMs() - start,
+		p.readTicks * 1000.0f / kSysTickHz, p.parseTicks * 1000.0f / kSysTickHz,
+		g_scriptRunning ? ", for a script" : "", lc.askedBack ? ", kept longer now (asked back soon after it went)" : "");
 	return true;
 }
 
