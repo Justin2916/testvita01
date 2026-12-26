@@ -84,6 +84,7 @@ def report(path):
     map_sizes, map_check, map_check_on = [], [0, 0], False
     # (#36's: the land's three times after each load, door and crossing; the card's read pieces; loose opens by folder)
     terrain, read_pieces, loose_folders = [], None, defaultdict(lambda: [0, 0.0, 0])
+    kept_line, keep_textures = None, None
     for ln in lines:
         m = re.match(r"\[(\d+)\] (.*)", ln)
         if not m:
@@ -131,6 +132,10 @@ def report(path):
                 sec = lambda v: None if v == "not yet" else float(v[:-2])
                 terrain.append({"kind": mm[1].rstrip(","), "cell": mm[2], "around": sec(mm[3]), "front": sec(mm[4]),
                                 "all": sec(mm[6]), "cut": mm[8].strip(", ")})
+        if s.startswith("textures: kept after their last cell lets them go"):
+            keep_textures = "on"
+        elif s.startswith("diagnostic: textures let go as soon as no cell holds them"):
+            keep_textures = "off (nokeeptextures)"
         if s.startswith("card: files read in 64 KB pieces"):
             read_pieces = "64 KB"
         elif s.startswith("diagnostic: files read in the C library's 1 KB pieces"):
@@ -341,6 +346,8 @@ def report(path):
             vfs_list.append(s)
         elif s.startswith("textures: ") and "Session:" in s:
             tex_lines.append(s)
+        elif s.startswith("textures kept: ") and "Session:" in s:
+            kept_line = s
         elif s.startswith("distant: big objects"):
             distant_keep.append(s)
         elif s.startswith("vfs: ") and ("loose files" in s or "kept list" in s or "Data Files changed" in s):
@@ -417,6 +424,8 @@ def report(path):
             out.append(f"textures read again after being let go: {mm[3]} of {mm[1]} loads ({int(mm[4]) / 1024:.1f} of "
                        f"{int(mm[2]) / 1024:.1f} MB, {int(mm[5])} ms of loading); gone under 10 s {within[0]}, under a minute "
                        f"{within[1]}, under 5 minutes {within[2]}, longer {within[3]}")
+        if kept_line:
+            out.append("textures kept (#36): " + kept_line[len("textures kept: "):])
     else:
         out.append("textures read again: missing (before #30)")
     out.append("distant objects kept: " + ("\n  " + "\n  ".join(distant_keep) if distant_keep else "missing (before #30)"))
@@ -558,6 +567,13 @@ def report(path):
         **terrain_metrics(terrain, round((around_at - loaded_at) / 1000, 1) if around_at and loaded_at else None,
                           detail_s),
         "card: read in pieces of": read_pieces,
+        "conditions: textures kept": keep_textures,
+        "textures: read again after let go (session)": int(re.search(r"Session: \d+ loaded \(\d+ KB\), (\d+) again", tex_lines[-1])[1])
+        if tex_lines and re.search(r"Session: \d+ loaded \(\d+ KB\), (\d+) again", tex_lines[-1]) else None,
+        "textures: re-read ms (session)": int(re.search(r"again \(\d+ KB, (\d+) ms\)", tex_lines[-1])[1])
+        if tex_lines and re.search(r"again \(\d+ KB, (\d+) ms\)", tex_lines[-1]) else None,
+        "textures kept: taken again without a read (session)": int(re.search(r"Session: (\d+) taken again", kept_line)[1])
+        if kept_line else None,
         "loose opens: textures (count)": loose_folders["textures"][0] if loose_folders else None,
         "loose opens: textures ms each": round(loose_folders["textures"][1] / loose_folders["textures"][0], 1)
         if loose_folders and loose_folders["textures"][0] else None,

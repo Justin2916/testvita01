@@ -1636,6 +1636,7 @@ void World::retryMissingTextures(float dt)
 	if (retryTimer < 3.0f)
 		return;
 	retryTimer = 0.0f;
+	keptTexturesTrim();        // (#36: the kept textures given back while graphics memory is short)
 	for (LoadedCell* l : loaded)
 		for (size_t i = 0; i < l->cell.textures.size(); i++)
 			if (!l->cell.textures[i] && !l->cell.textureNames[i].empty())

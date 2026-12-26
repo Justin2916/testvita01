@@ -6,6 +6,8 @@
 #include "components/files/datapath.hpp"
 
 #include <algorithm>
+#include <list>
+#include <unordered_map>
 #include <cstdio>
 #include <cstring>
 #include <tex3ds.h>
@@ -376,6 +378,89 @@ void noteLoaded(const std::string& name, u32 bytes, u64 ticks)
 }
 }
 
+// (#36) Textures kept after the last cell let them go, to be taken again without a read: a cell walked away from and
+// back to, the ring past the loaded cells turning over, and above all a reload, whose old session lets every texture go
+// and whose new one reads most of them again (the long #35 session: 2059 of its 3267 texture loads were ones let go
+// before, 39 MB and 11.6 s of reading). Graphics memory is 128 MB and the game kept 42 MB of it free at its fullest, so
+// up to kKeptMax are kept, the oldest given back first whenever free graphics memory would fall under kKeptFloor (when a
+// texture is taken or let go, and every 3 s: World::retryMissingTextures). They outlive the session, as the distant land
+// does: the cache takes from them before it reads. Not on a 3DS (its memory is spoken for). ux0:data/vitawind/
+// nokeeptextures present: let go at once, as before #36. Under the kept list's own lock, taken inside the cache's. (A
+// kept texture is a copy of the entry's C3D_Tex: nothing holds a cell texture's address, only the interface's, the map's
+// and the water's are on platform/linear.cpp's list to move to CDRAM)
+namespace
+{
+const u32 kKeptMax = 32u << 20, kKeptFloor = 40u << 20;
+struct Kept { std::string name; C3D_Tex tex; u32 bytes; };
+std::list<Kept> s_kept;                                   // oldest first
+std::unordered_map<std::string, std::list<Kept>::iterator> s_keptAt;
+u32 s_keptBytes = 0;
+SysLock s_keptLock = {};
+struct KeptCounts { u32 hits = 0, hitKB = 0, given = 0, givenKB = 0; };
+KeptCounts s_keptCounts, s_keptAll;
+}
+bool g_keepTextures = true;
+
+// Gives back the oldest until there is room (want: bytes about to be kept); returns the bytes given back. Caller holds
+// s_keptLock
+static u32 keptTrimLocked(u32 want)
+{
+	const u32 avail = (u32)gpuMemAvail();
+	// (given back memory comes back once the GPU is done with it: what is given now is counted as back already)
+	u32 back = 0;
+	while (!s_kept.empty() && (s_keptBytes + want > kKeptMax || avail + back < kKeptFloor + want))
+	{
+		Kept& k = s_kept.front();
+		back += k.bytes;
+		s_keptBytes -= k.bytes;
+		s_keptCounts.given++;
+		s_keptCounts.givenKB += k.bytes >> 10;
+		noteFreed(k.name, k.bytes);           // (from now on, read again if wanted: the re-read count's)
+		deferredTexDelete(&k.tex);
+		s_keptAt.erase(k.name);
+		s_kept.pop_front();
+	}
+	return back;
+}
+
+void keptTexturesTrim()
+{
+	SysLockGuard<SysLock> g(&s_keptLock);
+	keptTrimLocked(0);
+}
+
+// A texture let go by its last cell: kept, or false (not kept: the caller frees it)
+static bool keptPut(const std::string& name, const C3D_Tex& tex, u32 bytes)
+{
+	if (!g_keepTextures || g_profile.smallHeap || bytes > kKeptMax / 4)
+		return false;
+	CellScopeOff heap;            // (the list outlives any cell being read: never in a cell's arena)
+	SysLockGuard<SysLock> g(&s_keptLock);
+	const u32 back = keptTrimLocked(bytes);
+	if (s_keptBytes + bytes > kKeptMax || gpuMemAvail() + back < kKeptFloor + bytes || s_keptAt.count(name))
+		return false;
+	s_kept.push_back(Kept{ name, tex, bytes });
+	s_keptAt[name] = std::prev(s_kept.end());
+	s_keptBytes += bytes;
+	return true;
+}
+
+// A kept texture by that name, taken out of the list (true), to be drawn again
+static bool keptTake(const std::string& name, C3D_Tex* tex)
+{
+	SysLockGuard<SysLock> g(&s_keptLock);
+	auto it = s_keptAt.find(name);
+	if (it == s_keptAt.end())
+		return false;
+	*tex = it->second->tex;
+	s_keptBytes -= it->second->bytes;
+	s_keptCounts.hits++;
+	s_keptCounts.hitKB += it->second->bytes >> 10;
+	s_kept.erase(it->second);
+	s_keptAt.erase(it);
+	return true;
+}
+
 void textureRereadLog(TextureCache& c)
 {
 	TexCounts t;
@@ -392,6 +477,20 @@ void textureRereadLog(TextureCache& c)
 	a.againUs += t.againUs, a.freed += t.freed, a.freedKB += t.freedKB;
 	for (int i = 0; i < 4; i++)
 		a.within[i] += t.within[i];
+	KeptCounts k;
+	u32 keptKB, keptN;
+	{
+		SysLockGuard<SysLock> g(&s_keptLock);
+		k = s_keptCounts;
+		s_keptCounts = KeptCounts();
+		keptKB = s_keptBytes >> 10;
+		keptN = (u32)s_kept.size();
+	}
+	s_keptAll.hits += k.hits, s_keptAll.hitKB += k.hitKB, s_keptAll.given += k.given, s_keptAll.givenKB += k.givenKB;
+	if (k.hits || k.given)
+		logf("textures kept: %u taken again without a read (%u KB), %u given back (%u KB); %u kept (%u KB), graphics memory "
+			"%lu KB free. Session: %u taken again (%u KB), %u given back", k.hits, k.hitKB, k.given, k.givenKB, keptN, keptKB,
+			(unsigned long)(gpuMemAvail() / 1024), s_keptAll.hits, s_keptAll.hitKB, s_keptAll.given);
 	if (!t.loads && !t.freed)
 		return;
 	logf("textures: %u loaded (%u KB, %u ms), %u of them read again after being let go (%u KB, %u ms: within 10 s %u, "
@@ -407,6 +506,13 @@ static void tryLoad(TextureCache& c, TextureCache::Entry* e, const char* dataDir
 	// hardware after the save, on a screen that looked frozen)
 	if (g_streamCancel && !sysIsMainThread())
 		return;
+	// (#36: one kept since its last cell let it go, as it was read)
+	if (keptTake(name, &e->tex))
+	{
+		e->ok = true;
+		c.bytes += C3D_TexCalcTotalSize(e->tex.size, e->tex.maxLevel);
+		return;
+	}
 	// A Data Files picture, by its path there (components/vfs, resource/image)
 	std::string key = vitaTextureKey(name);
 	if (!key.empty() && !Vfs::exists(key))
@@ -493,9 +599,13 @@ void TextureCache::release(const std::string& name)
 		return;
 	if (it->second->ok)
 	{
-		bytes -= C3D_TexCalcTotalSize(it->second->tex.size, it->second->tex.maxLevel);
-		noteFreed(name, C3D_TexCalcTotalSize(it->second->tex.size, it->second->tex.maxLevel));
-		deferredTexDelete(&it->second->tex);
+		const u32 size = C3D_TexCalcTotalSize(it->second->tex.size, it->second->tex.maxLevel);
+		bytes -= size;
+		if (!keptPut(name, it->second->tex, size))       // (#36: kept while there is room, else let go as before)
+		{
+			noteFreed(name, size);
+			deferredTexDelete(&it->second->tex);
+		}
 	}
 	delete it->second;
 	entries.erase(it);

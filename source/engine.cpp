@@ -167,6 +167,11 @@ bool Engine::prepare()
 		// (#35's test, the normal way from #36, whatever the People's movement setting: the bones of those not on screen
 		// left behind their clock, which moves on as ever; mwrender/animation.hpp. Its safety counts stay in the log.
 		// ux0:data/vitawind/nooffscreenposes present: every actor's bones at its own rate as before #36, for comparison)
+		// (#36: textures kept after their last cell lets them go, up to 32 MB while 40 MB of graphics memory stays free,
+		// mwrender/objects.cpp; ux0:data/vitawind/nokeeptextures present, let go at once as before #36)
+		g_keepTextures = stat("ux0:data/vitawind/nokeeptextures", &st) != 0;
+		logf(g_keepTextures ? "textures: kept after their last cell lets them go, up to 32 MB while 40 MB of graphics memory "
+			"stays free (#36)" : "diagnostic: textures let go as soon as no cell holds them, as before #36 (nokeeptextures)");
 		g_offscreenPoses = stat("ux0:data/vitawind/nooffscreenposes", &st) != 0;
 		logf(g_offscreenPoses ? "world: the bones of those out of view left behind their animation's clock (offscreenposes, "
 			"normal from #36), brought up to it before anything shows or reads them; the clocks themselves as ever"

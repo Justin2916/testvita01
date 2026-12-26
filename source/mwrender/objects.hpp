@@ -31,6 +31,10 @@ struct TextureCache
 // Every 10 s (engine.cpp): textures loaded, those read again after being let go (how long they'd been gone, the reload's
 // cost), those let go, what's held
 void textureRereadLog(TextureCache& c);
+// (#36) The textures kept after their last cell let them go: the oldest given back while free graphics memory is short
+// (objects.cpp). g_keepTextures false (ux0:data/vitawind/nokeeptextures): none kept, as before #36
+void keptTexturesTrim();
+extern bool g_keepTextures;
 
 // Set while the world is let go of (World::freeAll: the quit, a save's load): the cell the streaming thread reads is
 // thrown away, so its texture reads are skipped (not counted as failures) and the wait for it is short
