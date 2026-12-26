@@ -1108,7 +1108,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 	int shown = 0, total = 0;
 	// The last frame's lists while the eye has hardly moved (4 units, a degree: well inside the frustum's 15% margin),
 	// for a few frames, with the same cells and the same reach: standing or turning slowly, the culling is skipped
-	static float listAt[5] = { 1e30f }, listReach[4];
+	static float listAt[5] = { 1e30f }, listReach[5];
 	// The cells drawn: the loaded ones, then outdoors those only to be seen (World::scenery) that aren't loaded
 	static std::vector<LoadedCell*> drawn;
 	if (!secondEye)
@@ -1129,7 +1129,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 	size_t sig = drawn.size();
 	for (LoadedCell* l : drawn)
 		sig = sig * 31 + (size_t)l->cell.batches.data() + l->cell.batches.size() + l->cell.places.size();
-	float reach[4] = { fog ? fogEnd : 0.0f, fogScale, g_profile.detailScale, g_detailScale };
+	float reach[5] = { fog ? fogEnd : 0.0f, fogScale, g_profile.detailScale, g_detailScale, g_profile.smallScale };
 	float dyaw = fabsf(remainderf(cam.yaw - listAt[3], 6.2831853f));
 	bool reuse = !secondEye && listAge < 6 && sig == listSig && memcmp(reach, listReach, sizeof(reach)) == 0
 		&& dyaw < 0.0175f && fabsf(cam.pitch - listAt[4]) < 0.0175f && fabsf(cam.pos[0] - listAt[0])
@@ -1172,13 +1172,17 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 			total += visible[k].size();
 			continue;
 		}
+		// (#36) The clutter's own cutoff: in the nine loaded cells the Small things dial's (ConsoleProfile::smallScale, a
+		// share of the original's farthest view), shorter only with the fog of the weather; it was also multiplied by the
+		// View dial, so the two at 300 % drew it nine times as far. Past them (Far detail) as before: what is a few pixels
+		// there isn't worth its draw. Terrain blend layers only near the player (far chunks show their main texture, mostly
+		// under fog anyway)
+		const float smallReach = k < numLoaded ? fogScale / fmaxf(0.01f, g_profile.viewScaleMax) * g_profile.smallScale * g_detailScale
+			: g_profile.detailScale * g_detailScale;
 		for (size_t i = 0; i < cell.batches.size(); i++)
 		{
 			const CellBatch& b = cell.batches[i];
-			// Clutter's own cutoff shrinks with the view; terrain blend layers only near the player
-			// (far chunks show their main texture, mostly under fog anyway)
-			// (past the loaded cells only the dial's: what is a few pixels there isn't worth its draw)
-			float maxDist = b.maxDist * (k < numLoaded ? fogScale : 1.0f) * g_profile.detailScale * g_detailScale;
+			float maxDist = b.maxDist * smallReach;
 			if (b.flags & BATCH_DECAL)
 				maxDist = kTerrainLayerDistance * fogScale;
 			visible[k][i] = boxVisible(fr, b.bmin, b.bmax, maxDist) && !(hills && horizonHides(b.bmin, b.bmax));
@@ -1187,7 +1191,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 		for (size_t i = 0; i < cell.places.size(); i++)
 		{
 			const SharedPlace& p = cell.places[i];
-			float maxDist = p.maxDist * (k < numLoaded ? fogScale : 1.0f) * g_profile.detailScale * g_detailScale;
+			float maxDist = p.maxDist * smallReach;
 			visible[k][nb + i] = boxVisible(fr, p.bmin, p.bmax, maxDist) && !(hills && horizonHides(p.bmin, p.bmax));
 			shown += visible[k][nb + i];
 		}

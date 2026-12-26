@@ -77,6 +77,7 @@ jobs:
       - run: python tools/test/maplabels_check.py
       - run: python tools/test/posecheck.py
       - run: python tools/test/canfight_check.py
+      - run: python tools/test/picturecheck.py
 
   vita-build:
     runs-on: ubuntu-latest

@@ -17,13 +17,18 @@ void pictureApply()
 	d.hud = std::clamp(d.hud, kHudMinPct, kHudMaxPct);
 	p.viewScaleMax = d.view / 100.0f;
 	p.viewScaleMin = 0.6f;
-	p.detailScale = d.detail / 100.0f;
+	// (#36) Small things: the smallest's cutoff (2500) to 7168 x the dial, the view not multiplied in again (it was, the
+	// two dials at 300 % drawing clutter to 22,500). Past the nine cells (Far detail), what it was there: the clutter's
+	// cutoff x the Small things share of the view, no more than 3, the most it could be
+	p.smallScale = kSmallUnit * d.detail / 100.0f;
+	p.detailScale = std::clamp(kSmallUnit * d.detail / (float)d.view, 0.2f, 3.0f);
 	// (no farther than the view reaches before the fog has taken most of it: 7168 units at 100 %)
 	d.scenery = std::clamp(d.scenery, 0, kSceneryMax);
 	p.sceneryCells = std::clamp((int)ceilf((71.68f * d.view - 2000.0f) / 8192.0f), 1, 1 + d.scenery);
 	p.actorDetailScale = d.people / 100.0f;
-	// (people stand in the loaded cells alone, whose edge is 8192 away at the nearest)
-	p.actorViewLimit = d.people > 100 ? std::min(8000.0f, 60.0f * d.people) : 0.0f;
+	// (people stand in the loaded cells alone, whose edge is 8192 away at the nearest: 8000 is reached at 112 %. Before
+	// #36: 6000 to 100 %, 60 x the dial above it, which reached 8000 at 133 %)
+	p.actorViewLimit = std::min(8000.0f, 71.68f * d.people);
 	static const unsigned kSkin[3][3] = { { 2, 3, 4 }, { 1, 2, 3 }, { 1, 1, 2 } };
 	static const float kPose[3][3] = { { 30.0f, 15.0f, 10.0f }, { 60.0f, 30.0f, 15.0f }, { 60.0f, 60.0f, 30.0f } };
 	static const int kFull[3] = { 3, 6, 16 };
@@ -39,6 +44,32 @@ void pictureApply()
 		p.viewSlowMs = 1000.0f / d.fpsCap * 1.035f;
 		p.viewRoomMs = 1000.0f / d.fpsCap * 0.81f;
 	}
+}
+
+void pictureFollowView(PictureDials& d)
+{
+	auto at = [&](int share, int lo, int hi) { return std::clamp((d.view * share + 5000) / 10000 * 10, lo, hi); };
+	d.detail = at(d.detailShare, kDetailMinPct, kDetailMaxPct);
+	d.people = at(d.peopleShare, kPeopleMinPct, kPeopleMaxPct);
+}
+
+void pictureShareOf(PictureDials& d)
+{
+	const int v = std::max(1, d.view);
+	d.detailShare = (d.detail * 1000 + v / 2) / v;
+	d.peopleShare = (d.people * 1000 + v / 2) / v;
+}
+
+void pictureFromBefore36(PictureDials& d)
+{
+	// The clutter's reach then: 2500 x View x Small things; now 2500 x kSmallUnit x Small things. So the same reach is
+	// View x Small things / kSmallUnit: 300 % and 300 % became 314, to the nearest ten 310. People: the same (their full
+	// detail distance, which the dial set then and sets now, is unchanged)
+	const float detail = d.view / 100.0f * d.detail / kSmallUnit;
+	d.detail = std::clamp((int)lroundf(detail / 10.0f) * 10, kDetailMinPct, kDetailMaxPct);
+	d.view = std::clamp(d.view / 10 * 10, kViewMinPct, kViewMaxPct);
+	d.people = std::clamp(d.people / 10 * 10, kPeopleMinPct, kPeopleMaxPct);
+	pictureShareOf(d);
 }
 
 void consoleProfileInit(size_t heapBytes)
@@ -60,6 +91,7 @@ void consoleProfileInit(size_t heapBytes)
 	p.actorViewLimit = 0.0f;
 	p.actorDetailScale = 1.0f;
 	p.detailScale = 1.0f;
+	p.smallScale = 1.0f;
 	p.sceneryCells = 1;
 	p.skinEvery[0] = 2, p.skinEvery[1] = 3, p.skinEvery[2] = 4;
 	p.poseHz[0] = 30.0f, p.poseHz[1] = 15.0f, p.poseHz[2] = 10.0f;

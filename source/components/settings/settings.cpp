@@ -13,6 +13,7 @@
 #include <cstring>
 
 #include "platform/console.hpp"
+#include "components/debug/debuglog.hpp"
 #include "platform/display.hpp"
 #include "platform/gamma.hpp"
 #include "platform/pad.hpp"
@@ -58,10 +59,16 @@ void Session::loadSettings()
 		g_subtitles = true;
 		g_depthMode = DEPTH_24;          // (DEPTH16:on asks for the 16-bit buffer)
 	}
+	// (#36) Keep it smooth is gone: the Vita's view is always as far as set, never closing in by itself (the frame rate
+	// limit alone holds the speed), a first start with no file too. A scripted run's VIEWSCALE: and ADAPTVIEW: still
+	// try the closing-in view (testdrive/opspose.cpp); the 3DS's Min / Mid / Max / Auto stay for its own menu
+	if (kOneScreen && !autotest)
+		viewMode = VIEW_MAX;
 	FILE* f = fopen(kSettingsPath, "r");
 	if (!f)
 		return;
-	bool gyroOff = false, gyroOn = false, sawView = false;
+	bool gyroOff = false, gyroOn = false, sawView = false, sawViewPct = false, sawShares = false;
+	int pictureVersion = 0;            // (#36: pictureversion=36, the dials in #36's terms)
 	char line[64];
 	while (fgets(line, sizeof(line), f))
 	{
@@ -88,7 +95,10 @@ void Session::loadSettings()
 		else if (strncmp(line, "gyroaim=on", 10) == 0) gyroOn = true;
 		else if (strncmp(line, "gyrosens=", 9) == 0 && atoi(line + 9) > 0) s_gyroSens = atoi(line + 9);
 		else if (autotest) {}
-		else if (strncmp(line, "viewpct=", 8) == 0) g_picture.view = atoi(line + 8);
+		else if (strncmp(line, "viewpct=", 8) == 0) g_picture.view = atoi(line + 8), sawViewPct = true;
+		else if (strncmp(line, "pictureversion=", 15) == 0) pictureVersion = atoi(line + 15);
+		else if (strncmp(line, "detailshare=", 12) == 0) g_picture.detailShare = std::max(1, atoi(line + 12)), sawShares = true;
+		else if (strncmp(line, "peopleshare=", 12) == 0) g_picture.peopleShare = std::max(1, atoi(line + 12)), sawShares = true;
 		else if (strncmp(line, "detail=", 7) == 0) g_picture.detail = atoi(line + 7);
 		else if (strncmp(line, "people=", 7) == 0) g_picture.people = atoi(line + 7);
 		else if (strncmp(line, "motion=", 7) == 0) g_picture.motion = atoi(line + 7);
@@ -138,17 +148,30 @@ void Session::loadSettings()
 	}
 	fclose(f);
 	bindingsLoaded();
+	bool converted = false;
 	if (!autotest)
 	{
-		// (the Vita's dial says how far; the mode only whether it closes in by itself)
-		if (kOneScreen && viewMode != VIEW_MAX)
-			viewMode = VIEW_AUTO;
+		if (kOneScreen)
+			viewMode = VIEW_MAX;         // (an older file's view=auto read above)
+		// (#36) A file from before #36: the dials put in today's terms once, the picture as it was (pictureFromBefore36)
+		if (sawViewPct && pictureVersion < 36)
+		{
+			const PictureDials was = g_picture;
+			pictureFromBefore36(g_picture);
+			converted = true;
+			logf("settings: the picture's dials from before #36 put in #36's terms: view %d%% small things %d%% people %d%% "
+				"(were %d%% %d%% %d%%)", g_picture.view, g_picture.detail, g_picture.people, was.view, was.detail, was.people);
+		}
+		else if (!sawShares)
+			pictureShareOf(g_picture);
 		pictureApply();
 		viewScale = viewDrawn = g_profile.viewScaleMax;
 	}
 	// Gyro aim as it was left, at its sensitivity (it was turned off at every start while untried on the device, and
 	// the setting seemed not to be kept). A scripted run starts with it off
 	g_gyroAim = gyroOn && !gyroOff && !autotest ? s_gyroSens : 0;
+	if (converted)
+		saveSettings();                  // (once: the file says pictureversion=36 from now on)
 }
 
 void Session::saveSettings()
@@ -183,6 +206,7 @@ void Session::saveSettings()
 	fprintf(f, "view=%s\n", viewMode == VIEW_MIN ? "min" : viewMode == VIEW_MAX ? "max" : viewMode == VIEW_MID ? "mid" : "auto");
 	fprintf(f, "viewpct=%d\ndetail=%d\npeople=%d\nmotion=%d\naimfps=%d\nantialias=%d\n", g_picture.view, g_picture.detail,
 		g_picture.people, g_picture.motion, g_picture.aim, g_picture.antialias);
+	fprintf(f, "pictureversion=36\ndetailshare=%d\npeopleshare=%d\n", g_picture.detailShare, g_picture.peopleShare);
 	fprintf(f, "fardetail=%d\nfpscap=%d\n", g_picture.scenery, g_picture.fpsCap);
 	if (g_picture.stats >= 0)
 		fprintf(f, "stats=%s\n", g_picture.stats ? "on" : "off");

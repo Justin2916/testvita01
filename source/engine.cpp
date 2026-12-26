@@ -1105,14 +1105,16 @@ bool Engine::frame()
 		hudPartsLog(pd[DRAWP_HUD] / frames);      // (the HUD's parts, when it was costly: mwgui/playhud.cpp)
 		// (viewScale is the controller's, which moves in every mode; what is drawn is viewNow: #29's "40, full view" log
 		// showed 60-300% here while it drew the whole view)
+		// (#36: the view no longer closes in by itself, so the setting is the frame rate limit's: "40, full view" as before,
+		// "60, full view" for none; a log before #36 can say "60, view adapts")
 		{
 			const int vm = session->viewMode;
-			const bool sixty = vm == Session::VIEW_AUTO && g_picture.aim >= 60 && g_picture.fpsCap >= 60;
-			const bool forty = vm != Session::VIEW_AUTO && g_picture.fpsCap == 40;
+			char setting[24];
+			snprintf(setting, sizeof(setting), "%d, full view", g_picture.fpsCap >= 60 ? 60 : g_picture.fpsCap);
 			logf("view distance %d%% (drawn %d%%, %s, limit %d, %s), frame work %.2fms, gpu work %u draws %u triangles a frame",
 				(int)(session->viewScale * 100.0f), (int)(session->viewNow() * 100.0f),
 				vm == Session::VIEW_AUTO ? "adapts" : vm == Session::VIEW_MAX ? "full" : vm == Session::VIEW_MIN ? "shortest" : "middle", g_picture.fpsCap,
-				sixty ? "60, view adapts" : forty ? "40, full view" : "custom", session->workCost, secDraws / (frames ? frames : 1),
+				vm == Session::VIEW_AUTO ? "test, view adapts" : setting, session->workCost, secDraws / (frames ? frames : 1),
 				secTris / (frames ? frames : 1));
 		}
 		{

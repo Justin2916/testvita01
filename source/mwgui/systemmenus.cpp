@@ -163,10 +163,11 @@ void Session::drawWideOptions()
 	{
 		PictureDials& d = g_picture;
 		auto percent = [](int v) { return std::to_string(v) + "%"; };
-		// (view, small things, people, motion)
-		static const struct { const char* name; int v[4]; } kQuality[5] = { { "Light", { 100, 100, 100, 0 } },
-			{ "Balanced", { 140, 150, 150, 1 } }, { "High", { 200, 200, 200, 1 } }, { "Very high", { 300, 300, 300, 2 } },
-			{ "Ultra", { 600, 300, 300, 2 } } };
+		// (view, small things, people, motion. #36: each a share of the original's farthest view, 7168; Very high's Small
+		// things 310 % draws clutter as far as #35's 300 % times 300 % did, and Balanced's and High's as theirs did)
+		static const struct { const char* name; int v[4]; } kQuality[5] = { { "Light", { 100, 40, 90, 0 } },
+			{ "Balanced", { 140, 70, 150, 1 } }, { "High", { 200, 140, 200, 1 } }, { "Very high", { 300, 310, 300, 2 } },
+			{ "Ultra", { 400, 400, 400, 2 } } };
 		int q = -1;
 		for (int k = 0; k < 5; k++)
 			if (d.view == kQuality[k].v[0] && d.detail == kQuality[k].v[1] && d.people == kQuality[k].v[2] && d.motion == kQuality[k].v[3])
@@ -174,40 +175,39 @@ void Session::drawWideOptions()
 		options.push_back({ "Quality", q < 0 ? "Custom" : kQuality[q].name, "Sets the four below it. Light is the fastest.", [&d, q](int by) {
 			const int* v = kQuality[q < 0 ? 3 : std::max(0, std::min(4, q + by))].v;
 			d.view = v[0], d.detail = v[1], d.people = v[2], d.motion = v[3];
+			pictureShareOf(d);
 		} });
-		number("View distance", percent(d.view), "How far you see outdoors. 100% is Morrowind's own farthest.", d.view, kViewMinPct, kViewMaxPct, 20);
-		number("Small things", percent(d.detail), "How far off plants, crates and the like are drawn.", d.detail, kDetailMinPct, kDetailMaxPct, 25);
-		number("People", percent(d.people), "How far off people are drawn, and drawn in full.", d.people, kPeopleMinPct, kPeopleMaxPct, 25);
+		// (#36) View is the master: Small things and People move with it, each keeping its share of it (back where they
+		// were when View is, even after a limit on the way); set on their own, they keep the share they are given
+		auto linked = [&](const std::string& name, const std::string& note, int& v, int lo, int hi, bool master) {
+			Option o = { name, percent(v), note, [&d, &v, lo, hi, master](int dir) {
+				v = std::max(lo, std::min(hi, v + dir * 10));
+				master ? pictureFollowView(d) : pictureShareOf(d);
+			} };
+			o.frac = (float)(v - lo) / (hi - lo);
+			o.set = [&d, &v, lo, hi, master](float f) {
+				v = std::max(lo, std::min(hi, lo + (int)roundf(f * (hi - lo) / 10) * 10));
+				master ? pictureFollowView(d) : pictureShareOf(d);
+			};
+			options.push_back(o);
+		};
+		linked("View distance", "How far you see outdoors. 100% is Morrowind's own farthest. Small things and People follow it.",
+			d.view, kViewMinPct, kViewMaxPct, true);
+		linked("Small things", "How far off plants, crates and the like are drawn. 100% is as far as Morrowind's own view.",
+			d.detail, kDetailMinPct, kDetailMaxPct, false);
+		linked("People", d.people > 112
+			? "People are drawn as far as the loaded cells reach from about 112%; above that, this sets how far their hands and faces stay in full detail."
+			: "How far off people are drawn, and drawn in full. 100% is as far as Morrowind's own view.",
+			d.people, kPeopleMinPct, kPeopleMaxPct, false);
 		static const char* kMotion[3] = { "Light", "Smooth", "Smoothest" };
 		options.push_back({ "People's movement", kMotion[d.motion], "How often each person in view is animated.", [&d](int by) { d.motion = (d.motion + by + 3) % 3; } });
 		// (of its own, not one of Quality's: what it costs is out of proportion to the rest)
 		options.push_back({ "Far detail", d.scenery == 0 ? "Off" : d.scenery == 1 ? "One cell further" : "Two cells further",
 			"Far land and buildings in full, not simplified. Costs a lot of speed.", [&d](int by) { d.scenery = (d.scenery + by + kSceneryMax + 1) % (kSceneryMax + 1); } });
-		// The two ways to play (and Custom: the two below set otherwise): 60 frames a second with the view closing in to
-		// hold them, or 40 with the view always as far as set, its frames paced to the screen's refreshes (gxm.cpp)
-		{
-			const bool sixty = viewMode == VIEW_AUTO && d.aim >= 60 && d.fpsCap >= 60;
-			const bool forty = viewMode != VIEW_AUTO && d.fpsCap == 40;
-			options.push_back({ "Frame rate", sixty ? "60, view adapts" : forty ? "40, full view" : "Custom",
-				sixty ? "As smooth as it goes: the view closes in where the game would run slower than 60."
-				: forty ? "The view always as far as set, at a steady 40 a second paced to the screen."
-				: "Set by the two below.",
-				[this, &d, sixty](int) {
-					if (sixty)
-						viewMode = VIEW_MAX, d.fpsCap = 40;
-					else
-						viewMode = VIEW_AUTO, d.aim = 60, d.fpsCap = 60;
-				} });
-		}
-		options.push_back({ "Keep it smooth", viewMode != VIEW_AUTO ? "Off" : d.aim >= 60 ? "60 a second" : "30 a second",
-			viewMode == VIEW_AUTO ? d.scenery ? "Far detail goes first while the game runs slower than this, then the view closes in."
-				: "The view closes in while the game runs slower than this." : "The view stays as set, however slow.", [this, &d](int by) {
-				const int at = ((viewMode != VIEW_AUTO ? 0 : d.aim >= 60 ? 2 : 1) + by + 3) % 3;
-				viewMode = at ? VIEW_AUTO : VIEW_MAX;
-				d.aim = at == 1 ? 30 : 60;
-			} });
-		options.push_back({ "Frame rate limit", d.fpsCap >= 60 ? "None" : std::to_string(d.fpsCap) + " a second",
-			d.fpsCap >= 60 ? "As fast as it goes, up to 60."
+		// (#36: Keep it smooth and "60, view adapts" are gone: the view is always as far as set, and this alone holds the
+		// speed)
+		options.push_back({ "Frame rate limit", d.fpsCap >= 60 ? "60 a second" : std::to_string(d.fpsCap) + " a second",
+			d.fpsCap >= 60 ? "As fast as it goes, up to 60, the view always as far as set."
 			: d.fpsCap == 20 || d.fpsCap == 30 ? "Held to an even rate: steadier, without the jumps from 50 down to 30."
 			: "Held to this rate, a frame up for one refresh and two by turns, the game's clock stepping with them.",
 			[&d](int by) {
@@ -346,7 +346,7 @@ void Session::drawWideOptions()
 		else if (screen == SCR_DISPLAY)
 		{
 			const PictureDials was = g_picture;
-			g_gammaPct = 100, viewMode = VIEW_AUTO;
+			g_gammaPct = 100;
 			g_picture = PictureDials();
 			g_picture.hud = was.hud, g_picture.minimap = was.minimap, g_picture.stats = was.stats;      // (the Game page's)
 		}
