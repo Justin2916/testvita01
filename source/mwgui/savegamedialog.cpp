@@ -517,13 +517,29 @@ bool uiSaveFilter(SaveFilter& f, UiList& rows, const std::vector<SaveInfo>& save
 }
 
 // Save a new game or load any save (autosave, your saves, bundled starting points)
+bool deleteSaveFiles(const SaveInfo& s)
+{
+	// (not one that came with the game, nor one the writer still has on its way to the card)
+	if (s.bundled || s.path.empty() || saveWriterHolds(s.path))
+	{
+		logf("saves: not deleted %s (%s)", s.path.c_str(), s.bundled ? "it came with the game" : "it is still being written");
+		return false;
+	}
+	remove(s.path.c_str());
+	remove((s.path + ".meta").c_str());
+	logf("saves: deleted %s", s.path.c_str());
+	forgetSave(s.path);
+	appendIndex("-\t" + fileOf(s.path) + "\n");
+	return true;
+}
+
 void Session::deleteSave(int at)
 {
-	remove(saveList[at].path.c_str());
-	remove((saveList[at].path + ".meta").c_str());
-	logf("saves: deleted %s", saveList[at].path.c_str());
-	forgetSave(saveList[at].path);
-	appendIndex("-\t" + fileOf(saveList[at].path) + "\n");
+	if (!deleteSaveFiles(saveList[at]))
+	{
+		notify("That save can't be deleted now.");
+		return;
+	}
 	saveList = savesList(dataDir);        // (the selection is kept within the list next frame)
 	notify("Save deleted.");
 }

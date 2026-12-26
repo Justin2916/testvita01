@@ -51,6 +51,9 @@ extern int g_saveListReads;
 // reads the card as at a start (the test driver's SAVESRELOAD)
 extern int g_saveMetaReads;
 void forgetSavesList();
+// (#37) A save deleted from the card, its .meta, the saves' index and the kept list: the game's Saves screen and the title's
+// Load game both. False, nothing done: one that came with the game, or one still being written
+bool deleteSaveFiles(const SaveInfo& s);
 // A new, unused path in kSaveDir
 std::string saveNewPath();
 

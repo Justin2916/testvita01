@@ -51,6 +51,9 @@ void heading(const std::string& title, const std::string& note);
 int tabs(const std::vector<std::string>& names, int at);
 // A row of filters under them. `focused`: the D-pad is on the row (left / right go along it). Returns the one now chosen
 int filters(const std::vector<std::string>& names, int at, float x, float y, float w, bool focused);
+// A question over everything, with two answers: Cross (or a touch) for yes, Circle for no. 1 yes, 0 no, -1 not yet
+// (mwgui/menus.cpp: the game's menus and the title's Load game ask with it)
+int confirm(const std::string& question, const std::string& yes, const std::string& no);
 struct Hint { Button b; std::string what; };
 void hints(const std::vector<Hint>& list, const std::string& right = "");
 

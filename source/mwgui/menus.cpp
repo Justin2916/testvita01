@@ -111,6 +111,12 @@ void Session::drawTipCard(float x, float y, float cw, float ch, int icon)
 // A question over a menu: Cross, or Circle. 1: yes, 0: no, -1: not answered yet
 int Session::wideConfirm(const std::string& question, const std::string& yes, const std::string& no)
 {
+	return B::confirm(question, yes, no);
+}
+
+// (#37: the box itself, Brand::confirm, also the title's: a save deleted there is asked about as in the game)
+int Brand::confirm(const std::string& question, const std::string& yes, const std::string& no)
+{
 	uiRect(0, 0, B::kW, B::kH, B::fade(B::kNight, 0.6f));
 	std::vector<std::string> lines = uiWrap(question, 480, 0.8f);
 	const float lh = uiLineHeight(0.8f), h = lines.size() * lh + 100, x = B::kW / 2 - 280, y = B::kH / 2 - h / 2;

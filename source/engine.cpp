@@ -232,6 +232,9 @@ bool Engine::prepare()
 			session->atTitle = true;
 			session->openScreen(SCR_OPTIONS);
 		}
+		// (#37: the brightness moved on here too, as in play: only a loaded game moved it, so the Brightness bar's dark to
+		// light preview stood still on the title's Options. A title frame is a sixtieth of a second, near enough)
+		gammaUpdate(1.0f / 60.0f);
 		session->drawWideOptions();
 		if (session->screen != SCR_NONE)
 			return true;

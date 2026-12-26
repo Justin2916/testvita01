@@ -19,6 +19,8 @@
 #include "components/files/zfile.hpp"
 #include "mwbase/session.hpp"
 #include "mwinput/inputmanagerimp.hpp"
+#include "mwgui/savegamedialog.hpp"
+#include <algorithm>
 #include "mwgui/loadingscreen.hpp"
 #include "mwgui/widgets.hpp"
 #include "mwgui/brand.hpp"
@@ -357,22 +359,31 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 	displayLayout(DISPLAY_PLAY);              // (touches in the canvas's pixels)
 	// The newest save that is the player's own: what Continue goes on with
 	int newest = -1;
-	for (size_t i = 0; i < saves.size(); i++)
-		if (!saves[i].bundled && (newest < 0 || (saves[i].order != saves[newest].order ? saves[i].order > saves[newest].order
-			: saves[i].time > saves[newest].time)))
-			newest = (int)i;
 	enum { CONTINUE, NEW_GAME, LOAD, OPTIONS, QUIT };
 	std::vector<int> items;
-	if (newest >= 0)
-		items.push_back(CONTINUE);
-	items.push_back(NEW_GAME);
-	if (!saves.empty())
-		items.push_back(LOAD);
-	if (g_titleOptions)
-		items.push_back(OPTIONS);
-	items.push_back(QUIT);
+	// (again after a save is deleted: Continue and Load game as the saves left have them)
+	auto relist = [&]() {
+		newest = -1;
+		for (size_t i = 0; i < saves.size(); i++)
+			if (!saves[i].bundled && (newest < 0 || (saves[i].order != saves[newest].order ? saves[i].order > saves[newest].order
+				: saves[i].time > saves[newest].time)))
+				newest = (int)i;
+		items.clear();
+		if (newest >= 0)
+			items.push_back(CONTINUE);
+		items.push_back(NEW_GAME);
+		if (!saves.empty())
+			items.push_back(LOAD);
+		if (g_titleOptions)
+			items.push_back(OPTIONS);
+		items.push_back(QUIT);
+	};
+	relist();
 	int focus = 0, row = 0;
 	bool loading = false, was = false, dragged = false, options = false, optionsFirst = false;
+	// (#37) Square on a save in Load game: deleted once Yes is chosen, asked as the game's Saves screen asks
+	// (Brand::confirm); nothing under the question hears the keys or touches meanwhile
+	bool deleting = false;
 	float scroll = 0.0f, shown = 0.0f;
 	int lastX = 0, lastY = 0, pressX = 0, pressY = 0;
 	u64 lastTick = sysTick();
@@ -407,6 +418,8 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 		ui.down = down, ui.held = held, ui.repeat = true;
 		uiBeginFrame(ui);
 		down = uiIn().down;                        // (with a held direction's repeats)
+		// (the question has them: the menu and the saves under it neither move nor choose)
+		const u32 menuDown = deleting ? 0 : down;
 
 		std::string result = "\x01";
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
@@ -429,12 +442,11 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 			left = (kW - items.size() * mw) / 2;
 		plate(0, my - 12, kW, mh + 24, 0.72f);
 		uiRect(0, my - 12, kW, 2, fade(kBronze, 0.6f));
-		Brand::text(kW - kMargin, kH - 34, 0.5f, fade(kAsh, 0.6f), "Build " + std::to_string(kVitaWindBuild), 1);
 		if (!loading)
 		{
 			const int n = (int)items.size();
-			if (down & (KEY_RIGHT | KEY_DOWN)) focus = (focus + 1) % n;
-			if (down & (KEY_LEFT | KEY_UP)) focus = (focus + n - 1) % n;
+			if (menuDown & (KEY_RIGHT | KEY_DOWN)) focus = (focus + 1) % n;
+			if (menuDown & (KEY_LEFT | KEY_UP)) focus = (focus + n - 1) % n;
 		}
 		int chosen = -1;
 		for (size_t i = 0; i < items.size(); i++)
@@ -444,7 +456,8 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 			std::string note;
 			if (items[i] == CONTINUE)
 				note = saves[newest].place.empty() ? saves[newest].title : saves[newest].place;
-			if (choice(left + i * mw, my, mw - 8, mh, kWords[items[i]], note, on) || (on && !loading && (down & KEY_A)))
+			if ((choice(left + i * mw, my, mw - 8, mh, kWords[items[i]], note, on) && !deleting)
+				|| (on && !loading && (menuDown & KEY_A)))
 				chosen = items[i], focus = (int)i;
 		}
 		// the saves, on the right, once asked for
@@ -456,7 +469,7 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 			Brand::text(px + 20, py + 12, 0.95f, fade(kBone, shown), "Load game");
 			const float ly = py + 58, lh = ph - 70;
 			const int n = (int)saves.size();
-			if (loading)
+			if (loading && !deleting)
 			{
 				if (down & KEY_DOWN) row = (row + 1) % n;
 				if (down & KEY_UP) row = (row + n - 1) % n;
@@ -464,6 +477,8 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 					scroll = fminf(fmaxf(scroll, row * rh + rh - lh), row * rh);
 				if (ui.touching && ui.touchX >= px)
 					scroll -= ui.dragDY;
+				if ((down & KEY_Y) && row < n && !saves[row].bundled)
+					deleting = true;
 			}
 			scroll = fmaxf(0.0f, fminf(scroll, n * rh - lh));
 			C2D_Clip(px, ly, pw, lh);
@@ -475,11 +490,11 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 				const SaveInfo& s = saves[i];
 				const bool hit = choice(px + 8, ry, pw - 16, rh - 4, s.name.empty() ? s.title : s.name + (s.place.empty() ? "" : ", " + s.place),
 					s.detail, loading && i == row);
-				if (loading && ((hit && ui.tapY >= ly && ui.tapY < ly + lh) || (i == row && (down & KEY_A) && chosen < 0)))
+				if (loading && !deleting && ((hit && ui.tapY >= ly && ui.tapY < ly + lh) || (i == row && (down & KEY_A) && chosen < 0)))
 					result = s.path;
 			}
 			C2D_ClipOff();
-			if (loading && (down & KEY_B))
+			if (loading && (menuDown & KEY_B))
 				loading = false;
 		}
 		if (chosen == CONTINUE)
@@ -499,8 +514,27 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 		}
 		float hx = hint(CROSS, kMargin, kH - 34, loading ? "Load" : "Choose");
 		if (loading)
-			hint(CIRCLE, hx, kH - 34, "Back");
-		Brand::text(kW - kMargin, kH - 32, 0.56f, kAsh, kName, 1);
+			hx = hint(CIRCLE, hx, kH - 34, "Back");
+		if (loading && row < (int)saves.size() && !saves[row].bundled)
+			hint(SQUARE, hx, kH - 34, "Delete");
+		// (#37: the build number in the name's own line, after it: #36 drew it over the name)
+		Brand::text(kW - kMargin, kH - 32, 0.56f, kAsh, std::string(kName) + "  build " + std::to_string(kVitaWindBuild), 1);
+		if (deleting)
+		{
+			const int answer = row < (int)saves.size() ? confirm("Delete " + saves[row].title + "?", "Yes", "No") : 0;
+			if (answer == 1 && deleteSaveFiles(saves[row]))
+			{
+				saves = savesList(dataDir);
+				relist();
+				row = saves.empty() ? 0 : std::min(row, (int)saves.size() - 1);
+				focus = std::min(focus, (int)items.size() - 1);
+				if (saves.empty())
+					loading = false;
+			}
+			if (answer >= 0)
+				deleting = false;
+			result = "\x01";                 // (nothing chosen under the question)
+		}
 		C3D_FrameEnd(0);
 		if (result != "\x01")
 			return result;
