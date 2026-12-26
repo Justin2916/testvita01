@@ -164,6 +164,13 @@ void Session::loadSettings()
 		}
 		else if (!sawShares)
 			pictureShareOf(g_picture);
+		// (#37) #36's Very high, 300 / 310 / 300, is 300 / 300 / 300 now (as the user asked: the preset and View's reset
+		// agree): a file that has exactly it is moved to it once. Small things 10 m nearer at 300 m; nothing else differs
+		if (sawViewPct && pictureVersion < 37 && pictureFrom36(g_picture))
+		{
+			converted = true;
+			logf("settings: #36's Very high (300%% / 310%% / 300%%) is 300%% / 300%% / 300%% from #37");
+		}
 		pictureApply();
 		viewScale = viewDrawn = g_profile.viewScaleMax;
 	}
@@ -171,7 +178,7 @@ void Session::loadSettings()
 	// the setting seemed not to be kept). A scripted run starts with it off
 	g_gyroAim = gyroOn && !gyroOff && !autotest ? s_gyroSens : 0;
 	if (converted)
-		saveSettings();                  // (once: the file says pictureversion=36 from now on)
+		saveSettings();                  // (once: the file says pictureversion=37 from now on)
 }
 
 void Session::saveSettings()
@@ -206,7 +213,7 @@ void Session::saveSettings()
 	fprintf(f, "view=%s\n", viewMode == VIEW_MIN ? "min" : viewMode == VIEW_MAX ? "max" : viewMode == VIEW_MID ? "mid" : "auto");
 	fprintf(f, "viewpct=%d\ndetail=%d\npeople=%d\nmotion=%d\naimfps=%d\nantialias=%d\n", g_picture.view, g_picture.detail,
 		g_picture.people, g_picture.motion, g_picture.aim, g_picture.antialias);
-	fprintf(f, "pictureversion=36\ndetailshare=%d\npeopleshare=%d\n", g_picture.detailShare, g_picture.peopleShare);
+	fprintf(f, "pictureversion=37\ndetailshare=%d\npeopleshare=%d\n", g_picture.detailShare, g_picture.peopleShare);
 	fprintf(f, "fardetail=%d\nfpscap=%d\n", g_picture.scenery, g_picture.fpsCap);
 	if (g_picture.stats >= 0)
 		fprintf(f, "stats=%s\n", g_picture.stats ? "on" : "off");

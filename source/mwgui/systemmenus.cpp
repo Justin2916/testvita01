@@ -165,10 +165,11 @@ void Session::drawWideOptions()
 	{
 		PictureDials& d = g_picture;
 		auto percent = [](int v) { return std::to_string(v) + "%"; };
-		// (view, small things, people, motion. #36: each a share of the original's farthest view, 7168; Very high's Small
-		// things 310 % draws clutter as far as #35's 300 % times 300 % did, and Balanced's and High's as theirs did)
+		// (view, small things, people, motion. #36: each a share of the original's farthest view, 7168; Balanced's and High's
+		// draw clutter as far as theirs did in #35. #37: Very high 300 / 300 / 300, as View's reset sets it (#36: 310 %,
+		// #35's clutter to the unit))
 		static const struct { const char* name; int v[4]; } kQuality[5] = { { "Light", { 100, 40, 90, 0 } },
-			{ "Balanced", { 140, 70, 150, 1 } }, { "High", { 200, 140, 200, 1 } }, { "Very high", { 300, 310, 300, 2 } },
+			{ "Balanced", { 140, 70, 150, 1 } }, { "High", { 200, 140, 200, 1 } }, { "Very high", { 300, 300, 300, 2 } },
 			{ "Ultra", { 400, 400, 400, 2 } } };
 		int q = -1;
 		for (int k = 0; k < 5; k++)
@@ -179,8 +180,8 @@ void Session::drawWideOptions()
 			d.view = v[0], d.detail = v[1], d.people = v[2], d.motion = v[3];
 			pictureShareOf(d);
 		} });
-		// (#36) View is the master: Small things and People move with it, each keeping its share of it (back where they
-		// were when View is, even after a limit on the way); set on their own, they keep the share they are given
+		// (#36) View is the master: moved, Small things and People are set to its own % (#37), and can be set on their own
+		// after it
 		auto linked = [&](const std::string& name, const std::string& note, int& v, int lo, int hi, bool master) {
 			Option o = { name, percent(v), note, [&d, &v, lo, hi, master](int dir) {
 				v = std::max(lo, std::min(hi, v + dir * 10));
@@ -193,7 +194,7 @@ void Session::drawWideOptions()
 			};
 			options.push_back(o);
 		};
-		linked("View distance", "How far you see outdoors. 100% is Morrowind's own farthest. Small things and People follow it.",
+		linked("View distance", "How far you see outdoors. 100% is Morrowind's own farthest. Moving it sets Small things and People to it.",
 			d.view, kViewMinPct, kViewMaxPct, true);
 		linked("Small things", "How far off plants, crates and the like are drawn. 100% is as far as Morrowind's own view.",
 			d.detail, kDetailMinPct, kDetailMaxPct, false);

@@ -60,13 +60,13 @@ extern ConsoleProfile g_profile;
 struct PictureDials
 {
 	// (#36) Each of the three a share of the original game's farthest view, 7168 units, which it drew everything to.
-	// View is the master: moved, the other two move with it, each keeping its share of it (detailShare, peopleShare, in
-	// thousandths: back where they were when View is, even past a limit on the way); either set on its own sets its share
+	// View is the master: moved, the other two are set to its own % (#37; detailShare, peopleShare, in thousandths, only
+	// say how they stand to it now)
 	int view = 300;                  // the outdoor view; past the loaded cells (8192 units or more away) it is the distant land
-	int detail = 310;                // how far small things are drawn: the smallest to 7168 x this, bigger ones farther
+	int detail = 300;                // how far small things are drawn: the smallest to 7168 x this, bigger ones farther
 	int people = 300;                // people: drawn to 7168 x this, no farther than the loaded cells (8000, from 112 %); their
 	                                 // faces and hands in full to 1800 x this
-	int detailShare = 1033, peopleShare = 1000;
+	int detailShare = 1000, peopleShare = 1000;
 	int motion = 2;                  // 0 to 2: how often people are posed and their skins redone
 	int scenery = 0;                 // full detail this many cells past the nine loaded ones (World::scenery), 0 to 2. Off
 	                                 // unless asked for: each is worth 10 to 15 frames a second (the user, 2026-12-17)
@@ -83,11 +83,13 @@ extern PictureDials g_picture;
 static const float kSmallUnit = 7168.0f / 2500.0f;     // (#36) Small things at 100 %: the smallest drawn to 7168, not 2500
 static const int kViewMinPct = 60, kViewMaxPct = 400, kDetailMinPct = 20, kDetailMaxPct = 400, kPeopleMinPct = 50, kPeopleMaxPct = 400, kSceneryMax = 2, kHudMinPct = 50, kHudMaxPct = 120;
 void pictureApply();
-// (#36) View moved: Small things and People follow it, each at its share; one of them set: its share of View
+// (#36) View moved: Small things and People set to its % (#37); one of them set: its share of View, noted
 void pictureFollowView(PictureDials& d);
 void pictureShareOf(PictureDials& d);
 // A setting from before #36 in today's terms, the picture the same (#36's settings file says pictureversion=36): Small
 // things then multiplied the View on top of its own; View past 400 % comes down to it
 void pictureFromBefore36(PictureDials& d);
+// (#37) #36's Very high, 300 / 310 / 300, to #37's 300 / 300 / 300 (true when it was it): a file from #36 or before, once
+bool pictureFrom36(PictureDials& d);
 
 void consoleProfileInit(size_t heapBytes);

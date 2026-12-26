@@ -3,6 +3,7 @@
 // per check and "picturecheck: PASS" or FAIL; tools/test/picturecheck.py builds and runs it
 #include "platform/console.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -53,6 +54,37 @@ int main()
 		printf("  300 / 300 / 300 from #35: %d / %d / %d (clutter %.0f, was %.0f)\n", d.view, d.detail, d.people, clutter36(d),
 			clutter35(300, 300));
 		check(d.view == 300 && d.detail == 310 && d.people == 300, "300/300/300 becomes 300/310/300");
+		// (#37) ... and then 300 / 300 / 300, Very high's now; the share of View the same (1000 thousandths)
+		check(pictureFrom36(d) && d.view == 300 && d.detail == 300 && d.people == 300 && d.detailShare == 1000
+			&& d.peopleShare == 1000, "#36's Very high becomes 300/300/300");
+		printf("  #36's Very high 300 / 310 / 300 from #37: %d / %d / %d\n", d.view, d.detail, d.people);
+	}
+	// (#37) Nothing but #36's Very high moves: every other setting is left as it is
+	{
+		int moved = 0, n = 0;
+		for (int v = kViewMinPct; v <= kViewMaxPct; v += 10)
+			for (int dt = kDetailMinPct; dt <= kDetailMaxPct; dt += 10)
+				for (int p = kPeopleMinPct; p <= kPeopleMaxPct; p += 10)
+				{
+					PictureDials d;
+					d.view = v, d.detail = dt, d.people = p;
+					pictureShareOf(d);
+					const PictureDials was = d;
+					const bool m = pictureFrom36(d);
+					moved += m;
+					n++;
+					if (!m)
+						check(d.view == was.view && d.detail == was.detail && d.people == was.people
+							&& d.detailShare == was.detailShare && d.peopleShare == was.peopleShare, "other settings untouched");
+				}
+		check(moved == 1, "only 300/310/300 moves");
+		printf("  %d settings read from #36: %d moved (300 / 310 / 300), the rest as they were\n", n, moved);
+	}
+	// (#37) A new player's settings are Very high's
+	{
+		PictureDials d;
+		check(d.view == 300 && d.detail == 300 && d.people == 300 && d.detailShare == 1000 && d.peopleShare == 1000,
+			"a new player's setting is 300/300/300");
 	}
 	// The presets from #35 (Light and Ultra changed on purpose, as planned)
 	{
@@ -66,28 +98,24 @@ int main()
 			check(d.view == k36[i][0] && d.detail == k36[i][1] && d.people == k36[i][2], "a #35 preset becomes #36's");
 		}
 	}
-	// The master: View down and up again over its whole range, from every share the two can have: each back where it was
+	// (#37) The master: View moved from any setting, Small things and People set to View's own %, within their limits;
+	// then either set on its own stays set
 	int walks = 0;
 	for (int s = kDetailMinPct; s <= kDetailMaxPct; s += 10)
 		for (int p = kPeopleMinPct; p <= kPeopleMaxPct; p += 30)
-			for (int v0 = kViewMinPct; v0 <= kViewMaxPct; v0 += 30)
+			for (int v0 = kViewMinPct; v0 <= kViewMaxPct; v0 += 10)
 			{
 				PictureDials d;
-				d.view = v0 / 10 * 10, d.detail = s, d.people = p;
+				d.view = v0, d.detail = s, d.people = p;
 				pictureShareOf(d);
-				const PictureDials start = d;
-				for (d.view = start.view; d.view > kViewMinPct; d.view -= 10)
-					pictureFollowView(d);
-				for (; d.view < kViewMaxPct; d.view += 10)
-					pictureFollowView(d);
-				for (; d.view > start.view; d.view -= 10)
-					pictureFollowView(d);
+				d.view = std::min(kViewMaxPct, v0 + 10);
 				pictureFollowView(d);
 				walks++;
-				// (back to within one step: a share kept in thousandths rounds to the nearest ten)
-				check(abs(d.detail - start.detail) <= 10 && abs(d.people - start.people) <= 10, "back where it was");
-				check(d.detail >= kDetailMinPct && d.detail <= kDetailMaxPct && d.people >= kPeopleMinPct && d.people <= kPeopleMaxPct,
-					"within the dials' limits");
+				check(d.detail == std::clamp(d.view, kDetailMinPct, kDetailMaxPct), "Small things set to View's %");
+				check(d.people == std::clamp(d.view, kPeopleMinPct, kPeopleMaxPct), "People set to View's %");
+				d.detail = s;                        // (set on its own after: stays)
+				pictureShareOf(d);
+				check(d.detail == s, "Small things set on its own stays");
 			}
 	// In proportion: your example, View 100 -> 150 with the two at 100: all at 150
 	{
@@ -120,7 +148,7 @@ int main()
 		printf("  people drawn to: 50 %% %.0f, 100 %% %.0f, 112 %% %.0f, 300 %% %.0f\n", 71.68f * 50, 71.68f * 100,
 			fminf(8000.0f, 71.68f * 112), fminf(8000.0f, 71.68f * 300));
 	}
-	printf("  %d walks of View over its range\n", walks);
+	printf("  %d moves of View from every setting\n", walks);
 	printf("picturecheck: %s: %d checks, %d failed\n", failed ? "FAIL" : "PASS", checks, failed);
 	return failed ? 1 : 0;
 }

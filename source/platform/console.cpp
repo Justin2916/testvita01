@@ -46,11 +46,14 @@ void pictureApply()
 	}
 }
 
+// (#37, as the user asked: View moved puts Small things and People back at its own %, the original game's relation, all
+// three drawn as far as each other; set on their own afterwards, they stay set until View moves again. #36 kept each
+// one's share of View, so one set by hand stayed off it)
 void pictureFollowView(PictureDials& d)
 {
-	auto at = [&](int share, int lo, int hi) { return std::clamp((d.view * share + 5000) / 10000 * 10, lo, hi); };
-	d.detail = at(d.detailShare, kDetailMinPct, kDetailMaxPct);
-	d.people = at(d.peopleShare, kPeopleMinPct, kPeopleMaxPct);
+	d.detail = std::clamp(d.view, kDetailMinPct, kDetailMaxPct);
+	d.people = std::clamp(d.view, kPeopleMinPct, kPeopleMaxPct);
+	pictureShareOf(d);
 }
 
 void pictureShareOf(PictureDials& d)
@@ -70,6 +73,15 @@ void pictureFromBefore36(PictureDials& d)
 	d.view = std::clamp(d.view / 10 * 10, kViewMinPct, kViewMaxPct);
 	d.people = std::clamp(d.people / 10 * 10, kPeopleMinPct, kPeopleMaxPct);
 	pictureShareOf(d);
+}
+
+bool pictureFrom36(PictureDials& d)
+{
+	if (d.view != 300 || d.detail != 310 || d.people != 300)
+		return false;
+	d.detail = 300;
+	pictureShareOf(d);
+	return true;
 }
 
 void consoleProfileInit(size_t heapBytes)
