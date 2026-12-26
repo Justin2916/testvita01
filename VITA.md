@@ -111,6 +111,9 @@ back. One that is missing all the same is drawn plainly, not left out.
 To start straight in a place, put its name in `ux0:data/vitawind/start.txt` (`Seyda Neen`). Options >
 Game > Performance shows the frame rate, the CPU's work, its waits and the memory left over the game.
 
+On the title, Load game lists the saves; Square on one asks "Delete ...?" as the game menu's Saves page does (from #37).
+Starting points, and a save being written, can't be deleted.
+
 The log is `ux0:data/vitawind/log.txt`. A stall writes `watchdog.txt` next to it. Saves and settings live in
 `ux0:data/vitawind/` too. A crash leaves the system's own report (`.psp2dmp` under `ux0:data`): attach it with the log.
 
@@ -159,10 +162,9 @@ In the menus L and R change tabs, and Triangle on an item or a spell puts it on 
 Options > Picture (`PictureDials` in `platform/console.hpp`). From #36 each of the three distances is a share of the
 original game's farthest view, 7,168 units, which drew everything that far: 100% is the original's for all three.
 
-- **View distance** (60% to 400%) is the master. Moving it moves Small things and People in proportion, and each keeps
-  its share of View, so moving View back returns them to where they were, even if one met its limit on the way. Either
-  of the two can still be set on its own; that sets its new share. Past the nine loaded cells (8,192 units or more
-  away) the view is the distant land.
+- **View distance** (60% to 400%) is the master. Moving it sets Small things and People to its own value (from #37; in
+  #36 they moved in proportion and kept their share). Either of the two can still be set on its own afterwards. Past
+  the nine loaded cells (8,192 units or more away) the view is the distant land.
 - **Small things** (20% to 400%): the smallest clutter is drawn to 7,168 x this, bigger things (carts, houses) farther,
   as their size allows. Before #36 it was also multiplied by View behind the scenes (300% and 300% drew clutter to
   22,500 units); now it isn't. Only the fog of the weather shortens it.
@@ -175,13 +177,14 @@ original game's farthest view, 7,168 units, which drew everything that far: 100%
 | Light | 100% | 40% | 90% | Light |
 | Balanced | 140% | 70% | 150% | Smooth |
 | High | 200% | 140% | 200% | Smooth |
-| Very high (the default) | 300% | 310% | 300% | Smoothest |
+| Very high (the default) | 300% | 300% | 300% | Smoothest |
 | Ultra | 400% | 400% | 400% | Smoothest |
 
 Balanced, High and Very high draw what they did in #35; Light and Ultra changed (Ultra's View was 600%, more than the
 original game's farthest view by six). A settings file from before #36 is put in these terms once, at the first start,
 the picture kept the same (`pictureFromBefore36`: 300/300/300 becomes 300/310/300), and the file then says
-`pictureversion=36`.
+`pictureversion=36`. From #37 Very high is 300/300/300, and a file with #36's 300/310/300 is moved to it once
+(`pictureFrom36`; the file then says `pictureversion=37`); any other setting is left as it is.
 
 **The view never closes in by itself (#36).** Keep it smooth and the Frame rate line ("60, view adapts", "40, full view")
 are gone: what is set is what is drawn, and **Frame rate limit** (20, 30, 40, 45, 50 or 60 a second) alone holds the
@@ -244,8 +247,18 @@ checked for Light, Smooth and Smoothest alike.
 creature's record can carry and every place the player can be: dry land, wading, swimming, standing on the water.
 
 `python tools/test/picturecheck.py` (#36, run by CI) checks the Picture dials (`source/platform/console.cpp`): every
-setting #35's menu could hold put in #36's terms with the same clutter distance, View moving the other two in proportion
-and back, and the distances they come to.
+setting #35's menu could hold put in #36's terms with the same clutter distance, View setting the other two (#37), #36's
+Very high moved to 300/300/300 and every other setting left alone, and the distances they come to.
+
+From #37, all run by CI:
+- `python tools/test/actordata_check.py`: the converter (`build_game.npc_info`) and the game together, on 96 made-up
+  creature records written in Morrowind's own format: what the converter records of a creature's movement and what the
+  game then decides about the water, against OpenMW's rule, on #36's data and #37's.
+- `python tools/test/swimcheck.py` (after `tools/test/native/build.py`): the game's own animation code asked for each
+  movement the way a fight asks for it, every weapon kind, in the water and out: a swimming group in the water.
+- `python tools/test/report_check.py`: the report tool against real lines from a #36 log and #37's line formats (which
+  it also looks for in `source/`).
+- `python tools/test/uipreview.py` (after `tools/test/native/build.py`): the interface preview, UI_QUALITY.md.
 
 ## The PC test build
 

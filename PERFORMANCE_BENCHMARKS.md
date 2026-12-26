@@ -98,11 +98,103 @@ restart the game.
 | `smallreads` | (#36) Files are read from the card in the C library's 1 KB pieces, as before #36, not 64 KB. Logs `diagnostic: files read in the C library's 1 KB pieces as before #36 (smallreads): loading slower`. Loading is expected to be slower with it. | For one comparison run (a fresh start and its first load is enough), after the ordinary #36 runs. | Right after that run. |
 | `fixedcellorder` | (#36) The cells around the player are read in the fixed order before #36 (north, east, south, west, then the corners; the ring by distance and the walking direction) and not nearest and in front first. Logs `diagnostic: cells read in the order before #36 (fixedcellorder)`. | For one comparison run, after the ordinary #36 runs: a fresh load and a walk. | Right after that run. |
 | `nokeeptextures` | (#36) Pictures are let go as soon as no cell holds them, as before #36, not kept for a reload. Logs `diagnostic: textures let go as soon as no cell holds them, as before #36 (nokeeptextures)`. Only reloads and loads elsewhere are affected. | For one comparison run with a same-place reload and a load elsewhere, after the ordinary #36 runs. | Right after that run. |
+| `blowlog` | (#37) A line for each blow an enemy aims at you: `combat: blow <who> (<weapon>, speed <n>): <how it ended>; <distance> apart (reach <n>), <height> above (within <n>), chance <n>%, <ms> after its last`. How it ended: landed, the dice missed, out of reach, too high or low, not facing. Without the file the 10 s summary `combat: enemy blows in ...` is written anyway (it is cheap); the file adds the line for each. Nothing about the fight changes. | Before one start meant for fights (from #37): fight a few enemies of different kinds, with different weapons, on level ground and from a height. | After that run, before the timed routes. |
+| `clipcheck` | (#37) Every 5 s, each person and creature within 4000 units of you is measured against the floor and walls around it, and a line is logged for anything that looks wrong: `clipcheck: <who> (person/creature, flies/swims) at x y z, <n> from you: a surface <n> above its feet; <n> below the floor under it; <n> over the floor; its model <n> into the ground ...; no floor under it`. Informational only: nothing is moved. Costs a little every 5 s. | Before one start meant for this check (from #37): go where you saw the clipping (the Vivec bridge with the ordinator, netches), and stand near them for 10 s. | After that run, before the timed routes. |
+| `layoutcheck` | (#37) Text drawn over other text, or past the screen's edge, logged once a session as `layoutcheck: "<text>" at x,y w x h and "<text>" ... cross by w x h; this screen's buttons: ...`. See UI_QUALITY.md. Costs a little on every frame with text. | Before one start meant for looking at the menus (from #37): open every screen you can (title, Load, Options pages, inventory, map, journal, dialogue, barter, the rest menu...). | After that run, before the timed routes. |
+| `scriptprofile` | (#37) The script that was slowest the first time a frame's scripts took over 8 ms (in your logs: boneScript) is timed command by command from then on: `scripts: inside <name>, <n> runs over <s> s, <ms> a run: <command> <share>% (<n> a run, <ms> each), ...` with each slow-script line. Only that script is timed; the others cost nothing more. | Before one start meant for this check (from #37): play 3 minutes in Vivec. | After that run, before the timed routes. |
+| `reloadicons` | (#37) Switches off what #37 changes: the interface's font, frames and 19 icon pages are let go and read again at every load, as before #37. Logs nothing more; without the file the log says `ui: the theme kept from before ...` at each load. | Only if the HUD's icons look wrong after a load: one run to compare. | Right after that run. |
 | `showfar` | Removed in #34: does nothing now. (#32: drew the far cells reddish and the distant land greenish.) | - | Delete it whenever convenient. |
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #36 (prepared, not yet built)
+## Build #37 (prepared, not yet built)
+
+Fixes from #36's test, measurements for #38's combat and loading work, and the interface check (UI_QUALITY.md). Combat
+timing and behaviour are unchanged apart from the water fixes. Each change is its own commit.
+
+### Changes
+
+- **Creatures and the water, as the data really is** (`tools/convert/build_game.py`, `mwmechanics/canfight.hpp`): #36's
+  converter kept a creature's movement only when it could swim or fly, so a guar, a kagouti or a nix-hound read as having
+  none, and the water rule let them chase you in deep water (your Part 4). The converter now records every creature's
+  movement (with a mark that it did); data converted before #37 is read as #36 meant it (no movement recorded: a
+  walker). A creature that can only swim (a slaughterfish, a dreugh) no longer gives up and backs onto land.
+  `tools/test/actordata_check.py` runs the converter and the game together on 96 made-up creatures, with #36's data and
+  #37's; it fails on #36's code. **Reconverting is needed for the converter part**; until then the game's reading of old
+  data covers the walkers.
+- **Swimming with a weapon out** (`mwrender/animation.cpp`): people chasing you with a weapon out played the land run
+  in deep water; they swim now (the weapon's own swimming animation where the skeleton has one). `tools/test/swimcheck.py`,
+  on the game's own animation code; it fails on #36's code.
+- **The HUD's icons** (`mwgui/widgets.cpp`): the font, the frames and the 19 icon pages (4.75 MB) were let go and read
+  again at every load (2.5 to 5.8 s in your logs), so the weapon, spell and effect icons came late. They are kept when
+  the game loaded is from the same folder, and a page something is drawing from is read next. New line after each load:
+  `hud: first drawn after the load (from the HUD's first frame): map picture <ms>, weapon icon <ms>, spell icon <ms>,
+  magic at work <ms>`. Switch off: `reloadicons`.
+- **Save deletion on the title** (`mwgui/loadingscreen.cpp`): Load game, then Square on a save, then the same "Delete
+  ...?" question as in play. A starting point, or a save being written, can't be deleted.
+- **Title screen**: the build number is part of the name line (it was drawn under it); the Options' brightness bar moves
+  its preview as in play.
+- **Very high is 300 / 300 / 300** (Small things 300 %, was 310 %). A settings file with #36's Very high is moved to it
+  once (`settings: #36's Very high ... from #37` in the log); any other setting is left as it is (`tools/test/picturecheck.py`
+  checks all 49,140). Small things are drawn 10 m nearer at the farthest; the difference is hard to see.
+- **View distance moves Small things and People** to its own value (as you asked in #36).
+- **Measurements** (cheap, or behind a testing file): the enemy blow summary every 10 s (`combat: enemy blows in ...`;
+  `blowlog` for a line each), `clipcheck`, `layoutcheck`, `scriptprofile`, converted files' opens by folder
+  (`io: converted files by folder: cells ..., fp ...`), and the data's summary at startup (`data: creatures by how they
+  move: ...`, `data: weapons: ...`). The converter's log ends with how many files each folder holds.
+- **The report tool** reads #36's padded time stamps (it showed "-" for #36's logs) and all of #37's lines;
+  `tools/test/report_check.py` checks it against real #36 lines and #37's formats; it fails on #36's report tool.
+- **Interface preview on the PC** (`tools/test/uipreview.py`, UI_QUALITY.md): the title, its Load list, the delete
+  question and the title's Options drawn at 960 x 544 with `layoutcheck` on, in CI. Its first catch: under Continue, a
+  long place name ran under New game and Load game; menu choices' second line is now cut to the choice's width with "...".
+- **The `terrain:` line after each crossing** no longer repeats every frame (#36 wrote "after crossing into ... 0.0 s"
+  many times).
+
+### Expected, not measured (estimates)
+
+- The HUD's icons in place within about a second of the game showing after a load from the title or the menu (they were
+  re-read from scratch, 2.5 to 5.8 s); the first start's first load unchanged when the title was left within ~3 s.
+- No change to frame times or loading from the measurements (the blow summary is a few additions per blow; the data
+  summary runs once).
+
+### Benchmark: clean 30 and 40 fps runs (about 20 minutes)
+
+1. Settings: Quality Very high (300 / 300 / 300), Motion as you have it, Frame rate limit 40 for the "40" runs, 30 for
+   the "30" runs. **No testing files** in `ux0:data/vitawind/`.
+2. **Restart the Vita fully before each run** (hold the power button, Restart), then start Vita-Wind.
+3. Wait on the title screen for 20 s (the background file check finishes by then).
+4. Continue (save_009). Once in, don't touch anything for 30 s (the land's timing).
+5. Walk your usual Vivec route for about 3 minutes.
+6. Quit with **Quit without saving**, so save_009 stays the same for every run.
+7. Order: 40, 30, 40, 30, restarting before each; name the logs log37-40a, log37-30a, log37-40b, log37-30b.
+8. **The cache test, right after log37-40b** (before log37-30b): quit, start Vita-Wind again *without* restarting the
+   Vita, and do the same 40 run: log37-40-norestart. Then restart the Vita and do log37-30b. If opening files is slow
+   for want of the card's cache, this run loads faster than log37-40b.
+
+### To test (after the benchmark, any order)
+
+1. **The water** (needs reconverting for the full effect): a kagouti or a nix-hound after you while you swim (it should
+   give up, or back off if you had traded blows); a slaughterfish or a dreugh (it should come after you, and not back
+   onto land); people with weapons out following you into deep water (they should swim, not run).
+2. **The HUD after loading**: load from the title and from the menu; the weapon, spell and effect icons should appear
+   with the rest. The log's `hud: first drawn ...` line says when.
+3. **Deleting a save on the title**: Load game, Square on a save you don't need, Yes; and once No.
+4. **Fights with `blowlog`** (one start): different enemies and weapons, on level ground and from a ledge above them.
+5. **`clipcheck`** (one start): the Vivec bridge where the ordinator was, and netches.
+6. **`layoutcheck`** (one start): open every screen and menu you can.
+7. **`scriptprofile`** (one start): 3 minutes in Vivec.
+8. **Build number**: the title's corner says "vita-wind  build 37"; the log's first line `Vita-Wind build 37`.
+
+Compare (`--compare` with log36-40 and log36-30): `after loading: around you / in front / all in view s`, `converted
+opens: cells ms each` and `fp (clothes, body) ms each` (the fast and slow pattern), `hud: ... first drawn ms`, `interface
+theme kept at loads`, the frame times and slow frames.
+
+## Build #36 (tested on the Vita)
+
+Results (your logs, first load of save_009): around you 5.1 s and all in view 9.9 s in the fast pattern (#35: 12.3 and
+19.4 s); some loads came in a slow pattern (10.5 and 16.2 s) in which *opening* files was much slower (clothes and body
+parts 6.1 to 6.3 s against 0.65 s), the cause still under investigation (#37's measurements). Same-place reload: 8.2 s
+with textures kept, 9.9 s without. offscreenposes off: posing 1.09 to 3.03 ms a frame.
 
 Each change is its own commit, so each can be measured apart; each new behaviour has a switch-off file (see the table)
 for a comparison run.
@@ -178,8 +270,8 @@ startup card test doesn't predict it.
 
 ### To test
 
-Settings for every timed run: Quality **Very high** (View 300%, Small things 310%, People 300%, Smoothest), Far detail
-off. The Picture page should show 300 / 310 / 300 after the first start.
+Settings for every timed run (#36): Quality **Very high** (View 300%, Small things 310%, People 300%, Smoothest), Far
+detail off. The Picture page should show 300 / 310 / 300 after the first start. (From #37: 300 / 300 / 300.)
 
 1. **Ordinary runs (no testing files):** the ring route from save_009 once at Frame rate limit **40** and once at
    **30**. Before each, start the game fresh and load save_009 (*the first load of the game*); after standing still,
