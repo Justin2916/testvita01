@@ -22,6 +22,18 @@ struct CanFightIn
 	bool playerOnWater = false;    // standing on the water's surface (Water Walking)
 };
 
+// (#37) The flags as the converter left them. From #37 it writes them for every creature, with 0x80 to say so: those are
+// taken as they are. Up to #36 it wrote them only for a creature that swims, flies or walks on two legs, so one that only
+// walks (a guar, a kagouti, a nix-hound) came with none, and #36 let it follow a swimming player: in a game converted
+// then, none at all is read as walking (the one way left out; a creature with no way of moving at all reads so too,
+// until it is converted again). tools/test/actordata_check.py: from the record to this rule
+inline unsigned creatureMoveFlags(unsigned recorded)
+{
+	if (recorded & 0x80u)
+		return recorded & 0x71u;
+	return (recorded & 0x71u) ? recorded : 0x40u;
+}
+
 inline bool creatureMovesOnlyBy(unsigned flags, unsigned way)
 {
 	return (flags & 0x71u) == way;

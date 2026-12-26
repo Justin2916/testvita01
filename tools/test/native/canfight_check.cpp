@@ -21,5 +21,8 @@ int main()
 				printf("%u %d %d %d %d %d\n", flags, reach, in.playerWading, in.playerSwimming, in.playerOnWater,
 					canFightHere(in) ? 1 : 0);
 			}
+	// (#37) the converter's flags: with 0x80 (written from #37) as they are; without (#36's), none read as walking
+	for (unsigned flags = 0; flags < 256; flags++)
+		printf("moveflags %u %u\n", flags, creatureMoveFlags(flags));
 	return 0;
 }

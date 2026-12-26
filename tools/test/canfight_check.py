@@ -65,7 +65,14 @@ def main():
         print("canfight_check: the run failed\n" + p.stderr[-2000:])
         return 1
     checked, differ = 0, []
+    moveflags_bad = 0
     for ln in p.stdout.splitlines():
+        if ln.startswith("moveflags "):
+            # (#37: what the converter left out, a creature that only walks, read as walking; any flag kept as it is)
+            _, f, got = ln.split()
+            f, got = int(f), int(got)
+            moveflags_bad += got != (f & 0x71 if f & 0x80 else f if f & 0x71 else 0x40)
+            continue
         flags, reach, wading, swimming, on_water, got = map(int, ln.split())
         want = openmw_can_fight(flags, bool(reach), bool(wading), bool(swimming), bool(on_water))
         checked += 1
@@ -82,6 +89,9 @@ def main():
         print(f"  {name}: a swimming player out of its reach {'fought' if openmw_can_fight(f, False, True, True, False) else 'not fought'}")
     for ln in differ[:10]:
         print(f"  DIFFERENT: flags reach wading swimming onwater answer = {ln}")
+    if moveflags_bad:
+        print(f"  DIFFERENT: {moveflags_bad} of the converter's flags read wrongly")
+        differ.append("moveflags")
     print(f"canfight_check: {'FAIL' if differ else 'PASS'}: {checked} answers over all 256 movement flags, "
           f"{len(differ)} different from OpenMW's rule")
     return 1 if differ else 0

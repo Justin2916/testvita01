@@ -45,7 +45,7 @@ bool creatureCanFight(World& w, int ri)
 		return true;
 	const Player& p = w.player;
 	CanFightIn in;
-	in.flags = w.game.actors[r.actor].afloat;
+	in.flags = creatureMoveFlags(w.game.actors[r.actor].afloat);
 	// (World::isWading and isSwimming: a quarter and nine tenths of the player's height under the surface; this engine's
 	// swim depth, 95, is the nine tenths, fSwimHeightScale)
 	in.playerWading = w.underWater(p.feet[2] + 95.0f * 0.25f / 0.9f);

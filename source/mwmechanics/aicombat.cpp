@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "components/debug/debuglog.hpp"
+#include "mwmechanics/canfight.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/combathelpers.hpp"
 
@@ -108,7 +109,10 @@ void Session::npcCombat(int ri, float dt)
 	// canfight.hpp): it backs off if it or the player has swung at the other in this fight, else gives it up (OpenMW's
 	// AiCombat::attack: hitAttemptMatchesTarget either way, ActionFlee)
 	const bool canFight = creatureCanFight(w, ri);
-	const bool backOff = !canFight && (r.swungAtPlayer || w.playerHitAttempt == ri);
+	// (#37: not one that only swims: it gives up, as before #36. Backing off, its flee ran it up out of the water and
+	// onto the shore: nothing here keeps a fish in the water but its own way of moving)
+	const bool onlySwims = def.creature && creatureMovesOnlyBy(creatureMoveFlags(def.afloat), 0x10u);
+	const bool backOff = !canFight && !onlySwims && (r.swungAtPlayer || w.playerHitAttempt == ri);
 	if (dist > kHostileGiveUp || playerDead || (!canFight && !backOff))
 	{
 		if (!canFight && !playerDead && dist <= kHostileGiveUp)
