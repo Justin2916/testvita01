@@ -1,3 +1,4 @@
+#include "testdrive/benchmark.hpp"
 #include "components/debug/measure.hpp"
 #include <algorithm>
 // A scripted run's step each frame: input, setup, checks and the test driver
@@ -699,6 +700,7 @@ void runScriptedStep(Session* session, ScriptedSteps& autoinput, size_t& inputIn
 	driver.keepFloating(*session);
 	if (driver.busy())
 		driver.update(*session, in, down, dt);
+	benchmarkSteer(*session, in, dt);          // (#38: the benchmark's route; nothing otherwise)
 	// v2 kit: a blow wound up is not let go onto a bystander (a person in the swing's arc who is not fighting the player),
 	// whatever let it go: a kill step ending as the target fell to someone else, the next step, a step aside. Held, and
 	// after half a second turned away until the arc is clear, as a player with the blow raised turns from a friend before
@@ -789,7 +791,7 @@ void runScriptedStep(Session* session, ScriptedSteps& autoinput, size_t& inputIn
 		stepSecs = driver.flyAllow;
 	if (driver.busy() && inputTime >= stepSecs)
 		driver.fail("timeout");
-	if (inputTime >= stepSecs || (stepBlocking && !driver.busy()))
+	if (inputTime >= stepSecs || (stepBlocking && !driver.busy()) || benchmarkFollowEnded())
 	{
 		if (inputTime >= 15.0f)
 			logf("autoinput: step %zu took %.1f s (limit %.0f)", (size_t)inputIndex, inputTime, stepSecs);

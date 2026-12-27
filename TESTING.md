@@ -87,8 +87,13 @@ stops the benchmark early** and shows the results so far.
 the save list or `settings.txt`: the log says so if anything tried. Your next start is an ordinary one.
 
 **The results** are on the results screen, in the log (`benchmark:` lines) and in `benchmark/results-<launch>.txt`.
-Pack logs takes them. If a leg of the route can't be walked (a door in the way, someone blocking), the benchmark moves
-your character to where the leg ends and counts it as skipped.
+Pack logs takes them. Your character follows the line you walked, turning smoothly. If something holds it up (a closed
+door, someone in the way) it jumps once, then moves on to the route's next point, which counts as skipped.
+
+**Runs are only compared like for like.** Each walking pass's result says how much of the route it walked, how often it
+was held up and how many points it skipped. A pass that skipped part of the route, was held up more than twice or didn't
+reach the end is marked "NOT LIKE FOR LIKE": it walked a different route, so its numbers are not treated as equal to the
+other runs'. The report tool repeats the warning, above the table when runs are compared.
 
 ## When controlled tests are still needed
 
@@ -104,5 +109,6 @@ python3 tools/perf/vita_log_report.py --compare <log> <log>...          # the nu
 ```
 
 For each launch it reports the conditions (launch, switches, how long the Vita had been on), the always-on checks'
-cost, frame rate in fights and outside them, a timeline of the `mark:` lines, and the benchmark's passes.
+cost, frame rate in fights and outside them, a timeline of the `mark:` lines, and the benchmark's passes, with a warning
+for any pass that didn't follow the route as recorded (never compared with the others as equal).
 `tools/test/report_check.py` (CI) checks it against the game's own line formats.

@@ -136,7 +136,10 @@ Testing made easier: no hand-made files, one file to send. TESTING.md is the gui
   frames, the last 64 log lines, and optionally what you noticed.
 - **The automatic benchmark** (`testdrive/benchmark.cpp`): a recorded route replayed on a copy of a save at 40, 40 with
   the checks off and 30, then a reload and a load elsewhere; real frame times and the play log; nothing of yours written
-  while it runs (`g_benchmarkGuard` in saves, the save list and `settings.txt`).
+  while it runs (`g_benchmarkGuard` in saves, the save list and `settings.txt`). The route is followed by the benchmark's
+  own steering along the recorded line. Each walking pass reports the share of the route walked, the hold-ups and the
+  points skipped; one that skipped any, was held up more than twice or stopped short is marked NOT LIKE FOR LIKE, and
+  the report tool warns before comparing it.
 - **The weapon is no longer put away by itself** (`mwmechanics/combat.cpp`): it was after 20 s without a fight, and when a
   menu opened. Now only the button and a script's PayFine put it away.
 - **OpenMW import** (`mwstate/omwsave.cpp`, separate commit): an emptied body or container stays empty (Almalexia's in

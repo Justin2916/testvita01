@@ -154,14 +154,14 @@ void benchmarkRecordTick(Session& s)
 		return;
 	World& w = s.w;
 	s_recClock += s.frameDt;
-	if (s_recClock < 0.5f)
+	if (s_recClock < 0.25f)
 		return;
 	s_recClock = 0.0f;
 	const float* f = w.player.feet;
 	const float jx = f[0] - s_lastFeet[0], jy = f[1] - s_lastFeet[1];
-	// (another cell, or farther than a run covers in half a second: a door or a teleport)
+	// (another cell, or farther than a run covers in a quarter of a second: a door or a teleport)
 	const bool jumped = w.current != s_lastCell && (w.cells[w.current].interior || (s_lastCell >= 0 && w.cells[s_lastCell].interior))
-		? true : jx * jx + jy * jy > 1200.0f * 1200.0f;
+		? true : jx * jx + jy * jy > 900.0f * 900.0f;
 	memcpy(s_lastFeet, f, sizeof(s_lastFeet));
 	s_lastCell = w.current;
 	if (jumped)
@@ -172,7 +172,8 @@ void benchmarkRecordTick(Session& s)
 	}
 	const RoutePoint& last = s_rec.back();
 	const float dx = f[0] - last.pos[0], dy = f[1] - last.pos[1], dz = f[2] - last.pos[2];
-	if (dx * dx + dy * dy + dz * dz > 320.0f * 320.0f && s_rec.size() < 2000)
+	// (a point every 160 units: the replay follows the line between them, so a bend is kept)
+	if (dx * dx + dy * dy + dz * dz > 160.0f * 160.0f && s_rec.size() < 4000)
 		s_rec.push_back(here(s, false));
 }
 
@@ -187,8 +188,24 @@ struct Pass
 	std::vector<float> frames;
 	int skipped = 0;
 	bool open = false;
+	// (the route's walk, for comparing runs like for like: how much of its length was skipped past, how often it was held
+	// up, and whether it reached the end)
+	bool walking = false, reachedEnd = false;
+	int heldUp = 0;
+	float skippedLength = 0.0f;
 };
 static std::vector<Pass> s_passes;
+
+// The walked part of the route's length (its doors and teleports left out)
+static float routeLength()
+{
+	float n = 0.0f;
+	for (size_t i = 1; i < s_route.size(); i++)
+		if (!s_route[i].jump)
+			n += hypotf(s_route[i].pos[0] - s_route[i - 1].pos[0], s_route[i].pos[1] - s_route[i - 1].pos[1]);
+	return n;
+}
+
 static u64 s_loadAsked = 0;
 static int s_loadMs = -1;           // (the engine's own measure of the load: benchmarkLoadTook)
 static bool s_done = false, s_shown = false;
@@ -243,22 +260,11 @@ void benchmarkSteps(ScriptedSteps& out)
 		snprintf(line, sizeof(line), "%.1f 0 0 0 0 %s", secs, tokens.c_str());
 		out.lines.push_back(line);
 	};
-	auto walk = [&]() {
-		for (size_t i = 1; i < s_route.size(); i++)
-		{
-			const RoutePoint& p = s_route[i];
-			char t[96];
-			if (p.jump)
-				snprintf(t, sizeof(t), "BENCH:jump:%zu", i), step(4.0f, t);
-			else
-			{
-				snprintf(t, sizeof(t), "WALKTO:@%.0f,%.0f,%.0f", p.pos[0], p.pos[1], p.pos[2]);
-				step(45.0f, t);
-				snprintf(t, sizeof(t), "BENCH:leg:%zu", i);
-				step(0.1f, t);
-			}
-		}
-	};
+	// (#38 fix: the route is followed by the benchmark's own steering, benchmarkSteer, along the recorded line. The
+	// scripted tests' WALKTO planned its own way over the cells' path grid, stopped at every point and turned on the spot,
+	// and jumped or warped when it judged itself stuck: the user saw it leave the route and "stutter around". The step
+	// lasts until the route's end, at most 15 minutes)
+	auto walk = [&]() { step(900.0f, "BENCH:follow"); };
 	// (the dice, the hour and the weather set again at each pass: a load reads the copy's). A walking pass: to the route's
 	// start, 6 s standing for what that brought in, then timed from there to the route's end
 	const std::string same = "+GOD+SEED:38+HOUR:12";
@@ -330,15 +336,141 @@ static std::string passLine(const Pass& p)
 	for (float f : p.frames)
 		secs += f / 1000.0f, pauses += f > 100.0f;
 	const float fps = secs > 0.0f ? p.frames.size() / secs : 0.0f, low = percentile(p.frames, 0.99f);
-	char line[256], load[32] = "", skipped[48] = "";
+	char line[384], load[32] = "", route[160] = "";
 	if (p.loadMs >= 0)
 		snprintf(load, sizeof(load), ", load %.1f s", p.loadMs / 1000.0f);
-	if (p.skipped)
-		snprintf(skipped, sizeof(skipped), ", %d legs skipped (moved on)", p.skipped);
+	// (a walking pass: how faithfully the route was followed. A pass that skipped part of it, was held up repeatedly or
+	// didn't reach the end walked a different route: the report tool and its reader compare it with care, not as equal)
+	if (p.walking)
+	{
+		const float length = routeLength();
+		const int walked = length > 0.0f ? (int)roundf(100.0f * fmaxf(0.0f, 1.0f - p.skippedLength / length)) : 100;
+		const bool like = p.reachedEnd && p.skipped == 0 && p.heldUp <= 2;
+		snprintf(route, sizeof(route), "; route walked %d%%, held up %d, skipped %d%s%s", walked, p.heldUp, p.skipped,
+			p.reachedEnd ? "" : ", did not reach the end", like ? "" : " (NOT LIKE FOR LIKE: compare with care)");
+	}
 	snprintf(line, sizeof(line), "%s: %.1f fps, 1%% low %.0f fps, middle frame %.1f ms, %d pauses over 0.1 s, %.0f s timed%s%s%s",
-		p.name.c_str(), fps, low > 0.0f ? 1000.0f / low : 0.0f, percentile(p.frames, 0.5f), pauses, secs, load, skipped,
-		p.quiet ? ", checks off" : "");
+		p.name.c_str(), fps, low > 0.0f ? 1000.0f / low : 0.0f, percentile(p.frames, 0.5f), pauses, secs, load,
+		p.quiet ? ", checks off" : "", route);
 	return line;
+}
+
+// ---- following the route (benchmarkSteer): the stick held forward, the view turned smoothly toward the next point of
+// the recorded line (a point passed within 180 units, so the line's bends are kept without stopping at each), a door or a
+// teleport taken as recorded. No headway for 2.5 s: a jump; again: moved on to the next point (counted as skipped)
+static bool s_follow = false, s_followEnded = false;
+static size_t s_leg = 1;
+static float s_followClock = 0.0f, s_stuckClock = 0.0f, s_stuckAt[3] = {};
+static int s_stuckTries = 0;
+
+static void followStart(Session& s)
+{
+	if (!s_passes.empty())
+		s_passes.back().walking = true;
+	s_follow = s_route.size() >= 2;
+	s_followEnded = !s_follow;
+	s_leg = 1;
+	s_followClock = s_stuckClock = 0.0f;
+	s_stuckTries = 0;
+	memcpy(s_stuckAt, s.w.player.feet, sizeof(s_stuckAt));
+}
+
+static void followDone(const char* how)
+{
+	if (!s_passes.empty() && strcmp(how, "walked to its end") == 0)
+		s_passes.back().reachedEnd = true;
+	s_follow = false;
+	s_followEnded = true;
+	logf("benchmark: route %s after %.0f s", how, s_followClock);
+}
+
+bool benchmarkFollowEnded()
+{
+	const bool e = s_followEnded;
+	s_followEnded = false;
+	return e;
+}
+
+void benchmarkSteer(Session& s, PlayerInput& in, float dt)
+{
+	if (!s_follow || !g_benchmarkGuard || s_done)
+		return;
+	Player& p = s.w.player;
+	s_followClock += dt;
+	if (s_followClock > 890.0f)
+	{
+		followDone("cut short (15 minutes)");
+		return;
+	}
+	// a door or a teleport, as recorded: there at once (the loading screen when it's another cell)
+	if (s_leg < s_route.size() && s_route[s_leg].jump)
+	{
+		teleportTo(s, s_route[s_leg]);
+		s_leg++;
+		s_stuckClock = 0.0f;
+		s_stuckTries = 0;
+		memcpy(s_stuckAt, s_route[s_leg - 1].pos, sizeof(s_stuckAt));
+		return;
+	}
+	// points close by are passed (the next one aimed at: no stop at each)
+	while (s_leg < s_route.size() && !s_route[s_leg].jump)
+	{
+		const float dx = s_route[s_leg].pos[0] - p.feet[0], dy = s_route[s_leg].pos[1] - p.feet[1];
+		if (dx * dx + dy * dy > 180.0f * 180.0f)
+			break;
+		s_leg++;
+	}
+	if (s_leg >= s_route.size())
+	{
+		followDone("walked to its end");
+		return;
+	}
+	if (s_route[s_leg].jump)
+		return;                    // (taken next frame)
+	const RoutePoint& to = s_route[s_leg];
+	const float dx = to.pos[0] - p.feet[0], dy = to.pos[1] - p.feet[1];
+	// turned toward it at up to 4 radians a second, as a thumb on the stick would (a snap at each point read as a stutter);
+	// slower forward while facing well away from it, so a sharp bend is turned, not run wide
+	float turn = remainderf(atan2f(dx, dy) - p.yaw, 6.2831853f);
+	const float most = 4.0f * dt;
+	p.yaw += fmaxf(-most, fminf(most, turn));
+	p.pitch = 0.0f;
+	if (p.swimming && fabsf(to.pos[2] - p.feet[2]) > 60.0f)
+		p.pitch = fmaxf(-0.9f, fminf(0.9f, atan2f(to.pos[2] - p.feet[2], fmaxf(hypotf(dx, dy), 1.0f))));
+	in.moveX = 0.0f;
+	in.moveY = fabsf(turn) > 1.2f ? 0.3f : 1.0f;
+	// no headway: a jump first (a step, a crate's edge), then on to the next point
+	s_stuckClock += dt;
+	if (s_stuckClock >= 2.5f)
+	{
+		const float mx = p.feet[0] - s_stuckAt[0], my = p.feet[1] - s_stuckAt[1];
+		if (mx * mx + my * my < 80.0f * 80.0f)
+		{
+			if (++s_stuckTries == 1)
+			{
+				in.jump = true;
+				logf("benchmark: held up at %.0f %.0f %.0f: a jump", p.feet[0], p.feet[1], p.feet[2]);
+				if (!s_passes.empty())
+					s_passes.back().heldUp++;
+			}
+			else
+			{
+				logf("benchmark: held up at %.0f %.0f %.0f: moved on to the route's next point", p.feet[0], p.feet[1], p.feet[2]);
+				if (!s_passes.empty())
+				{
+					s_passes.back().skipped++;
+					s_passes.back().skippedLength += hypotf(to.pos[0] - p.feet[0], to.pos[1] - p.feet[1]);
+				}
+				teleportTo(s, to);
+				s_leg++;
+				s_stuckTries = 0;
+			}
+		}
+		else
+			s_stuckTries = 0;
+		s_stuckClock = 0.0f;
+		memcpy(s_stuckAt, p.feet, sizeof(s_stuckAt));
+	}
 }
 
 static void showResults(Session& s, bool stopped)
@@ -364,6 +496,7 @@ static void showResults(Session& s, bool stopped)
 		fputs(text.c_str(), f);
 		fclose(f);
 	}
+	s_follow = false;
 	logf("mark: benchmark %s; results in %s", stopped ? "stopped early (Start)" : "done", path.c_str());
 	s.messages.clear();
 	s.messageBox(text, { "Close the game" });
@@ -409,21 +542,9 @@ std::optional<bool> benchmarkOp(Session& s, const std::vector<std::string>& a)
 			s_passes.back().open = true;
 		return true;
 	}
-	if (what == "leg" && a.size() >= 3)
+	if (what == "follow")
 	{
-		const size_t i = (size_t)atoi(a[2].c_str());
-		if (i < s_route.size())
-		{
-			const float* f = w.player.feet;
-			const float dx = f[0] - s_route[i].pos[0], dy = f[1] - s_route[i].pos[1];
-			if (dx * dx + dy * dy > 600.0f * 600.0f)
-			{
-				logf("benchmark: leg %zu not reached (%.0f off): moved there", i, sqrtf(dx * dx + dy * dy));
-				if (!s_passes.empty())
-					s_passes.back().skipped++;
-				teleportTo(s, s_route[i]);
-			}
-		}
+		followStart(s);
 		return true;
 	}
 	if (what == "jump" && a.size() >= 3)

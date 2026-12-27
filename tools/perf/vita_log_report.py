@@ -121,8 +121,14 @@ def report(path):
         elif s.startswith("benchmark: ") and ": " in s[len("benchmark: "):] and " fps, 1% low " in s:
             mm = re.match(r"benchmark: (\S+): ([\d.]+) fps, 1% low ([\d.]+) fps, middle frame ([\d.]+) ms, (\d+) pauses", s)
             if mm:
+                r = re.search(r"route walked (\d+)%, held up (\d+), skipped (\d+)", s)
                 bench.append({"pass": mm[1], "fps": float(mm[2]), "low": float(mm[3]), "middle ms": float(mm[4]),
-                              "pauses": int(mm[5]), "line": s[len("benchmark: "):]})
+                              "pauses": int(mm[5]), "line": s[len("benchmark: "):],
+                              "route walked %": int(r[1]) if r else None, "held up": int(r[2]) if r else None,
+                              "skipped": int(r[3]) if r else None,
+                              # (#38: a pass that skipped part of the route, was held up repeatedly or didn't reach its end
+                              # walked a different route from the others: never compared with them as equal)
+                              "like for like": ("no" if "NOT LIKE FOR LIKE" in s else "yes") if r else None})
         if s.startswith("title: ") and loaded_save is None:
             loaded_save = s[len("title: "):]
         elif s.startswith("vfs: ") and "the rest loose) in" in s and startup_list is None:
@@ -650,6 +656,10 @@ def report(path):
         out.append(f"clipcheck: {clip_rounds} rounds found someone standing wrong")
     if bench:
         out.append("benchmark:" + "".join("\n  " + b["line"] for b in bench))
+        odd = [b["pass"] for b in bench if b["like for like"] == "no"]
+        if odd:
+            out.append(f"  WARNING: the {', '.join(odd)} pass{'es' if len(odd) > 1 else ''} did not follow the route as "
+                       "recorded (held up, skipped part of it, or stopped short): not comparable with the other runs as equal")
     # The numbers --compare puts side by side (None: not in this log)
     n = sum(paced[:4])
     report.metrics = {
@@ -740,7 +750,8 @@ def report(path):
         "fps outside fights (mean)": parts["calm"],
         "notes taken": sum(1 for _, m in marks if m.startswith("note ux0")) if launch else None,
         "settings changed": sum(1 for _, m in marks if m.startswith("setting ")) if launch else None,
-        **{f"benchmark {b['pass']}: {k}": b[k] for b in bench for k in ("fps", "low", "pauses")},
+        **{f"benchmark {b['pass']}: {k}": b[k] for b in bench for k in ("fps", "low", "pauses", "route walked %", "held up",
+                                                                       "skipped", "like for like") if b[k] is not None},
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,
@@ -758,6 +769,9 @@ def compare(paths):
         report(p)
         cols.append(report.metrics)
     names = [os.path.basename(p)[:22] for p in paths]
+    # (#38) A benchmark pass that didn't follow the route as recorded walked a different route: said first, above the table
+    warn = [f"{n}: {k[len('benchmark '):-len(': like for like')]}" for n, c in zip(names, cols) for k, v in c.items()
+            if k.endswith(": like for like") and v == "no"]
     width = max(len(k) for k in cols[0])
     lines = [" " * width + "  " + "  ".join(f"{n:>22}" for n in names)]
     for key in cols[0]:
@@ -765,6 +779,9 @@ def compare(paths):
         if key.startswith("conditions"):
             cells = [c[-22:] for c in cells]
         lines.append(f"{key:<{width}}  " + "  ".join(f"{c:>22}" for c in cells))
+    if warn:
+        lines.insert(0, "WARNING: these benchmark passes did not follow the route as recorded (held up, skipped part of it "
+                        "or stopped short); their numbers are not like for like with the others: " + "; ".join(warn))
     return "\n".join(lines)
 
 
