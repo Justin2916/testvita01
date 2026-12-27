@@ -280,6 +280,10 @@ struct State
 	Id id;
 	int count = 1, lock = 0, flags = 0, gold = -1, disposition = -1;
 	bool enabled = true, trap = false, teleports = false, hasAt = false, hasNow = false, hasPack = false, hasStats = false;
+	// (#38) OpenMW wrote its own state (HCUS absent): for a person, a creature or a container that includes what it holds,
+	// ICNT and the items, and nothing at all when it holds nothing. That last was taken for "not recorded" and the
+	// original items came back: Almalexia's body with Hopesfire and the Mazed Band again, 254 looted containers full
+	bool custom = true;
 	float at[6] = {}, now[6] = {};
 	float charge = -1.0f;
 	int wear = -1;
@@ -311,6 +315,11 @@ size_t readState(const Subs& subs, size_t from, State& s)
 			first = false;
 			s.num = (u32)b.i(0);
 			s.content = b.n >= 8 ? b.i(4) : -1;
+			continue;
+		}
+		if (b.is("HCUS") && part == OWN)
+		{
+			s.custom = false;          // (an item in the pack has its own: part is PACK by then)
 			continue;
 		}
 		if (b.is("ICNT"))
@@ -1226,9 +1235,34 @@ cJSON* omwConvert(World& w, const std::string& path)
 		}
 		else if (r.is("DIAS"))
 		{
-			for (const Sub& s : subs)
+			// (#38) and how one faction now feels about another (FACT, then REA2 and INTV for each it changed): OpenMW keeps
+			// the new value, our saves the change on top of the faction's own (World::factionReaction)
+			std::string faction;
+			cJSON* reactions = nullptr;
+			for (size_t k = 0; k < subs.size(); k++)
+			{
+				const Sub& s = subs[k];
 				if (s.is("TOPI"))
 					cJSON_AddItemToArray(topics, cJSON_CreateString(lowered(readId(s).name).c_str()));
+				else if (s.is("FACT"))
+					faction = lowered(readId(s).name);
+				else if (s.is("REA2") && !faction.empty() && k + 1 < subs.size() && subs[k + 1].is("INTV"))
+				{
+					const std::string other = lowered(readId(s).name);
+					int base = 0;
+					for (auto& f : g.factions)
+						if (lowered(f.first) == faction)
+						{
+							auto at = f.second.reactions.find(other);
+							if (at != f.second.reactions.end())
+								base = at->second;
+						}
+					if (!reactions)
+						reactions = cJSON_AddObjectToObject(root, "faction_reactions");
+					cJSON_AddNumberToObject(reactions, (faction + "|" + other).c_str(), subs[k + 1].i() - base);
+					k++;
+				}
+			}
 		}
 		else if (r.is("JOUR"))
 		{
@@ -1420,7 +1454,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 					}
 					cJSON_AddNumberToObject(e, "health", now(health));
 					cJSON_AddNumberToObject(e, "dead", isDead);
-					if (s.hasPack)
+					if (s.hasPack || s.custom)
 						cJSON_AddItemToObject(e, "contents", in.contents(s.pack));
 					cJSON_AddItemToArray(placed, e);
 				}
@@ -1498,7 +1532,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 				cJSON_AddItemToObject(e, "orot", floatArray(s.now + 3, 3));
 				any = true;
 			}
-			if (s.hasPack && (actor || box))
+			if ((s.hasPack || s.custom) && (actor || box))
 			{
 				cJSON_AddItemToObject(e, "contents", in.contents(s.pack));
 				any = true;
