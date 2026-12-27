@@ -46,7 +46,6 @@ void plate(float x, float y, float w, float h, float a)
 	uiRect(x, y, w, h, fade(kNight, a));
 }
 
-static std::string fitted(const std::string& s, float scale, float room);
 
 bool choice(float x, float y, float w, float h, const std::string& label, const std::string& note, bool focused, bool enabled)
 {
@@ -236,7 +235,7 @@ void scrollbar(float x, float y, float h, float scroll, float content)
 
 // Text cut to fit a width with "..." after it: the longest start that fits, found by halves (cut a letter at a time,
 // each try measured whole, a quest's first journal entry under its title took 100 ms a frame of the journal)
-static std::string fitted(const std::string& s, float scale, float room)
+std::string fitted(const std::string& s, float scale, float room)
 {
 	if (uiTextWidth(s, scale) <= room)
 		return s;

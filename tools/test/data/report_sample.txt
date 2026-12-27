@@ -155,3 +155,17 @@
 [   95000] combat: enemy blows in 10 s: 6 (landed 2, the dice missed 2, out of reach 1, too high or low 1, not facing 0); one enemy's blows 1.85 s apart on average
 [   95100] scripts: 13.2 ms this frame (855 running); slowest: boneScript 11.4 ms, VampireCheck 0.3 ms, OutsideBanner 0.1 ms on furn_bannerd_welcome_01
 [   95100] scripts: inside boneScript, 300 runs over 20 s, 0.40 ms a run: GetItemCount 80% (3.0 a run, 0.11 ms each), GetJournalIndex 10% (1.0 a run, 0.04 ms each)
+[   36000] log: this launch is b38-0004_2027-01-03_14-05 (this build's launch 4)
+[   36000] launch: the Vita on for 12 min 05 s before this start
+[   36000] switches: none (an ordinary launch)
+[   36500] mark: in Balmora (outside)
+[   37000] mark: fight begins (an enemy within 3000 units)
+[   38500] mark: fight ends
+[   39000] mark: menu options
+[   39100] mark: setting fpscap 40 -> 30
+[   39200] mark: back in play
+[   39300] measure: the always-on checks took 41.2 ms in 10 s (0.41% of the frames' time; clipping 20.1, text 3.0, blows 1.1, scripts 17.0, notes 0.0 ms)
+[   39400] clipcheck: 2 people and creatures near you looked wrong in the last round
+[   39500] mark: note ux0:data/vitawind/notes/b38-0004_2027-01-03_14-05_note-01 (picture saved, 38 ms; 6 near you)
+[   39600] benchmark: 40: 37.8 fps, 1% low 21 fps, middle frame 25.1 ms, 3 pauses over 0.1 s, 92 s timed
+[   39700] benchmark: load-elsewhere: 33.0 fps, 1% low 12 fps, middle frame 27.0 ms, 5 pauses over 0.1 s, 15 s timed, load 6.2 s

@@ -2,9 +2,15 @@
 be compared (BUILD_PERFORMANCE_HISTORY.md). Only what the log states: a measurement the log lacks is reported missing.
 
     python3 tools/perf/vita_log_report.py <log.txt> [more logs...]
+    python3 tools/perf/vita_log_report.py vitawind-logs.zip          (#38: Pack logs' file: every launch's log in it, the
+                                                                     notes, the benchmark's results)
+    python3 tools/perf/vita_log_report.py --compare <log> <log>...   (their numbers side by side)
+    python3 tools/perf/vita_log_report.py --history 38 vitawind-logs.zip   (also keeps the numbers in tools/perf/history/build38.json)
 """
+import json
 import os
 import re
+import zipfile
 import statistics as st
 import sys
 from collections import Counter, defaultdict
@@ -91,11 +97,32 @@ def report(path):
     # files' opens by folder; inside the slowest script; the data's summary)
     hud_first, theme_kept, blows, blow_each, blow_gap = [], 0, [0] * 6, 0, []
     clip_lines, layout_lines, conv_folders, script_inside, data_summary = [], [], defaultdict(lambda: [0, 0.0, 0]), None, []
+    # (#38's: the launch's name and switches, how long the Vita had been on, the always-on checks' cost, the "mark:" lines
+    # that split a session into its parts, the benchmark's passes, the clipping check's rounds)
+    launch, switches, vita_on, measure_pct, marks, bench, clip_rounds, fps_t = None, None, None, [], [], [], 0, []
     for ln in lines:
         m = re.match(r"\[\s*(\d+)\] (.*)", ln)
         if not m:
             continue
         t, s = int(m[1]), m[2]
+        if s.startswith("log: this launch is "):
+            launch = s[len("log: this launch is "):].split(" (")[0]
+        elif s.startswith("switches: ") and switches is None and not s.startswith("switches: the files"):
+            switches = "none" if s.startswith("switches: none") else s[len("switches: "):]
+        elif s.startswith("launch: the Vita on for "):
+            mm = re.search(r"on for (\d+) min (\d+) s", s)
+            vita_on = round(int(mm[1]) + int(mm[2]) / 60, 1) if mm else None
+        elif s.startswith("measure: the always-on checks took"):
+            mm = re.search(r"\(([\d.]+)% of the frames' time", s)
+            if mm:
+                measure_pct.append(float(mm[1]))
+        elif s.startswith("mark: "):
+            marks.append((t, s[len("mark: "):]))
+        elif s.startswith("benchmark: ") and ": " in s[len("benchmark: "):] and " fps, 1% low " in s:
+            mm = re.match(r"benchmark: (\S+): ([\d.]+) fps, 1% low ([\d.]+) fps, middle frame ([\d.]+) ms, (\d+) pauses", s)
+            if mm:
+                bench.append({"pass": mm[1], "fps": float(mm[2]), "low": float(mm[3]), "middle ms": float(mm[4]),
+                              "pauses": int(mm[5]), "line": s[len("benchmark: "):]})
         if s.startswith("title: ") and loaded_save is None:
             loaded_save = s[len("title: "):]
         elif s.startswith("vfs: ") and "the rest loose) in" in s and startup_list is None:
@@ -180,7 +207,9 @@ def report(path):
                     blow_gap.append(float(mm[7]))
         if s.startswith("combat: blow "):
             blow_each += 1
-        if s.startswith("clipcheck: ") and not s.startswith("clipcheck: on"):
+        if s.startswith("clipcheck: ") and " looked wrong in the last round" in s:
+            clip_rounds += 1
+        elif s.startswith("clipcheck: ") and not s.startswith("clipcheck: on"):
             clip_lines.append(s)
         if s.startswith("layoutcheck: ") and not s.startswith("layoutcheck: on"):
             layout_lines.append(s)
@@ -277,6 +306,7 @@ def report(path):
             # (seconds of play: the loading screens' seconds left out, by the frame rate a loading second has)
             if f >= 5:
                 fps.append(f)
+                fps_t.append((t, f))
             if mm:
                 linfree.append(int(mm[1]) / 1024)
                 heap.append(int(mm[2]) / 1024)
@@ -590,6 +620,36 @@ def report(path):
             last = tt
         detail_s = round((last - loaded_at) / 1000, 1)
         out.append(f"after the save loaded, the cells in view all in detail after {detail_s} s")
+    # (#38) The session's parts, by its "mark:" lines: fights against the rest, and a short timeline
+    parts = {"fight": None, "calm": None}
+    if marks and fps_t:
+        spans, start = [], None
+        for tt, mk in marks:
+            if mk.startswith("fight begins"):
+                start = tt
+            elif mk.startswith("fight ends") and start is not None:
+                spans.append((start, tt))
+                start = None
+        if start is not None:
+            spans.append((start, fps_t[-1][0] + 1))
+        inside = [f for tt, f in fps_t if any(a <= tt < b for a, b in spans)]
+        outside = [f for tt, f in fps_t if not any(a <= tt < b for a, b in spans)]
+        parts = {"fight": round(st.mean(inside), 1) if inside else None,
+                 "calm": round(st.mean(outside), 1) if outside else None}
+    if launch:
+        out.insert(2, f"launch: {launch}; switches: {switches or '-'}"
+                   + (f"; the Vita had been on {vita_on} min before it" if vita_on is not None else ""))
+    if measure_pct:
+        out.append(f"always-on checks: {st.mean(measure_pct):.2f}% of the frames' time on average, at most {max(measure_pct):.2f}%")
+    if marks:
+        out.append(f"fps in fights {parts['fight'] if parts['fight'] is not None else '-'}, outside fights "
+                   f"{parts['calm'] if parts['calm'] is not None else '-'}")
+        out.append(f"timeline ({len(marks)} marks" + (", the first 60" if len(marks) > 60 else "") + "):" + "".join(
+            f"\n  {tt / 1000:7.1f} s  {mk}" for tt, mk in marks[:60]))
+    if clip_rounds:
+        out.append(f"clipcheck: {clip_rounds} rounds found someone standing wrong")
+    if bench:
+        out.append("benchmark:" + "".join("\n  " + b["line"] for b in bench))
     # The numbers --compare puts side by side (None: not in this log)
     n = sum(paced[:4])
     report.metrics = {
@@ -669,8 +729,18 @@ def report(path):
         "enemy blows: landed %": round(100 * blows[0] / sum(blows)) if sum(blows) else None,
         "enemy blows: out of reach or too high/low %": round(100 * (blows[2] + blows[3]) / sum(blows)) if sum(blows) else None,
         "enemy blows: s apart (mean)": round(st.mean(blow_gap), 2) if blow_gap else None,
-        "clipcheck lines": len(clip_lines) if any("clipcheck: on" in ln for ln in lines) else None,
-        "layoutcheck problems": len(layout_lines) if any("layoutcheck: on" in ln for ln in lines) else None,
+        # (#38: always on, so counted in any log from #38 on; before, only when its file was there)
+        "clipcheck lines": len(clip_lines) if launch or any("clipcheck: on" in ln for ln in lines) else None,
+        "layoutcheck problems": len(layout_lines) if launch or any("layoutcheck: on" in ln for ln in lines) else None,
+        "conditions: launch": launch,
+        "conditions: switches": switches,
+        "conditions: Vita on before the start (min)": vita_on,
+        "always-on checks % of frame time (mean)": round(st.mean(measure_pct), 2) if measure_pct else None,
+        "fps in fights (mean)": parts["fight"],
+        "fps outside fights (mean)": parts["calm"],
+        "notes taken": sum(1 for _, m in marks if m.startswith("note ux0")) if launch else None,
+        "settings changed": sum(1 for _, m in marks if m.startswith("setting ")) if launch else None,
+        **{f"benchmark {b['pass']}: {k}": b[k] for b in bench for k in ("fps", "low", "pauses")},
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,
         "heap used MB (max)": round(max(heap)) if heap else None,
@@ -698,10 +768,58 @@ def compare(paths):
     return "\n".join(lines)
 
 
-if __name__ == "__main__":
-    # vita_log_report.py <log>...: each log's report. --compare <log> <log>...: their numbers side by side
-    if sys.argv[1:2] == ["--compare"]:
-        print(compare(sys.argv[2:]))
-    else:
-        for p in sys.argv[1:]:
+def from_zip(path, workdir):
+    """(#38) Pack logs' file: each launch's log in it (a launch's whole log over its "so far" copy), then the notes and the
+    benchmark's results as they are. Returns (logs written out to read, the other files' text)"""
+    z = zipfile.ZipFile(path)
+    logs, extra = {}, []
+    for name in sorted(z.namelist()):
+        data = z.read(name).decode("utf-8", errors="replace")
+        if name.startswith("logs/") and name.endswith(".txt"):
+            launch = os.path.basename(name)[:-4]
+            whole = not launch.endswith("_so-far")
+            launch = launch[:-len("_so-far")] if not whole else launch
+            if launch not in logs or (whole and len(data) >= len(logs[launch])):
+                logs[launch] = data
+        elif name.startswith("notes/") and name.endswith(".txt") or name.startswith("benchmark/") or name in ("crash.txt", "watchdog.txt"):
+            extra.append((name, data))
+    os.makedirs(workdir, exist_ok=True)
+    out = []
+    for launch, data in logs.items():
+        f = os.path.join(workdir, launch + ".txt")
+        open(f, "w", encoding="utf-8").write(data)
+        out.append(f)
+    return out, extra
+
+
+def main(argv):
+    history = None
+    if argv[:1] == ["--history"]:
+        history, argv = int(argv[1]), argv[2:]
+    if argv[:1] == ["--compare"]:
+        print(compare(argv[1:]))
+        return 0
+    seen = {}
+    for p in argv:
+        if p.endswith(".zip"):
+            logs, extra = from_zip(p, os.path.join(os.path.dirname(os.path.abspath(p)), os.path.basename(p)[:-4] + "-logs"))
+            print(f"# {p}: {len(logs)} launches' logs, {sum(1 for n, _ in extra if n.startswith('notes/'))} notes\n")
+            for f in logs:
+                print(report(f) + "\n")
+                seen[os.path.basename(f)] = report.metrics
+            for name, data in extra:
+                print(f"## {name}\n{data.strip()[:6000]}\n")
+        else:
             print(report(p) + "\n")
+            seen[os.path.basename(p)] = report.metrics
+    if history is not None and seen:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history")
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, f"build{history}.json")
+        json.dump(seen, open(f, "w"), indent=1, default=str)
+        print(f"(the numbers kept in {f})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

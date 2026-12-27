@@ -1,4 +1,6 @@
 // The player's settings (settings.txt): controls, gyro, subtitles, read at start and written on change
+#include "components/debug/measure.hpp"
+#include <cstdarg>
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -183,41 +185,100 @@ void Session::loadSettings()
 
 void Session::saveSettings()
 {
+	// (#38) the benchmark plays with settings of its own, in memory: the player's file stays as it was
+	if (g_benchmarkGuard)
+	{
+		logf("settings: not written (the benchmark is running: your settings.txt is kept as it was)");
+		return;
+	}
+	std::string text;
+	auto put = [&text](const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+		char line[256];
+		va_list args;
+		va_start(args, fmt);
+		vsnprintf(line, sizeof(line), fmt, args);
+		va_end(args);
+		text += line;
+	};
+	put("difficulty=%d\neffects=%d\nmusic=%d\n", difficulty, effectsVolume, musicVolume);
+	// (the Skyrim layout is written under the name it had, xbox: a file from either build reads in the other)
+	static const char* kLayouts[5] = { "xbox", "classic", "goldeneye", "stylus", "vita" };
+	put("controls=%s\n", kLayouts[g_controlLayout >= 0 && g_controlLayout < 5 ? g_controlLayout : 0]);
+	text += bindingsWrite();
+	if (g_gyroAim > 0)
+		s_gyroSens = g_gyroAim;
+	put("gyroaim=%s\ngyrosens=%d\n", g_gyroAim > 0 ? "on" : "off", s_gyroSens);
+	put("combat=%s\n", combatMode == COMBAT_GBAC ? "gbac" : "vanilla");
+	put("numbers=%s\n", hitIndicators ? "on" : "off");
+	put("bestattack=%s\n", bestAttack ? "on" : "off");
+	put("autosavedoor=%d\nautosavetravel=%s\nautosaverest=%s\n", autosaveDoor, autosaveTravel ? "on" : "off",
+		autosaveRest ? "on" : "off");
+	put("gamma=%d\n", g_gammaPct);
+	if (g_autoGamma >= 0)                // (not chosen: the console's default, on with QTM)
+		put("autogamma=%s\n", g_autoGamma ? "on" : "off");
+	put("lookspeed=%d\ngeturn=%d\ninverty=%s\n", g_lookSpeed, g_geTurnSpeed, g_invertY ? "on" : "off");
+	put("stylusspeed=%d\nstylusbuttons=%s\n", g_stylusSpeed, g_stylusButtons ? "on" : "off");
+	put("stickzone=%d\n", g_stickZonePct);
+	put("reartouchx=%d\nreartouchy=%d\n", g_rearTouchX, g_rearTouchY);
+	put("textsize=%d\n", g_textSizePct);
+	put("lookahead=%s\n", g_geLookAhead ? "on" : "off");
+	put("subtitles=%s\n", g_subtitles ? "on" : "off");
+	put("depth=%s\n", g_depthMode == DEPTH_24 ? "24" : g_depthMode == DEPTH_16_IN_3D ? "16in3d" : "16");
+	put("view=%s\n", viewMode == VIEW_MIN ? "min" : viewMode == VIEW_MAX ? "max" : viewMode == VIEW_MID ? "mid" : "auto");
+	put("viewpct=%d\ndetail=%d\npeople=%d\nmotion=%d\naimfps=%d\nantialias=%d\n", g_picture.view, g_picture.detail,
+		g_picture.people, g_picture.motion, g_picture.aim, g_picture.antialias);
+	put("pictureversion=37\ndetailshare=%d\npeopleshare=%d\n", g_picture.detailShare, g_picture.peopleShare);
+	put("fardetail=%d\nfpscap=%d\n", g_picture.scenery, g_picture.fpsCap);
+	if (g_picture.stats >= 0)
+		put("stats=%s\n", g_picture.stats ? "on" : "off");
+	put("hud=%d\nminimap=%s\n", g_picture.hud, g_picture.minimap ? "on" : "off");
+	put("dynview=%s\n", viewMode == VIEW_AUTO ? "on" : "off");     // (for an older build reading the file)
+	// (#38) what changed, for the log: "mark: setting fpscap 40 -> 30" (the report cuts a session at these)
+	{
+		std::string before;
+		if (FILE* old = fopen(kSettingsPath, "r"))
+		{
+			char buf[1024];
+			size_t n;
+			while ((n = fread(buf, 1, sizeof(buf), old)) > 0)
+				before.append(buf, n);
+			fclose(old);
+		}
+		auto valueOf = [](const std::string& all, const std::string& key) {
+			size_t at = 0;
+			while (at < all.size())
+			{
+				size_t end = all.find('\n', at);
+				if (end == std::string::npos)
+					end = all.size();
+				if (all.compare(at, key.size() + 1, key + "=") == 0)
+					return all.substr(at + key.size() + 1, end - at - key.size() - 1);
+				at = end + 1;
+			}
+			return std::string("(none)");
+		};
+		size_t at = 0;
+		int told = 0;
+		while (at < text.size() && !before.empty() && told < 12)
+		{
+			size_t end = text.find('\n', at), eq = text.find('=', at);
+			if (end == std::string::npos)
+				end = text.size();
+			if (eq != std::string::npos && eq < end)
+			{
+				const std::string key = text.substr(at, eq - at), now = text.substr(eq + 1, end - eq - 1), was = valueOf(before, key);
+				if (was != now)
+				{
+					logf("mark: setting %s %s -> %s", key.c_str(), was.c_str(), now.c_str());
+					told++;
+				}
+			}
+			at = end + 1;
+		}
+	}
 	FILE* f = fopen(kSettingsPath, "w");
 	if (!f)
 		return;
-	fprintf(f, "difficulty=%d\neffects=%d\nmusic=%d\n", difficulty, effectsVolume, musicVolume);
-	// (the Skyrim layout is written under the name it had, xbox: a file from either build reads in the other)
-	static const char* kLayouts[5] = { "xbox", "classic", "goldeneye", "stylus", "vita" };
-	fprintf(f, "controls=%s\n", kLayouts[g_controlLayout >= 0 && g_controlLayout < 5 ? g_controlLayout : 0]);
-	fputs(bindingsWrite().c_str(), f);
-	if (g_gyroAim > 0)
-		s_gyroSens = g_gyroAim;
-	fprintf(f, "gyroaim=%s\ngyrosens=%d\n", g_gyroAim > 0 ? "on" : "off", s_gyroSens);
-	fprintf(f, "combat=%s\n", combatMode == COMBAT_GBAC ? "gbac" : "vanilla");
-	fprintf(f, "numbers=%s\n", hitIndicators ? "on" : "off");
-	fprintf(f, "bestattack=%s\n", bestAttack ? "on" : "off");
-	fprintf(f, "autosavedoor=%d\nautosavetravel=%s\nautosaverest=%s\n", autosaveDoor, autosaveTravel ? "on" : "off",
-		autosaveRest ? "on" : "off");
-	fprintf(f, "gamma=%d\n", g_gammaPct);
-	if (g_autoGamma >= 0)                // (not chosen: the console's default, on with QTM)
-		fprintf(f, "autogamma=%s\n", g_autoGamma ? "on" : "off");
-	fprintf(f, "lookspeed=%d\ngeturn=%d\ninverty=%s\n", g_lookSpeed, g_geTurnSpeed, g_invertY ? "on" : "off");
-	fprintf(f, "stylusspeed=%d\nstylusbuttons=%s\n", g_stylusSpeed, g_stylusButtons ? "on" : "off");
-	fprintf(f, "stickzone=%d\n", g_stickZonePct);
-	fprintf(f, "reartouchx=%d\nreartouchy=%d\n", g_rearTouchX, g_rearTouchY);
-	fprintf(f, "textsize=%d\n", g_textSizePct);
-	fprintf(f, "lookahead=%s\n", g_geLookAhead ? "on" : "off");
-	fprintf(f, "subtitles=%s\n", g_subtitles ? "on" : "off");
-	fprintf(f, "depth=%s\n", g_depthMode == DEPTH_24 ? "24" : g_depthMode == DEPTH_16_IN_3D ? "16in3d" : "16");
-	fprintf(f, "view=%s\n", viewMode == VIEW_MIN ? "min" : viewMode == VIEW_MAX ? "max" : viewMode == VIEW_MID ? "mid" : "auto");
-	fprintf(f, "viewpct=%d\ndetail=%d\npeople=%d\nmotion=%d\naimfps=%d\nantialias=%d\n", g_picture.view, g_picture.detail,
-		g_picture.people, g_picture.motion, g_picture.aim, g_picture.antialias);
-	fprintf(f, "pictureversion=37\ndetailshare=%d\npeopleshare=%d\n", g_picture.detailShare, g_picture.peopleShare);
-	fprintf(f, "fardetail=%d\nfpscap=%d\n", g_picture.scenery, g_picture.fpsCap);
-	if (g_picture.stats >= 0)
-		fprintf(f, "stats=%s\n", g_picture.stats ? "on" : "off");
-	fprintf(f, "hud=%d\nminimap=%s\n", g_picture.hud, g_picture.minimap ? "on" : "off");
-	fprintf(f, "dynview=%s\n", viewMode == VIEW_AUTO ? "on" : "off");     // (for an older build reading the file)
+	fwrite(text.data(), 1, text.size(), f);
 	fclose(f);
 }

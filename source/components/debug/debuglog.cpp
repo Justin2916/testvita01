@@ -1,4 +1,5 @@
 #include "components/debug/debuglog.hpp"
+#include "components/debug/logkeep.hpp"
 #include "platform/gpumem.hpp"
 #include "platform/memstat.hpp"
 
@@ -323,9 +324,13 @@ void logInit()
 	mkdir("ux0:data", 0777);
 	mkdir("ux0:data/vitawind", 0777);
 	s_logStart = sysTimeMs();
+	logKeepStart();                      // (#38: the last launch's log into logs/ first, under its name)
 	s_log = fopen("ux0:data/vitawind/log.txt", "w");
 	if (s_log)
 		setvbuf(s_log, s_logBuf, _IOFBF, sizeof(s_logBuf));
+	// (#38) the first line names this launch: the next start keeps the file as logs/<name>.txt (logkeep.cpp reads it)
+	logf("log: this launch is %s (this build's launch %d)", logLaunchName(), logLaunchNumber());
+	logKeepReport();
 }
 
 void logBuffered(bool on)
@@ -433,6 +438,11 @@ void logf(const char* fmt, ...)
 		s_hook(line);
 		s_inHook = false;
 	}
+}
+
+void logFlush()
+{
+	writePending();
 }
 
 void logExit()

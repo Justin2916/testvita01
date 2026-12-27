@@ -2,6 +2,7 @@
 // by cell file + index with their id, so a save made before the data was re-converted skips references
 // that no longer line up instead of applying their state to the wrong object. Only objects that
 // changed are written; cells not in memory keep theirs in World::cellStates (the same items).
+#include "components/debug/measure.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -620,6 +621,13 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 	if (omwIs(path) || strstr(path, "data/openmw"))
 	{
 		logf("save: refused to write %s", path);
+		return SAVE_FAILED;
+	}
+	// (#38) while the benchmark runs only its own copy, in ux0:data/vitawind/benchmark/, can be written: the player's saves
+	// (an autosave at a door, a rest's) are left as they were
+	if (g_benchmarkGuard && strncmp(path, "ux0:data/vitawind/benchmark/", 28) != 0)
+	{
+		logf("save: not written, the benchmark is running (%s left as it was)", path);
 		return SAVE_FAILED;
 	}
 	// (the main thread's time in here, whichever way it returns: engine.cpp books it as "save", not as what called it)

@@ -1,4 +1,6 @@
 // Test driver: see source/testdrive/testdrive.hpp
+#include "components/debug/measure.hpp"
+#include "testdrive/benchmark.hpp"
 #include <optional>
 #include "platform/pad.hpp"
 #include "platform/sys.hpp"
@@ -132,7 +134,7 @@ int screenByName(const std::string& n)
 		{ "alchemy", SCR_ALCHEMY }, { "recharge", SCR_RECHARGE }, { "persuade", SCR_PERSUADE }, { "spells", SCR_SPELLS },
 		{ "race", SCR_RACE }, { "birth", SCR_BIRTH }, { "stats", SCR_STATS }, { "saves", SCR_SAVES }, { "death", SCR_DEATH },
 		{ "journal", SCR_JOURNAL }, { "gamemenu", SCR_GAMEMENU }, { "map", SCR_MAP },
-		{ "classmethod", SCR_CLASS_METHOD }, { "classquiz", SCR_CLASS_QUIZ }, { "classlist", SCR_CLASS_LIST }, { "classresult", SCR_CLASS_RESULT }, { "classcreate", SCR_CLASS_CREATE }, { "review", SCR_REVIEW }, { "magic", SCR_MAGIC }, { "options", SCR_OPTIONS }, { "display", SCR_DISPLAY }, { "controls", SCR_CONTROLS }, { "look", SCR_LOOK }, { "console", SCR_CONSOLE },
+		{ "classmethod", SCR_CLASS_METHOD }, { "classquiz", SCR_CLASS_QUIZ }, { "classlist", SCR_CLASS_LIST }, { "classresult", SCR_CLASS_RESULT }, { "classcreate", SCR_CLASS_CREATE }, { "review", SCR_REVIEW }, { "magic", SCR_MAGIC }, { "options", SCR_OPTIONS }, { "display", SCR_DISPLAY }, { "controls", SCR_CONTROLS }, { "testing", SCR_TESTING }, { "audio", SCR_AUDIO }, { "look", SCR_LOOK }, { "console", SCR_CONSOLE },
 	};
 	for (auto& e : names)
 		if (n == e.name)
@@ -184,6 +186,12 @@ void TestDriver::fail(const char* why)
 {
 	logf("drive: FAIL %s %s: %s", kind == KILL ? "kill" : kind == WALK ? "walk to" : kind == UNTIL ? "until" : "activate", id.c_str(), why);
 	g_testFailed = true;
+	if (g_benchmarkGuard)
+	{
+		benchmarkLegFailed(why);          // (#38: the benchmark goes on from where it is; no picture)
+		kind = NONE;
+		return;
+	}
 	// both screens as they are, for a look at what held it up (fail_<n>.bmp beside the log; native runs draw it with -Draw)
 	// (taken as the next frame begins, as a SHOT step's, so the world is drawn in it)
 	static int shots = 0;

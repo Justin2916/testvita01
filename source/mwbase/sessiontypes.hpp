@@ -99,6 +99,7 @@ enum Screen
 	SCR_CONSOLE,
 	SCR_CLASS_CREATE,
 	SCR_AUDIO,
+	SCR_TESTING,          // (#38) Options > Testing
 };
 
 struct MessageState

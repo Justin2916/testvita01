@@ -1,3 +1,4 @@
+#include "components/debug/measure.hpp"
 #include "mwgui/savegamedialog.hpp"
 #include "mwstate/omwsave.hpp"
 #include "platform/pad.hpp"
@@ -65,6 +66,8 @@ static u32 s_autosaveWrites = 0, s_importWrite = 0;
 
 static void appendIndex(const std::string& line)
 {
+	if (g_benchmarkGuard)                // (#38: the player's list of saves is left as it was)
+		return;
 	if (FILE* f = fopen(kSaveIndex, "a"))
 	{
 		fputs(line.c_str(), f);

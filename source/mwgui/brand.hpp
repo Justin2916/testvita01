@@ -28,6 +28,8 @@ void backdrop(float dim = 0.0f);
 
 // Text with a soft shadow: what lies over the world. align: -1 left of x on, 0 centred on it, 1 ending there
 void text(float x, float y, float scale, u32 color, const std::string& s, int align = -1);
+// Text cut to fit room (pixels at that scale) with "..." after it (UI_QUALITY.md)
+std::string fitted(const std::string& s, float scale, float room);
 // A dark plate text or bars sit on
 void plate(float x, float y, float w, float h, float a = 0.62f);
 // One more hint after hints()'s, for the Select button ("SELECT  Search"); true when it is tapped

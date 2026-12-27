@@ -1,4 +1,5 @@
 // AI combat: an NPC or creature fighting (moves, ranged attacks, fleeing)
+#include "components/debug/measure.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -103,8 +104,9 @@ bool Session::combatMove(int ri, Cell& cell, float dist, float facing, bool rang
 
 // (#37) The blow log, a measurement only: each melee blow an enemy aims at the player, how it ended (landed, the dice missed,
 // out of reach, too high or low, not facing the player) and the time since that enemy's last; every 10 s of play
-// with blows a summary line ("combat: enemy blows ..."), and with ux0:data/vitawind/blowlog present a line for each
-// ("combat: blow ..."). For #38's comparison with OpenMW's timing; nothing here changes what happens
+// with blows a summary line ("combat: enemy blows ..."), and a line for each ("combat: blow ...": #37 with
+// ux0:data/vitawind/blowlog present, always from #38). For the comparison with OpenMW's timing; nothing here changes what
+// happens
 static void blowNote(World& w, int ri, const Object* wpn, int how, float dist, float reach, float dz, float level, float chance)
 {
 	static int s_each = -1;
@@ -113,11 +115,11 @@ static void blowNote(World& w, int ri, const Object* wpn, int how, float dist, f
 	static int s_cycles = 0;
 	static std::unordered_map<int, float> s_last;
 	static const char* const kHow[5] = { "landed", "the dice missed", "out of reach", "too high or low", "not facing" };
+	if (g_measureQuiet)
+		return;
+	MeasureScope cost(MEASURE_BLOWS);
 	if (s_each < 0)
-	{
-		struct stat st;
-		s_each = stat("ux0:data/vitawind/blowlog", &st) == 0;
-	}
+		s_each = 1;
 	const Ref& r = w.refs[ri];
 	auto it = s_last.find(ri);
 	const float since = it != s_last.end() && w.time > it->second && w.time - it->second < 30.0f ? w.time - it->second : -1.0f;

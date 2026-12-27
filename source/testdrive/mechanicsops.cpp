@@ -1,4 +1,5 @@
 // Setup and action tokens (SETSKILL, BUY, CASTAT ...): the parts (ops*.cpp) in order
+#include "testdrive/benchmark.hpp"
 #include <optional>
 #include "platform/sys.hpp"
 #include <algorithm>
@@ -109,7 +110,7 @@ bool makeTestItem(Session& s, const std::string& base, const std::string& id, in
 
 bool mechanicsOp(Session& s, const std::vector<std::string>& a)
 {
-	for (auto part : { opsStats, opsPose, opsItems, opsWorld, opsSystem })
+	for (auto part : { opsStats, opsPose, opsItems, opsWorld, opsSystem, benchmarkOp })
 		if (std::optional<bool> r = part(s, a))
 			return *r;
 	return false;

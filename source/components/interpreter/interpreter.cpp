@@ -1,3 +1,4 @@
+#include "components/debug/measure.hpp"
 #include "mwscript/scriptstore.hpp"
 #include "components/interpreter/interpreter.hpp"
 
@@ -450,7 +451,7 @@ void assign(Ctx& c, const Node& target, float value)
 	}
 }
 
-// (#37) scriptprofile, a testing file (ux0:data/vitawind/scriptprofile present; the scripts run as ever): the script that
+// (#37) scriptprofile (always from #38; #37 with ux0:data/vitawind/scriptprofile present; the scripts run as ever): the script that
 // was slowest the first time a frame's scripts took over 8 ms is looked into from then on, each command it runs timed
 // (with the commands in its arguments), "scripts: inside <name>" with each slow-frame line. Only that script's commands
 // are timed: the others cost nothing more
@@ -468,9 +469,11 @@ static float timedCall(Ctx& c, const Node& n)
 		return call(c, n);
 	const u64 at = sysTick();
 	const float v = call(c, n);
+	const u64 done = sysTick();
 	ProfCmd& p = s_profCmds[n.b.c_str()];
-	p.ticks += sysTick() - at;
+	p.ticks += done - at;
 	p.n++;
+	measureAdd(MEASURE_SCRIPTS, sysTick() - done);         // (#38: what the timing itself costs)
 	return v;
 }
 
@@ -564,7 +567,7 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 			const u64 at = sysTick();
 			extern bool g_scriptRunning;
 			g_scriptRunning = true;
-			s_profThis = !s_profName.empty() && w.scripts[i].script && w.scripts[i].script->name == s_profName;
+			s_profThis = !g_measureQuiet && !s_profName.empty() && w.scripts[i].script && w.scripts[i].script->name == s_profName;
 			exec(c, scriptBody(*w.scripts[i].script));       // (read back from the card if it isn't in)
 			g_scriptRunning = false;
 			const u64 took = sysTick() - at;
@@ -597,10 +600,7 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 			}
 		logf("scripts: %.1f ms this frame (%d running); slowest: %s", all * 1000.0f / kSysTickHz, (int)w.scripts.size(), what.c_str());
 		if (s_profOn < 0)
-		{
-			struct stat st;
-			s_profOn = stat("ux0:data/vitawind/scriptprofile", &st) == 0;
-		}
+			s_profOn = 1;                // (#38: always; #37 with ux0:data/vitawind/scriptprofile)
 		if (s_profOn && s_profName.empty() && slow[0].inst >= 0 && slow[0].inst < (int)w.scripts.size() && w.scripts[slow[0].inst].script)
 		{
 			s_profName = w.scripts[slow[0].inst].script->name;

@@ -1,3 +1,4 @@
+#include "components/debug/measure.hpp"
 #include "platform/sys.hpp"
 #include "platform/display.hpp"
 #include "mwgui/widgets.hpp"
@@ -17,6 +18,7 @@
 
 #include "platform/linear.hpp"
 #include "components/debug/debuglog.hpp"
+#include "components/debug/testswitch.hpp"
 
 // 2D draws since the counter was last read (main.cpp compares the two eyes' HUD passes)
 int g_uiDraws = 0;
@@ -119,16 +121,40 @@ static std::vector<std::string> s_buttons, s_lastButtons;
 // text a frame draws is noted with the box it takes (its width, a line's height), and at the next frame's start two that
 // cross each other by more than a third of a line, or one past the screen's edge, are logged ("layoutcheck: ..."), each
 // once a session. A rough check: it can't see a frame, a picture or what scrolling hides. UI_QUALITY.md
+// (#38) Always on: each frame's texts are summed as they are drawn (their words, places and sizes, a few operations each),
+// and only a frame whose sum differs from the last one looked at is noted whole and looked at, the frame after (a screen
+// that stays a while: what shows for one frame only is missed). VITAWIND_LAYOUTCHECK=1 (the PC's preview) every frame
 struct LayoutText { float x, y, w, h; std::string s; };
 static int s_layoutOn = 0;
+static bool s_layoutEvery = false, s_layoutNoteThis = false;
+static u32 s_layoutSum = 2166136261u, s_layoutLastSum = 0;
 static std::vector<LayoutText> s_layoutTexts;
 static std::unordered_set<std::string> s_layoutTold;
 int g_layoutProblems = 0;                // (tests: EXPECT layoutproblems)
 
 static void layoutCheck()
 {
+	if (!s_layoutEvery)
+	{
+		// (the frame just drawn: noted whole if the one before it differed from what was last looked at)
+		const bool noted = s_layoutNoteThis;
+		// (at most twice a second: numbers that change every frame, a fight's, don't make it look every other frame)
+		static u32 s_notedAt = 0;
+		s_layoutNoteThis = s_layoutOn && !g_measureQuiet && s_layoutSum != s_layoutLastSum && s_frame - s_notedAt >= 15;
+		if (s_layoutNoteThis)
+			s_notedAt = s_frame;
+		if (s_layoutNoteThis)
+			s_layoutLastSum = s_layoutSum;
+		s_layoutSum = 2166136261u;
+		if (!noted)
+		{
+			s_layoutTexts.clear();
+			return;
+		}
+	}
 	if (!s_layoutOn || s_layoutTexts.empty())
 		return;
+	MeasureScope cost(MEASURE_LAYOUT);
 	auto box = [](const LayoutText& t) {
 		char b[64];
 		snprintf(b, sizeof(b), "at %.0f,%.0f %.0f x %.0f", t.x, t.y, t.w, t.h);
@@ -170,8 +196,10 @@ void uiInit()
 {
 	{
 		struct stat st;
-		s_layoutOn = stat("ux0:data/vitawind/layoutcheck", &st) == 0 || getenv("VITAWIND_LAYOUTCHECK") != nullptr;
-		if (s_layoutOn)
+		s_layoutEvery = getenv("VITAWIND_LAYOUTCHECK") != nullptr;
+		s_layoutOn = 1;
+		(void)st;
+		if (s_layoutEvery)
 			logf("layoutcheck: on: text over text and past the screen's edge are logged");
 	}
 	fontEnsureMapped();
@@ -454,8 +482,7 @@ void uiFreeTheme()
 // MB, 2.5 to 5.8 s, and the HUD's icons came in last. ux0:data/vitawind/reloadicons present: read again, as #36 did
 static bool themeIsInMemory(const char* dataDir, const UiThemeDef& def)
 {
-	struct stat st;
-	if (stat("ux0:data/vitawind/reloadicons", &st) == 0)
+	if (testSwitch("reloadicons"))
 		return false;
 	return s_dataDir == dataDir && s_def.fontFile == def.fontFile && s_def.fontLine == def.fontLine && s_def.atlasFile == def.atlasFile
 		&& s_def.iconPages == def.iconPages && s_def.iconSize == def.iconSize && s_def.iconPage == def.iconPage
@@ -722,8 +749,22 @@ void uiText(float x, float y, float scale, u32 color, const std::string& s)
 	if (s.empty())
 		return;
 	sumDraw(s.data(), s.size(), x, y, scale * s_textMult, 0.0f, color);
-	if (s_layoutOn && s_layoutTexts.size() < 400 && (color >> 24) > 0x20)
-		s_layoutTexts.push_back({ x, y, uiTextWidth(s, scale), uiLineHeight(scale), s });
+	if (s_layoutOn && (color >> 24) > 0x20)
+	{
+		if (s_layoutEvery || s_layoutNoteThis)
+		{
+			if (s_layoutTexts.size() < 400)
+				s_layoutTexts.push_back({ x, y, uiTextWidth(s, scale), uiLineHeight(scale), s });
+		}
+		else if (!g_measureQuiet)
+		{
+			// (the words' length, the first few and the last, the place: a changed text changes these)
+			const u32 k[4] = { (u32)s.size(), (u32)(s[0] | s[s.size() / 2] << 8 | s.back() << 16), (u32)(x * 4.0f) ^ (u32)(y * 4.0f) << 16,
+				(u32)(scale * 256.0f) };
+			for (u32 v : k)
+				s_layoutSum = (s_layoutSum ^ v) * 16777619u;
+		}
+	}
 	if (s_fontOn)
 	{
 		float k = fontScale(scale);

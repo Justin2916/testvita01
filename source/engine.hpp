@@ -37,6 +37,7 @@ struct Engine
 	Session* session = nullptr;
 	bool loaded = false;                       // the session started (else the frame shows "Load failed")
 	bool testRun = false;                      // a scripted run or an autocam: no title screen
+	bool benchmarkRun = false;                 // (#38) the benchmark, from the title's Options > Testing
 	// Scripted runs (testdrive/steprunner.cpp)
 	ScriptedSteps autoinput;
 	size_t inputIndex = 0;

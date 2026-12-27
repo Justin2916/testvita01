@@ -29,10 +29,20 @@ SCENES = {
                      "5 Y; 30 SHOT:delete.bmp; 5 B; 20 SHOT:delete-no.bmp; 5 QUIT"),
     "options": (SAVES, "120 RIGHT; 5 RIGHT; 5 RIGHT; 10 A; 40 SHOT:options.bmp; 5 R; 20 SHOT:options-2.bmp; 5 R; 20 SHOT:options-3.bmp; "
                        "5 R; 20 SHOT:options-4.bmp; 5 QUIT"),
+    # (#38) Options > Testing at the title: the benchmark ready (a save chosen, a route), a switch set for the next start,
+    # the list's end, All off
+    "testing": (SAVES, "120 RIGHT; 5 RIGHT; 5 RIGHT; 10 A; 40 R; 5 R; 5 R; 5 R; 5 R; 20 SHOT:testing.bmp; 5 DOWN; 10 SHOT:testing-save.bmp; "
+                       "5 DOWN; 10 SHOT:testing-route.bmp; 5 DOWN; 10 SHOT:testing-pack.bmp; 5 A; 20 SHOT:testing-packed.bmp; 5 DOWN; 5 A; 10 SHOT:testing-switch.bmp; "
+                       "5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 10 SHOT:testing-end.bmp; 5 Y; 10 SHOT:testing-alloff.bmp; "
+                       "5 QUIT",
+                {"benchmark/setup.txt": "save ux0:data/vitawind/saves/save_003.json\n",
+                 "benchmark/route.txt": "jump 1000 2000 300 0.5 out -\nwalk 1400 2000 300 0.5 out -\nwalk 1800 2100 300 0.5 out -\n"}),
+    # a launch with a comparison switch on: "test launch" by the title's build number
+    "testlaunch": (SAVES, "120 SHOT:title-test.bmp; 5 QUIT", {"nextlaunch.txt": "smallreads\nfixedcellorder\n"}),
 }
 
 
-def stage(where, saves):
+def stage(where, saves, extra=None):
     """The card as the scene wants it: no game data (saves None), or stand-in data with these saves."""
     shutil.rmtree(where, ignore_errors=True)
     sd, data = where / "sd", where / "data"
@@ -51,12 +61,15 @@ def stage(where, saves):
             (game / "saves" / f).write_text("{}")
             lines.append(f"{f}\t{name}\t{place}\t{level}\t{1798000000000 - k * 90000000}\t{k + 1}\n")
         (game / "saves" / "index.txt").write_text("".join(lines))
+    for rel, text in (extra or {}).items():
+        (game / rel).parent.mkdir(parents=True, exist_ok=True)
+        (game / rel).write_text(text)
     return sd, data, game
 
 
-def run(name, saves, keys, keep):
+def run(name, saves, keys, keep, extra=None):
     where = OUT / name
-    sd, data, game = stage(where, saves)
+    sd, data, game = stage(where, saves, extra)
     env = dict(os.environ, NATIVE_SD=str(sd), VITAWIND_DATA=str(data), VITAWIND_ONE_SCREEN="1", NATIVE_DRAW="1",
                VITAWIND_LAYOUTCHECK="1", VITAWIND_PREVIEW_KEYS=keys)
     for k in ("VITAWIND_FAILFAST",):
@@ -92,8 +105,8 @@ def main():
         return 1
     bad, unfinished = 0, 0
     for name in [a.scene] if a.scene else list(SCENES):
-        saves, keys = SCENES[name]
-        problems, done = run(name, saves, keys, a.keep)
+        saves, keys, *extra = SCENES[name]
+        problems, done = run(name, saves, keys, a.keep, extra[0] if extra else None)
         bad += len(problems)
         unfinished += not done
     print(f"uipreview: {'PASS' if not bad and not unfinished else 'FAIL'}: {bad} layout problems; pictures in {OUT}")

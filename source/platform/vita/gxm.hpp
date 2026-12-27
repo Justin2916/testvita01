@@ -64,6 +64,9 @@ void present();
 // While one of the system's dialogs is open (platform/vita/ime.cpp): it draws itself over each frame as it is presented
 void dialogOpen(bool on);
 void finish();
+// (#38, Note this moment) The last frame shown, at half size (480 x 272), as a 24-bit BMP. Waits for the GPU first; the
+// display buffer is read across the bus (about 2 MB of uncached memory touched: tens of milliseconds, once)
+bool saveLastFrameHalf(const char* path);
 // Memory the GPU reads this frame only (vertices, indices built each frame): from a pool emptied at beginFrame.
 // nullptr when the frame's pool is full
 void* frameAlloc(size_t size, size_t align = 16);

@@ -49,6 +49,7 @@
 #include "platform/sys.hpp"
 #include "platform/textinput.hpp"
 #include "components/debug/debuglog.hpp"
+#include "components/debug/logkeep.hpp"
 
 // ---- the system: one thread, the host's clock
 
@@ -111,6 +112,13 @@ u64 sysTick()
 {
 	return (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+// (#38: VITAWIND_UPTIME_MS stands in for the console's time since it was switched on, for the tests)
+u64 sysUptimeMs()
+{
+	if (const char* e = getenv("VITAWIND_UPTIME_MS"))
+		return strtoull(e, nullptr, 10);
+	return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 // (from 1900 as the console counts: saves turn it into a date)
 u64 sysTimeMs()
 {
@@ -147,6 +155,10 @@ void sysThreadFree(SysThread*) {}
 // 5 QUIT" (A B X Y L R START SELECT UP DOWN LEFT RIGHT; SHOT saves the next frame drawn, to NATIVE_SD's folder; QUIT ends the
 // run). The game itself is the Vita's build, as ever
 bool screenshotSave(const char* path);
+bool screenshotSaveLast(const char* path)
+{
+	return screenshotSave(path);
+}
 static u32 s_previewDown = 0;
 static void previewStep()
 {
@@ -381,7 +393,17 @@ void logInit()
 	sysMkdir(sdRoot().c_str());
 	sysMkdir((sdRoot() + "/data").c_str());
 	sysMkdir((sdRoot() + "/data/vitawind").c_str());
+	// (#38) the Vita keeps each launch's log in logs/ (logkeep.cpp); here only when asked (VITAWIND_LOGKEEP=1, the
+	// logkeep check), so test runs that use one card folder over and over don't gather logs
+	const bool keep = getenv("VITAWIND_LOGKEEP") != nullptr;
+	if (keep)
+		logKeepStart();
 	s_log = ::fopen((sdRoot() + "/data/vitawind/log.txt").c_str(), "w");
+	if (keep)
+	{
+		logf("log: this launch is %s (this build's launch %d)", logLaunchName(), logLaunchNumber());
+		logKeepReport();
+	}
 }
 void logSetHook(void (*hook)(const char*)) { s_hook = hook; }
 void logBuffered(bool) {}          // (native runs are tests: the flush below)
@@ -420,6 +442,11 @@ void monitorOnce(const char* key, const char* fmt, ...)
 	vsnprintf(line, sizeof(line), fmt, args);
 	va_end(args);
 	logf("monitor: %s", line);
+}
+void logFlush()
+{
+	if (s_log)
+		fflush(s_log);
 }
 void logExit()
 {

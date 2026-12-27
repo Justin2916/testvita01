@@ -1,3 +1,4 @@
+#include "components/debug/measure.hpp"
 #include <algorithm>
 // A scripted run's step each frame: input, setup, checks and the test driver
 #include "mwstate/omwsave.hpp"
@@ -36,7 +37,8 @@ void runScriptedStep(Session* session, ScriptedSteps& autoinput, size_t& inputIn
 	static float testDt = 1.0f / 30.0f;      // fixed steps so scripted runs are repeatable (DT: sets them)
 	if (s.dt > 0.0f)
 		testDt = s.dt;
-	dt = testDt;
+	if (!g_benchmarkGuard)
+		dt = testDt;                  // (#38: the benchmark keeps the real frame times, as play has them)
 	in = {};
 	in.moveX = s.moveX;
 	in.moveY = s.moveY;
@@ -798,8 +800,9 @@ void runScriptedStep(Session* session, ScriptedSteps& autoinput, size_t& inputIn
 		{
 			logf("autoinput: end feet %.0f %.0f %.0f screen %d", session->w.player.feet[0], session->w.player.feet[1],
 				session->w.player.feet[2], session->screen);
-			autoShotNow = true;
-			session->save();
+			autoShotNow = !g_benchmarkGuard;
+			if (!g_benchmarkGuard)
+				session->save();
 			platformRunOver();         // (the PC test build ends here; the console carries on, into QUIT below)
 			// QUIT: the game menu's Save and quit from here, the way a player leaves. The quit on the console ran
 			// code no test did: a crash at exit froze the console on a black screen

@@ -1,4 +1,6 @@
 // Loading screens, the logos and the title screen (mwgui/loadingscreen.hpp)
+#include "components/debug/testswitch.hpp"
+#include "testdrive/benchmark.hpp"
 #include "version.hpp"
 #include "platform/sys.hpp"
 #include "platform/pad.hpp"
@@ -433,6 +435,8 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 			options = g_titleOptions(optionsFirst);
 			optionsFirst = false;
 			C3D_FrameEnd(0);
+			if (!options && g_benchmarkAsked)
+				return kBenchmarkStart;       // (#38: Options > Testing > Run the benchmark)
 			continue;
 		}
 		shown = fminf(1.0f, fmaxf(0.0f, shown + (loading ? ui.dt : -ui.dt) * 6.0f));
@@ -518,7 +522,9 @@ static std::string titleScreenWide(const char* dataDir, const char* notice)
 		if (loading && row < (int)saves.size() && !saves[row].bundled)
 			hint(SQUARE, hx, kH - 34, "Delete");
 		// (#37: the build number in the name's own line, after it: #36 drew it over the name)
-		Brand::text(kW - kMargin, kH - 32, 0.56f, kAsh, std::string(kName) + "  build " + std::to_string(kVitaWindBuild), 1);
+		// (#38: "test launch" after it while a comparison switch is on, Options > Testing)
+		Brand::text(kW - kMargin, kH - 32, 0.56f, kAsh, std::string(kName) + "  build " + std::to_string(kVitaWindBuild) +
+			(testSwitchAny() ? "  test launch" : ""), 1);
 		if (deleting)
 		{
 			const int answer = row < (int)saves.size() ? confirm("Delete " + saves[row].title + "?", "Yes", "No") : 0;

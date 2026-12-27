@@ -1,5 +1,5 @@
 """The report tool against the log's own formats (#37): tools/perf/vita_log_report.py reads tools/test/data/report_sample.txt
-(real lines from a #36 run on the Vita, time stamps padded as the game writes them, and the lines #37 added) and every
+(real lines from a #36 run on the Vita, time stamps padded as the game writes them, and the lines #37 and #38 added) and every
 number it should find there must come out, not "-". #36's report showed "-" for its own logs: the game had padded its
 time stamps and the tool no longer read a line. Each #37 line's format is also looked for in source/, so a line the game
 words differently fails here, not on the user's next log.
@@ -25,6 +25,10 @@ EXPECTED = [
     "hud: map picture first drawn ms", "hud: weapon icon first drawn ms", "interface theme kept at loads",
     "converted opens: cells ms each", "converted opens: fp (clothes, body) ms each", "enemy blows", "enemy blows: landed %",
     "enemy blows: s apart (mean)", "clipcheck lines", "layoutcheck problems",
+    # (#38's)
+    "conditions: launch", "conditions: switches", "conditions: Vita on before the start (min)",
+    "always-on checks % of frame time (mean)", "fps in fights (mean)", "fps outside fights (mean)", "notes taken",
+    "settings changed", "benchmark 40: fps", "benchmark 40: low", "benchmark load-elsewhere: pauses",
 ]
 # (each #37 line the report reads, as the game's source words it)
 FORMATS = {
@@ -35,12 +39,24 @@ FORMATS = {
     "combat: enemy blows in %.0f s: %d (landed %d, the dice missed %d, out of reach %d, too high or low %d, not ": "source/mwmechanics/aicombat.cpp",
     "\"facing %d); one enemy's blows %.2f s apart on average\"": "source/mwmechanics/aicombat.cpp",
     "combat: blow %s (%s, speed %.2f): %s;": "source/mwmechanics/aicombat.cpp",
-    "clipcheck: on (ux0:data/vitawind/clipcheck)": "source/mwworld/scene.cpp",
+    "clipcheck: %d people and creatures near you looked wrong in the last round": "source/mwworld/scene.cpp",
     "layoutcheck: on: text over text": "source/mwgui/widgets.cpp",
     "layoutcheck: %s%s%s": "source/mwgui/widgets.cpp",
     "scripts: inside %s, %u runs over %.0f s, %.2f ms a run: %s": "source/components/interpreter/interpreter.cpp",
     "data: creatures by how they move: %d walk, %d swim, %d fly, %d walk and swim, %d other;": "source/mwworld/esmstore.cpp",
     "data: weapons: %d, %d with no speed": "source/mwworld/esmstore.cpp",
+    # (#38's)
+    "log: this launch is %s (this build's launch %d)": "source/components/debug/debuglog.cpp",
+    "launch: the Vita on for %llu min %02llu s before this start": "source/engine.cpp",
+    "switches: %s%s%s%s%s": "source/components/debug/testswitch.cpp",
+    "none (an ordinary launch)": "source/components/debug/testswitch.cpp",
+    "measure: the always-on checks took %.1f ms in %.0f s (%.2f%% of the frames' time;": "source/components/debug/measure.cpp",
+    "mark: fight begins (an enemy within 3000 units)": "source/mwbase/activitymarks.cpp",
+    "mark: fight ends": "source/mwbase/activitymarks.cpp",
+    "mark: setting %s %s -> %s": "source/components/settings/settings.cpp",
+    "mark: note %s (picture %s, %llu ms; %d near you)": "source/mwbase/momentnote.cpp",
+    "benchmark: %s": "source/testdrive/benchmark.cpp",
+    "%s: %.1f fps, 1%% low %.0f fps, middle frame %.1f ms, %d pauses over 0.1 s, %.0f s timed%s%s%s": "source/testdrive/benchmark.cpp",
 }
 
 

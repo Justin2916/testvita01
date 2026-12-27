@@ -14,6 +14,8 @@ void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 // however often it happens (a missing texture used in a hundred cells is one line). Any thread.
 void monitorOnce(const char* key, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 void logExit();
+// (#38) The lines so far written to the card now (Pack logs takes this launch's log as it is)
+void logFlush();
 // The log's latest lines (oldest first), up to max of them, each cut to kLogRecentLen: the Vita's diagnostic screen
 static const int kLogRecentLen = 120;
 int logRecent(char (*lines)[kLogRecentLen], int max);

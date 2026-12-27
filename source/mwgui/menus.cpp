@@ -26,7 +26,7 @@ bool Session::wideScreen() const
 	switch (screen)
 	{
 	case SCR_INVENTORY: case SCR_MAGIC: case SCR_MAP: case SCR_STATS: case SCR_JOURNAL: case SCR_GAMEMENU: case SCR_OPTIONS:
-	case SCR_AUDIO: case SCR_DISPLAY: case SCR_LOOK: case SCR_CONTROLS: case SCR_DIALOGUE: case SCR_CONTAINER: case SCR_PERSUADE:
+	case SCR_AUDIO: case SCR_DISPLAY: case SCR_LOOK: case SCR_CONTROLS: case SCR_TESTING: case SCR_DIALOGUE: case SCR_CONTAINER: case SCR_PERSUADE:
 	case SCR_BARTER: case SCR_SPELLS: case SCR_TRAINING: case SCR_TRAVEL: case SCR_REPAIR: case SCR_RECHARGE: case SCR_REST: case SCR_SAVES:
 	case SCR_BOOK: case SCR_ARREST: case SCR_LEVELUP: case SCR_ALCHEMY: case SCR_RACE: case SCR_BIRTH: case SCR_REVIEW:
 	case SCR_CLASS_METHOD: case SCR_CLASS_LIST: case SCR_CLASS_QUIZ: case SCR_CLASS_RESULT: case SCR_CLASS_CREATE: case SCR_END:
@@ -46,7 +46,7 @@ void Session::drawWide()
 		switch (screen)
 		{
 		case SCR_GAMEMENU: drawWideGameMenu(); break;
-		case SCR_OPTIONS: case SCR_AUDIO: case SCR_DISPLAY: case SCR_LOOK: case SCR_CONTROLS: drawWideOptions(); break;
+		case SCR_OPTIONS: case SCR_AUDIO: case SCR_DISPLAY: case SCR_LOOK: case SCR_CONTROLS: case SCR_TESTING: drawWideOptions(); break;
 		case SCR_DIALOGUE: drawDialogue(); break;
 		case SCR_CONTAINER: drawWideContainer(); break;
 		case SCR_INVENTORY: case SCR_MAGIC: case SCR_MAP: case SCR_STATS: case SCR_JOURNAL: drawWideTabs(); break;

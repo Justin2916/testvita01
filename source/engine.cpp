@@ -1,6 +1,8 @@
 // The game (Engine): start-up, the title screen, loading, input and the frame loop, shared by the Vita build and the PC
 // test build. Each build's entry file (source/platform/vita/main.cpp, tools/test/native/main_native.cpp) is a few lines:
 // what differs between them goes through platform/platform.hpp and the platform's headers, so the two can't drift apart.
+#include "mwbase/momentnote.hpp"
+#include "testdrive/benchmark.hpp"
 #include "version.hpp"
 #include "platform/sys.hpp"
 #include "platform/gpumem.hpp"
@@ -26,6 +28,8 @@
 #include "platform/linear.hpp"
 #include "platform/memstat.hpp"
 #include "components/debug/debuglog.hpp"
+#include "components/debug/testswitch.hpp"
+#include "components/debug/measure.hpp"
 #include "components/debug/profile.hpp"
 #include "mwrender/renderingmanager.hpp"
 #include "platform/gamma.hpp"
@@ -110,6 +114,14 @@ bool Engine::prepare()
 	// The log first (ux0:data/vitawind/log.txt): everything after it says how it went
 	logInit();
 	crashHandlerInstall(0);
+	// (#38) the log describes the launch: how long the Vita had been on (a launch straight after a restart reads every
+	// file from the card again: the first load is slower), then the comparison switches on
+	{
+		const u64 up = sysUptimeMs();
+		logf("launch: the Vita on for %llu min %02llu s before this start%s", (unsigned long long)(up / 60000),
+			(unsigned long long)(up / 1000 % 60), up < 180000 ? " (just restarted: the first load reads all from the card)" : "");
+	}
+	testSwitchesInit();
 	// What this console can do (platform/console.hpp)
 	consoleProfileInit(sysHeapBytes());
 	// Morrowind's Data Files indexed, then the GPU's memory, and the diagnostic screen in it: from here on the Vita shows
@@ -120,7 +132,7 @@ bool Engine::prepare()
 	// 1 KB as before, for comparison runs. Before anything is read)
 	{
 		extern bool g_bigReads;
-		g_bigReads = stat("ux0:data/vitawind/smallreads", &st) != 0;
+		g_bigReads = !testSwitch("smallreads");
 		logf(g_bigReads ? "card: files read in 64 KB pieces (#36)"
 			: "diagnostic: files read in the C library's 1 KB pieces as before #36 (smallreads): loading slower");
 	}
@@ -145,25 +157,25 @@ bool Engine::prepare()
 		g_profile.smallHeap ? "small" : "large", g_profile.refBudget, g_profile.soundCacheBytes / 1024);
 	// (the check of the threads' C library state, sys.cpp: more threads than its table holds, made before anything else
 	// runs; ux0:data/vitawind/threadtest present)
-	if (stat("ux0:data/vitawind/threadtest", &st) == 0)
+	if (testSwitch("threadtest"))
 		sysThreadTableTest(600);
 	// (#34: the attack on sight's shortcut checked against the full sum each time it's taken, disagreements logged;
 	// ux0:data/vitawind/fightcheck present. The check costs what the shortcut saves)
 	{
 		extern bool g_fightCheck;
-		g_fightCheck = stat("ux0:data/vitawind/fightcheck", &st) == 0;
+		g_fightCheck = testSwitch("fightcheck");
 		if (g_fightCheck)
 			logf("diagnostic: the attack on sight's shortcut checked against the full sum (fightcheck): no faster than #33");
 		// (#35: the corner map's marker sizes worked out the way before #35 too, ux0:data/vitawind/mapcheck present: that
 		// run keeps the pause after a load)
 		extern bool g_mapCheck;
-		g_mapCheck = stat("ux0:data/vitawind/mapcheck", &st) == 0;
+		g_mapCheck = testSwitch("mapcheck");
 		if (g_mapCheck)
 			logf("diagnostic: the map's marker sizes checked against the way before #35 (mapcheck): the pause after a load stays");
 		// (#36: the cells in front and nearest first, mwworld/scene.cpp; ux0:data/vitawind/fixedcellorder present, the
 		// order as before #36, for comparison runs)
 		extern bool g_facingCellOrder;
-		g_facingCellOrder = stat("ux0:data/vitawind/fixedcellorder", &st) != 0;
+		g_facingCellOrder = !testSwitch("fixedcellorder");
 		logf(g_facingCellOrder ? "world: cells read nearest and in front first (#36)"
 			: "diagnostic: cells read in the order before #36 (fixedcellorder): north, east, south, west, then the corners");
 		// (#35's test, the normal way from #36, whatever the People's movement setting: the bones of those not on screen
@@ -171,10 +183,10 @@ bool Engine::prepare()
 		// ux0:data/vitawind/nooffscreenposes present: every actor's bones at its own rate as before #36, for comparison)
 		// (#36: textures kept after their last cell lets them go, up to 32 MB while 40 MB of graphics memory stays free,
 		// mwrender/objects.cpp; ux0:data/vitawind/nokeeptextures present, let go at once as before #36)
-		g_keepTextures = stat("ux0:data/vitawind/nokeeptextures", &st) != 0;
+		g_keepTextures = !testSwitch("nokeeptextures");
 		logf(g_keepTextures ? "textures: kept after their last cell lets them go, up to 32 MB while 40 MB of graphics memory "
 			"stays free (#36)" : "diagnostic: textures let go as soon as no cell holds them, as before #36 (nokeeptextures)");
-		g_offscreenPoses = stat("ux0:data/vitawind/nooffscreenposes", &st) != 0;
+		g_offscreenPoses = !testSwitch("nooffscreenposes");
 		logf(g_offscreenPoses ? "world: the bones of those out of view left behind their animation's clock (offscreenposes, "
 			"normal from #36), brought up to it before anything shows or reads them; the clocks themselves as ever"
 			: "diagnostic: every actor's bones worked out at its own rate as before #36 (nooffscreenposes)");
@@ -285,6 +297,20 @@ bool Engine::prepare()
 		startTitleMusic(dataDir);
 		startupMovie(top, bottom, dataDir, "mw_logo", kMwLogoZoom, true);
 		startSave = titleScreen(top, bottom, dataDir);
+		// (#38) Options > Testing > Run the benchmark: a copy of the chosen save, played by itself (testdrive/benchmark.hpp)
+		while (startSave == kBenchmarkStart)
+		{
+			g_benchmarkAsked = false;
+			const std::string copy = benchmarkBegin();
+			if (!copy.empty())
+			{
+				startSave = copy;
+				benchmarkRun = true;
+				break;
+			}
+			startSave = titleScreen(top, bottom, dataDir, "The benchmark couldn't start: choose a save and record a route on "
+				"Options > Testing first (the log says which was missing).");
+		}
 		if (startSave == "quit")
 		{
 			// The background Data Files check ended first: it reads the file tables to the end, and #30 tore them down
@@ -337,6 +363,15 @@ bool Engine::prepare()
 	}
 	session->savePath = kSavePath;      // test runs still save (at the end of scripted input)
 	session->adoptOpenmw();
+	if (benchmarkRun && loaded)
+	{
+		// (#38) the benchmark's steps, run as play runs: real frame times, the buffered log (not a test's autotest)
+		benchmarkSteps(autoinput);
+		inputIndex = 0;
+		inputTime = 0.0f;
+		session->autotest = false;
+		logf("benchmark: %d steps", (int)autoinput.size());
+	}
 	memoryReserveTake();
 	logf("load %s in %llu ms, linear free %lu KB, heap used %d KB", loaded ? "ok" : "FAILED",
 		sysTimeMs() - loadStart, gpuMemAvail() / 1024, mallinfo().uordblks / 1024);
@@ -398,6 +433,10 @@ bool Engine::frame()
 		return false;
 
 	u64 now = sysTick();
+	// (#38: each frame's own time, for the always-on checks' cost line and the last 10 s Note this moment keeps)
+	measureFrame((float)(now - lastTick) * 1000.0f / kSysTickHz, loaded && !session->menuOpen());
+	if (loaded)
+		benchmarkFrame(*session, (float)(now - lastTick) * 1000.0f / kSysTickHz);
 	// (capped, the step the frame's refreshes take, so motion is even on the screen: platform/vita/gxm.cpp paceDt)
 	float dt = fminf(displayPacedDt((float)(now - lastTick) / kSysTickHz), 0.1f);
 	lastTick = now;
@@ -415,7 +454,9 @@ bool Engine::frame()
 	PlayerInput in = readInput(held, down, up, dt);
 	bool autoShotNow = false;
 
-	if (inputIndex < autoinput.size() && loaded)
+	if (loaded && g_benchmarkGuard && (down & KEY_START))
+		benchmarkStop(*session);           // (#38: Start stops the benchmark: its results so far)
+	if (inputIndex < autoinput.size() && loaded && !benchmarkHandsBack())
 	{
 		runScriptedStep(session, autoinput, inputIndex, inputTime, dt, in, down, held, ui, touching, autoShotNow, driver, chainMode, stepBlocking, stepShot);
 	}
@@ -544,6 +585,12 @@ bool Engine::frame()
 		MARK("session update");
 		session->frameDt = dt;         // (the frame's own time: a menu's panning goes on while the world stands still)
 		session->update(in, session->worldPaused() || g_halt ? 0.0f : dt);      // (a menu stops the world; the test driver keeps its own clock)
+		{
+			extern void activityMarks(Session&);
+			activityMarks(*session);       // (#38: "mark:" lines, the report's parts of a session)
+			benchmarkRecordTick(*session);  // (#38: Options > Testing > Record the route)
+			noteTick(*session);             // (#38: the game menu's Note this moment)
+		}
 		MARK("after update");
 		extern float g_profWorldMs;
 		g_profWorldMs += (sysTick() - updStart) * 1000.0f / kSysTickHz;
@@ -560,6 +607,7 @@ bool Engine::frame()
 		int gammaKept = g_gammaPct, autoGammaKept = g_autoGamma;     // (the new session reads settings.txt)
 		drawLoading(top, bottom, "Loading...");
 		std::string path = session->reloadPath.empty() ? kSavePath : session->reloadPath;
+		const u64 reloadStart = sysTimeMs();
 		logf("reload from %s, heap used %d KB", path.c_str(), mallinfo().uordblks / 1024);
 		session->shutdown();
 		logf("reload: after shutdown, heap used %d KB", mallinfo().uordblks / 1024);
@@ -584,7 +632,7 @@ bool Engine::frame()
 		session->savePath = kSavePath;
 		session->adoptOpenmw();
 		// a test reload: still a test (and still invincible if it was), its Display settings kept as the case set them
-		session->autotest = !autoinput.empty();
+		session->autotest = !autoinput.empty() && !g_benchmarkGuard;      // (#38: the benchmark's reload stays play)
 		// (a scripted run makes each crosshair pick the long way too, and the two must agree: worldPick)
 		g_pickCheck = session->autotest;
 		if (session->autotest)
@@ -596,6 +644,7 @@ bool Engine::frame()
 		session->testGod = testGodKept;
 		session->testGodBlows = testGodBlowsKept;
 		session->testLegit = testLegitKept;
+		benchmarkLoadTook((int)(sysTimeMs() - reloadStart));
 		lastTick = sysTick();
 		return true;
 	}
@@ -606,7 +655,9 @@ bool Engine::frame()
 		std::string text = "Loading " + session->w.cells[session->travelCell].name + "...";
 		drawLoading(top, bottom, text.c_str());
 		LoadingProgress progress(top, bottom, text);
+		const u64 travelStart = sysTimeMs();
 		session->finishTravel();
+		benchmarkLoadTook((int)(sysTimeMs() - travelStart));
 		lastTick = sysTick();
 		return true;
 	}
@@ -974,7 +1025,7 @@ bool Engine::frame()
 		session->noteRenderCost(C3D_GetProcessingTime(), C3D_GetDrawingTime(), stereoOn, eyeCmd);
 		float updateMs = (float)(workEnd - now) * 1000.0f / kSysTickHz;
 		// (not while a script runs: its steps would change the view by chance; GPUMODEL:on is a test of just that)
-		if ((poseIndex >= autocam.size() && inputIndex >= autoinput.size()) || g_testGpuModel)
+		if ((poseIndex >= autocam.size() && (inputIndex >= autoinput.size() || g_benchmarkGuard)) || g_testGpuModel)
 			session->adaptView(fmaxf(updateMs + C3D_GetProcessingTime(), C3D_GetDrawingTime()));
 	}
 

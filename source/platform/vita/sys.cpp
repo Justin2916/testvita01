@@ -52,6 +52,12 @@ u64 sysTick()
 // SceRtcTick counts microseconds from 1 January of year 1; 1 January 1900 is 693595 days on
 static const u64 kRtc1900Us = 693595ULL * 86400ULL * 1000000ULL;
 
+u64 sysUptimeMs()
+{
+	const SceInt64 us = sceKernelGetSystemTimeWide();
+	return us > 0 ? (u64)us / 1000ULL : 0;
+}
+
 u64 sysTimeMs()
 {
 	SceRtcTick utc, local;

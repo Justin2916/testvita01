@@ -738,6 +738,42 @@ bool inFrame()
 	return s_inFrame;
 }
 
+bool saveLastFrameHalf(const char* path)
+{
+	if (!s_fb[s_front])
+		return false;
+	finish();
+	const int w = kScreenW / 2, h = kScreenH / 2, row = w * 3;
+	std::vector<u8> out(54 + (size_t)row * h);
+	u8* hd = out.data();
+	auto put32 = [](u8* p, u32 v) { p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = (u8)(v >> 24); };
+	hd[0] = 'B', hd[1] = 'M';
+	put32(hd + 2, (u32)out.size());
+	put32(hd + 10, 54);
+	put32(hd + 14, 40);
+	put32(hd + 18, (u32)w);
+	put32(hd + 22, (u32)h);
+	hd[26] = 1, hd[28] = 24;
+	put32(hd + 34, (u32)(row * h));
+	const u32* fb = (const u32*)s_fb[s_front];
+	for (int y = 0; y < h; y++)
+	{
+		const u32* src = fb + (size_t)(y * 2) * kScreenW;
+		u8* dst = out.data() + 54 + (size_t)(h - 1 - y) * row;      // (a BMP's rows bottom up)
+		for (int x = 0; x < w; x++)
+		{
+			const u32 c = src[x * 2];                               // (A8B8G8R8: red in the low byte)
+			dst[x * 3 + 0] = (u8)(c >> 16), dst[x * 3 + 1] = (u8)(c >> 8), dst[x * 3 + 2] = (u8)c;
+		}
+	}
+	FILE* f = fopen(path, "wb");
+	if (!f)
+		return false;
+	const bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
+	fclose(f);
+	return ok;
+}
+
 void* frameAlloc(size_t size, size_t align)
 {
 	size_t at = (s_frameUsed + align - 1) & ~(align - 1);

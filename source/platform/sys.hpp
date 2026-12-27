@@ -62,6 +62,9 @@ inline LoadSplit& loadSplit() { return sysThreadSlot().split; }
 // The wall clock, local time, in milliseconds since 1 January 1900 (a save's date is made from it). Also used for
 // durations a millisecond is fine enough for
 u64 sysTimeMs();
+// (#38) How long the console has been switched on, in milliseconds (the Vita's system time; the PC's steady clock). The
+// log says it at the start, so a launch straight after a restart (the system's file cache empty) tells itself apart
+u64 sysUptimeMs();
 
 void sysSleepNs(s64 ns);
 

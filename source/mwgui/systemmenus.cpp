@@ -1,5 +1,10 @@
 // The Vita's other menus, on its whole display: the game menu, the options with the buttons' page, questions and messages, what
 // a chest or a body holds. The tabbed ones are in menus.cpp
+#include "mwbase/momentnote.hpp"
+#include "platform/sys.hpp"
+#include "components/debug/logpack.hpp"
+#include "components/debug/testswitch.hpp"
+#include "testdrive/benchmark.hpp"
 #include "version.hpp"
 #include <algorithm>
 #include <citro2d.h>
@@ -42,11 +47,12 @@ void Session::drawWideGameMenu()
 		drawQuitAsk();
 		return;
 	}
-	enum { RESUME, QUICKSAVE, SAVES, REST, OPTIONS, QUIT, COUNT };
+	// (#38: Note this moment, for a test: a picture and what was going on, TESTING.md)
+	enum { RESUME, QUICKSAVE, SAVES, REST, OPTIONS, NOTE, QUIT, COUNT };
 	const std::string names[COUNT] = { "Return to game", "Quick save", "Save and load", w.game.gmst("srestmenuxbox", "Rest / Wait"),
-		"Options", "Quit" };
+		"Options", "Note this moment", "Quit" };
 	const bool can = !wantName && pendingMenus.empty();
-	const bool enabled[COUNT] = { true, can, !wantName, restEnabled(), true, true };
+	const bool enabled[COUNT] = { true, can, !wantName, restEnabled(), true, true, true };
 	if (in.down & KEY_DOWN)
 		focus = (focus + 1) % COUNT;
 	if (in.down & KEY_UP)
@@ -65,7 +71,8 @@ void Session::drawWideGameMenu()
 	B::text(sx, 212, 0.72f, B::kGold, w.game.gmstLabel("slevel", "Level") + " " + std::to_string(w.stats.level) + (c ? " " + c->name : std::string()));
 	B::text(sx, 244, 0.72f, B::kAsh, w.game.cellLabel(w.cellName()));
 	B::text(sx, 270, 0.72f, B::kAsh, dateText());
-	B::text(sx, B::kH - 76, 0.55f, B::fade(B::kAsh, 0.7f), "Vita-Wind build " + std::to_string(kVitaWindBuild));
+	B::text(sx, B::kH - 76, 0.55f, B::fade(B::kAsh, 0.7f), B::fitted("Vita-Wind build " + std::to_string(kVitaWindBuild) +
+		(testSwitchAny() ? "  test launch: " + std::string(testSwitchSummary()) : ""), 0.55f, B::kW - sx - 24));
 	B::hints({ { B::CROSS, "Choose" }, { B::CIRCLE, "Return to game" } }, B::kName);
 	if (hit < 0 && !(in.down & KEY_B))
 		return;
@@ -86,6 +93,8 @@ void Session::drawWideGameMenu()
 	}
 	else if (hit == REST)
 		openRest(false);
+	else if (hit == NOTE)
+		noteAsk();
 	else if (hit == OPTIONS)
 		openScreen(SCR_OPTIONS);
 }
@@ -94,14 +103,14 @@ void Session::drawWideGameMenu()
 
 void Session::drawWideOptions()
 {
-	static const Screen kTabs[5] = { SCR_OPTIONS, SCR_AUDIO, SCR_DISPLAY, SCR_LOOK, SCR_CONTROLS };
+	static const Screen kTabs[6] = { SCR_OPTIONS, SCR_AUDIO, SCR_DISPLAY, SCR_LOOK, SCR_CONTROLS, SCR_TESTING };
 	int at = 0;
-	while (at < 4 && kTabs[at] != screen)
+	while (at < 5 && kTabs[at] != screen)
 		at++;
 	const UiInput kept = uiIn();
 	if (bindingPick >= 0)
 		uiBlock();
-	const int to = B::tabs({ "Game", w.game.gmstLabel("saudio", "Audio"), "Picture", w.game.gmstLabel("scontrols", "Controls"), "Buttons" }, at);
+	const int to = B::tabs({ "Game", w.game.gmstLabel("saudio", "Audio"), "Picture", w.game.gmstLabel("scontrols", "Controls"), "Buttons", "Testing" }, at);
 	if (to >= 0 && to != at)
 	{
 		openScreen(kTabs[to]);
@@ -226,6 +235,91 @@ void Session::drawWideOptions()
 		snprintf(buf, sizeof(buf), "%.2f", g_gammaPct / 100.0f);
 		number("Brightness", buf, "1.00 is Morrowind's own. Higher helps in daylight.", g_gammaPct, kGammaMinPct, kGammaMaxPct, kGammaStepPct);
 	}
+	else if (screen == SCR_TESTING)
+	{
+		// (#38, TESTING.md) What a test run needs, without files made by hand: the benchmark, the logs in one file to send,
+		// and the comparison switches, each on for the next start only. What's read from the card is read again every 2 s
+		// while the page is open, not every frame
+		static u64 s_read = 0;
+		static int s_points = 0, s_waiting = 0;
+		static std::vector<SaveInfo> s_saves;
+		static std::string s_from, s_packNote;
+		if (sysTimeMs() - s_read > 2000 || s_read == 0)
+		{
+			s_read = sysTimeMs();
+			s_points = benchmarkRoutePoints();
+			s_waiting = logPackWaiting();
+			s_from = benchmarkSave();
+			s_saves.clear();
+			for (SaveInfo& si : savesList(dataDir))
+				if (!si.openmw)
+					s_saves.push_back(si);
+		}
+		int chosen = -1;
+		for (int i = 0; i < (int)s_saves.size(); i++)
+			if (s_saves[i].path == s_from)
+				chosen = i;
+		const bool ready = chosen >= 0 && s_points >= 2;
+		const std::string missing = chosen < 0 && s_points < 2 ? "Choose a save below and record a route first."
+			: chosen < 0 ? "Choose the save it starts from below." : "Record a route first, below (in play).";
+		options.push_back({ "Run the benchmark", !atTitle ? "At the title" : ready ? "Start" : "Not ready",
+			!atTitle ? "Run it from the title screen's Options: it plays a copy of your save by itself, about 6 minutes."
+			: !ready ? missing
+			: "Plays a copy of the save along your route at 40, 40 with the checks off and 30, then two loads. About 6 minutes. "
+			  "Start stops it. Your saves and settings stay as they are.",
+			[this, ready](int) {
+				if (!atTitle || !ready)
+					return;
+				g_benchmarkAsked = true;
+				closeScreen();
+			} });
+		options.push_back({ "Benchmark save", chosen >= 0 ? s_saves[chosen].title : s_saves.empty() ? "No saves" : "Choose",
+			chosen >= 0 ? "It starts from a copy of " + s_saves[chosen].title + " (" + s_saves[chosen].detail + "). The save itself is never changed."
+			: "The save the benchmark starts from. Pick one standing near where the route begins.",
+			[chosen](int by) {
+				if (s_saves.empty())
+					return;
+				const int n = (int)s_saves.size();
+				benchmarkSetSave(s_saves[chosen < 0 ? 0 : (chosen + by + n) % n].path);
+				s_read = 0;
+			} });
+		options.push_back({ "Record the route", atTitle ? "In play" : benchmarkRecording() ? "Stop" : "Start",
+			atTitle ? "Load a game, then come here and start: walk the route (a door or a teleport is fine), then Stop."
+			: benchmarkRecording() ? "Recording. Stop when you are back where it should end. Then save the game there or near the start."
+			: s_points >= 2 ? "A route of " + std::to_string(s_points) + " points is kept. Start records a new one in its place."
+			: "Start, then walk the route the benchmark should take: a minute or two through a town is plenty.",
+			[this](int) {
+				if (atTitle)
+					return;
+				const bool starting = !benchmarkRecording();
+				benchmarkRecordToggle(*this);
+				s_read = 0;
+				if (starting)
+					closeScreen();
+			} });
+		options.push_back({ "Pack logs", "Pack", !s_packNote.empty() ? s_packNote
+			: "Puts every log and note not sent yet (" + std::to_string(s_waiting) + " now) into one file to send: "
+			  "ux0:data/vitawind/vitawind-logs.zip.",
+			[](int) {
+				const PackResult r = logPack();
+				s_packNote = r.ok ? "Done: vitawind-logs.zip in ux0:data/vitawind/, " + std::to_string(r.files) + (r.files == 1 ? " file, " : " files, ") +
+					std::to_string((unsigned)(r.bytes / 1024)) + " KB. Send that file." : "Not packed: " + r.why;
+				s_read = 0;
+			} });
+		int count = 0;
+		const TestSwitch* list = testSwitchList(&count);
+		for (int k = 0; k < count; k++)
+		{
+			const TestSwitch& t = list[k];
+			if (!t.comparison)
+				continue;
+			const bool now = testSwitch(t.name), next = testSwitchNextLaunch(t.name);
+			options.push_back({ t.label, now && next ? "Now and next" : next ? "Next launch" : now ? "On now" : "Off",
+				std::string(t.what) + (next ? " On at the next start only, then off by itself." : now ? " On for this launch."
+				: " A for the next start only."),
+				[name = t.name, next](int) { testSwitchSetNextLaunch(name, !next); } });
+		}
+	}
 	else
 	{
 		snprintf(buf, sizeof(buf), "%.2fx", g_lookSpeed / 100.0f);
@@ -269,7 +363,8 @@ void Session::drawWideOptions()
 		Option& o = options[i];
 		const float ry = y + (i - s_first) * rh;
 		const bool on = i == focus;
-		if (B::choice(x, ry, w0, rh - 6, o.name, "", on))
+		// (the name ends before the left arrow; a value fits between the arrows: UI_QUALITY.md)
+		if (B::choice(x, ry, w0, rh - 6, B::fitted(o.name, 1.0f, w0 - 170 - 126 - 34), "", on))
 			focus = i;
 		const float vx = x + w0 - 170;
 		int d = 0;
@@ -286,7 +381,7 @@ void Session::drawWideOptions()
 			d = -1, focus = i;
 		if (uiHit(vx + 70, ry, 56, rh - 6))
 			d = 1, focus = i;
-		B::text(vx, my - uiLineHeight(0.8f) / 2 - (o.frac >= 0.0f ? 4 : 0), 0.8f, on ? B::kBone : B::kGold, o.value, 0);
+		B::text(vx, my - uiLineHeight(0.8f) / 2 - (o.frac >= 0.0f ? 4 : 0), 0.8f, on ? B::kBone : B::kGold, B::fitted(o.value, 0.8f, 166), 0);
 		if (o.frac >= 0.0f)
 		{
 			uiRect(vx - 80, ry + rh - 15, 160, 4, B::fade(B::kAsh, 0.28f));
@@ -339,13 +434,21 @@ void Session::drawWideOptions()
 			const int c = (int)(powf(i / 15.0f, 1.0f / gammaValue()) * 255.0f + 0.5f);
 			uiRect(x + 20 + i * (w0 - 40) / 16, ny + 28, (w0 - 40) / 16 + 1, 18, C2D_Color32(c, c, c, 255));
 		}
-	B::hints({ { B::SQUARE, "Defaults" }, { B::TRIANGLE, screen == SCR_OPTIONS && !atTitle ? "Console" : screen == SCR_LOOK && g_gyroAim > 0 ? "Calibrate" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } });
+	B::hints({ { B::SQUARE, screen == SCR_TESTING ? "All off" : "Defaults" }, { B::TRIANGLE, screen == SCR_OPTIONS && !atTitle ? "Console" : screen == SCR_LOOK && g_gyroAim > 0 ? "Calibrate" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } });
 	if (in.down & KEY_Y)
 	{
 		if (screen == SCR_OPTIONS)
 			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, autosaveDoor = 5, autosaveTravel = autosaveRest = true, g_subtitles = true, g_textSizePct = kTextSizeDefaultPct, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
 		else if (screen == SCR_AUDIO)
 			effectsVolume = musicVolume = 100;
+		else if (screen == SCR_TESTING)
+		{
+			int count = 0;
+			const TestSwitch* list = testSwitchList(&count);
+			for (int k = 0; k < count; k++)
+				if (list[k].comparison)
+					testSwitchSetNextLaunch(list[k].name, false);
+		}
 		else if (screen == SCR_DISPLAY)
 		{
 			const PictureDials was = g_picture;

@@ -1,4 +1,5 @@
 // The loaded cells: entering, streaming exterior cells, memory, eviction
+#include "components/debug/measure.hpp"
 #include "mwrender/objectpaging.hpp"
 #include "mwworld/worldimp.hpp"
 #include "mwrender/npcanimation.hpp"
@@ -1341,74 +1342,102 @@ void World::terrainWatchArrived()
 	s_watchNextAt = sysTimeMs();
 }
 
-// (#37) clipcheck, a testing file (ux0:data/vitawind/clipcheck present; nothing else changes): every 5 s, each person
-// and creature within 4000 units of the player, measured against the collision around it, logged when something looks
-// wrong: a surface inside its body (the floor above its feet, between them and its middle), standing below the floor
-// under it, a walker hanging over the floor, a creature's model reaching under the ground (its box's bottom below the
-// floor). For the user's report of an ordinator in a Vivec bridge and a netch in the ground but its top: placement,
-// the floor found, or the model's height
+// (#37) clipcheck: each person and creature within 4000 units of the player, measured against the collision around it,
+// logged when something looks wrong: a surface inside its body (the floor above its feet, between them and its middle),
+// standing below the floor under it, a walker hanging over the floor, a creature's model reaching under the ground (its
+// box's bottom below the floor), no floor under it. For an ordinator in a Vivec bridge and a netch in the ground.
+// (#38) Always on (ux0:data/vitawind/clipcheck did it every 5 s for all at once in #37): a few actors a frame, each
+// looked at every 5 s or so; a line for one actor at most once a minute (the ordinator was logged every 5 s); swimmers
+// and fliers not taken for "no floor under it" (#37's false alarms: a fish over deep water, a cliff racer over a gorge).
+// Nothing is moved
+// What looks wrong about where an actor stands ("" nothing): the clipping check's, and Note this moment's (#38)
+std::string clipDescribe(World& w, int ri)
+{
+	const Ref& r = w.refs[ri];
+	const ActorDef& def = w.game.actors[r.actor];
+	const float s = r.scale > 0.0f ? r.scale : 1.0f;
+	// the floor under it as the game finds it (from a little above its feet down), and any surface inside its body
+	float below = -1e9f, inside = -1e9f;
+	for (LoadedCell* l : w.loaded)
+	{
+		float z;
+		if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 40.0f, r.pos[2] - 600.0f, &z))
+			below = fmaxf(below, z);
+		if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 64.0f * s, r.pos[2] + 15.0f, &z))
+			inside = fmaxf(inside, z);
+	}
+	const bool flier = def.creature && (def.afloat & 0x20), swimmer = def.creature && (def.afloat & 0x10);
+	const bool flies = flier, swims = swimmer && w.underWater(r.pos[2]);
+	std::string what;
+	if (inside > -1e8f)
+		what += " a surface " + std::to_string((int)(inside - r.pos[2])) + " above its feet;";
+	if (below > -1e8f && below > r.pos[2] + 10.0f)
+		what += " " + std::to_string((int)(below - r.pos[2])) + " below the floor under it;";
+	if (below > -1e8f && !flies && !swims && !r.falling && !w.actorLevitating(r) && r.pos[2] - below > 40.0f)
+		what += " " + std::to_string((int)(r.pos[2] - below)) + " over the floor;";
+	if (def.creature && def.hasBox && below > -1e8f)
+	{
+		const float bottom = r.pos[2] + r.boxLift - def.box[4] * s;
+		if (bottom < below - 20.0f)
+			what += " its model " + std::to_string((int)(below - bottom)) + " into the ground (its box's bottom " +
+				std::to_string((int)(def.box[4] * s)) + " under where it stands, drawn " + std::to_string((int)r.boxLift) + " up);";
+	}
+	if (below < -1e8f && !flier && !swimmer && !w.underWater(r.pos[2]))
+		what += " no floor under it;";
+	return what;
+}
+
+static void clipLook(World& w, int ri, int& odd)
+{
+	const Ref& r = w.refs[ri];
+	const float* p = w.player.feet;
+	const float dx = r.pos[0] - p[0], dy = r.pos[1] - p[1];
+	if (dx * dx + dy * dy > 4000.0f * 4000.0f)
+		return;
+	const std::string what = clipDescribe(w, ri);
+	if (what.empty())
+		return;
+	const ActorDef& def = w.game.actors[r.actor];
+	const bool flies = def.creature && (def.afloat & 0x20), swims = def.creature && (def.afloat & 0x10) && w.underWater(r.pos[2]);
+	static std::unordered_map<int, float> s_told;
+	auto it = s_told.find(ri);
+	if (it != s_told.end() && w.time >= it->second && w.time - it->second < 60.0f)
+		return;
+	s_told[ri] = w.time;
+	odd++;
+	logf("clipcheck: %s (%s%s) at %.0f %.0f %.0f, %.0f from you:%s", r.id.c_str(), def.creature ? "creature" : "person",
+		flies ? ", flies" : swims ? ", swims" : "", r.pos[0], r.pos[1], r.pos[2], sqrtf(dx * dx + dy * dy), what.c_str());
+}
+
 static void clipTick(World& w)
 {
-	static int s_on = -1;
-	static float s_next = 0.0f;
-	if (s_on < 0)
-	{
-		struct stat st;
-		s_on = stat("ux0:data/vitawind/clipcheck", &st) == 0;
-		if (s_on)
-			logf("clipcheck: on (ux0:data/vitawind/clipcheck)");
-	}
-	if (!s_on || (w.time < s_next && w.time + 10.0f > s_next))
+	static size_t s_cursor = 0;
+	static float s_roundStart = -1.0f;
+	static int s_odd = 0;
+	if (g_measureQuiet || w.refs.empty())
 		return;
-	s_next = w.time + 5.0f;
-	const float* p = w.player.feet;
-	int looked = 0, odd = 0;
-	for (int ri = 0; ri < (int)w.refs.size(); ri++)
+	MeasureScope cost(MEASURE_CLIP);
+	// (a round of every reference takes about 5 s of frames: up to 256 references a frame looked over, 3 actors measured)
+	int looked = 0;
+	for (int k = 0; k < 256 && looked < 3; k++)
 	{
+		if (s_cursor >= w.refs.size())
+		{
+			if (s_roundStart >= 0.0f && w.time > s_roundStart && w.time - s_roundStart < 5.0f)
+				return;                       // (round done early: wait for its 5 s)
+			if (s_odd)
+				logf("clipcheck: %d people and creatures near you looked wrong in the last round", s_odd);
+			s_odd = 0;
+			s_cursor = 0;
+			s_roundStart = w.time;
+		}
+		const int ri = (int)s_cursor++;
 		const Ref& r = w.refs[ri];
 		if (r.actor < 0 || r.dead || !r.enabled || !w.active(ri))
 			continue;
-		const float dx = r.pos[0] - p[0], dy = r.pos[1] - p[1];
-		if (dx * dx + dy * dy > 4000.0f * 4000.0f)
-			continue;
 		looked++;
-		const ActorDef& def = w.game.actors[r.actor];
-		const float s = r.scale > 0.0f ? r.scale : 1.0f;
-		// the floor under it as the game finds it (from a little above its feet down), and any surface inside its body
-		float below = -1e9f, inside = -1e9f;
-		for (LoadedCell* l : w.loaded)
-		{
-			float z;
-			if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 40.0f, r.pos[2] - 600.0f, &z))
-				below = fmaxf(below, z);
-			if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 64.0f * s, r.pos[2] + 15.0f, &z))
-				inside = fmaxf(inside, z);
-		}
-		const bool flies = def.creature && (def.afloat & 0x20), swims = def.creature && (def.afloat & 0x10) && w.underWater(r.pos[2]);
-		std::string what;
-		if (inside > -1e8f)
-			what += " a surface " + std::to_string((int)(inside - r.pos[2])) + " above its feet;";
-		if (below > -1e8f && below > r.pos[2] + 10.0f)
-			what += " " + std::to_string((int)(below - r.pos[2])) + " below the floor under it;";
-		if (below > -1e8f && !flies && !swims && !r.falling && !w.actorLevitating(r) && r.pos[2] - below > 40.0f)
-			what += " " + std::to_string((int)(r.pos[2] - below)) + " over the floor;";
-		if (def.creature && def.hasBox && below > -1e8f)
-		{
-			const float bottom = r.pos[2] + r.boxLift - def.box[4] * s;
-			if (bottom < below - 20.0f)
-				what += " its model " + std::to_string((int)(below - bottom)) + " into the ground (its box's bottom " +
-					std::to_string((int)(def.box[4] * s)) + " under where it stands, drawn " + std::to_string((int)r.boxLift) + " up);";
-		}
-		if (below < -1e8f)
-			what += " no floor under it;";
-		if (what.empty())
-			continue;
-		odd++;
-		logf("clipcheck: %s (%s%s) at %.0f %.0f %.0f, %.0f from you:%s", r.id.c_str(), def.creature ? "creature" : "person",
-			flies ? ", flies" : swims ? ", swims" : "", r.pos[0], r.pos[1], r.pos[2], sqrtf(dx * dx + dy * dy), what.c_str());
+		clipLook(w, ri, s_odd);
 	}
-	if (odd)
-		logf("clipcheck: %d of %d people and creatures near you looked wrong", odd, looked);
 }
 
 void World::streamExterior(bool all)
