@@ -717,7 +717,6 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	bool tool = playerToolItem() != nullptr;
 	// a lockpick or probe has its own draw, use and put away (OpenMW's PickProbe; the "1h" stance otherwise)
 	bool pickProbe = tool && !wpn && vm.groupLength("PickProbe") > 0.0f;
-	sheatheTimer += dt;
 	auto ready = [&]() {
 		weaponDrawn = true;
 		std::string g = pickProbe ? "PickProbe" : vmGroup(wpn, tool);
@@ -854,8 +853,10 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	}
 	else if (attackCharge < -0.5f && !attack)
 		attackCharge = -1.0f;
-	// Put the weapon away after a while without fighting, or when a menu opens
-	if (weaponDrawn && !casting && (putAway || sheatheTimer > 20.0f || (menu && screen != SCR_NONE)) && attackCharge < 0.0f)
+	// Put the weapon away when asked: the button, or a script's PayFine (sheathe()). (#38: no longer by itself after 20 s
+	// without fighting, nor when a menu opens: the 3DS's rule, not Morrowind's or OpenMW's, where it stays out until put
+	// away. The user's weapon went away "randomly")
+	if (weaponDrawn && !casting && (putAway || sheatheTimer >= 99.0f) && attackCharge < 0.0f)
 	{
 		weaponDrawn = false;
 		pickQueued = false;

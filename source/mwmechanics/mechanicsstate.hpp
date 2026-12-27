@@ -51,7 +51,7 @@ struct MechanicsState
 
 	bool pickQueued = false;          // a press while the lockpick / probe came up: tried once it's up
 
-	float sheatheTimer = 0.0f;        // seconds without fighting; the weapon goes away after a while
+	float sheatheTimer = 0.0f;        // 99: a script asked for the weapon to be put away (sheathe()); 0 once it's out again
 
 	int attackKind = 0;               // 0 chop, 1 slash, 2 thrust: picked when the wind-up starts
 
