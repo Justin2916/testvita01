@@ -18,8 +18,8 @@ session working on this project, not a one-off.
    verdict. Add a scene to `tools/test/uipreview.py` when the change is on a screen it doesn't reach yet and could.
 4. **Say what was checked and how.** The review package for the user names the screens changed, what the preview showed,
    and what only the Vita can show. "Checked in the PC preview" and "seen on the Vita" are different claims.
-5. **On the Vita**, when the user tests, the `layoutcheck` testing file (below) logs any overlap the preview couldn't
-   reach; the report tool lists those lines (`layoutcheck` in `tools/perf/vita_log_report.py`).
+5. **On the Vita**, the layout check (below, always on from #38) logs any overlap the preview couldn't reach; the report
+   tool lists those lines (`layoutcheck` in `tools/perf/vita_log_report.py`).
 
 ## The PC preview: `tools/test/uipreview.py`
 
@@ -35,20 +35,21 @@ python tools/test/uipreview.py --scene saves
   system font's width, not the game's own font**: the pictures show where things are and about how wide, not how they
   look. The Magic Cards font is narrower than the blocks, so the preview errs toward finding too much, not too little.
 - Scenes today: `nodata` (the setup screen), `title`, `saves` (the title with three saves, one with a very long name and
-  place; the Load list; the delete question), `options` (the title's Options pages).
+  place; the Load list; the delete question), `options` (the title's Options pages), `testing` (#38: Options > Testing at
+  the title, with a benchmark ready, Pack logs pressed, a switch set, the list's end, All off), `testlaunch` (the title
+  with a switch on: "test launch" by the build number).
 - A screen inside the game (the HUD, the inventory, a menu in play) needs converted game data: with it,
   `tools/test/run_test.py <case> --native --shots <folder>` on a case that has `# screen: one` (for example
   `vita-picture`). Not in CI, which has no game data.
 - CI runs `uipreview.py` with the other PC checks.
 
-## On the Vita: the `layoutcheck` testing file
+## On the Vita: the layout check (always on from #38)
 
 | | |
 |---|---|
-| Turn it on | Create an empty file named `layoutcheck` in `ux0:data/vitawind/` (VitaShell: open the folder, Triangle, New file), then start the game. |
-| What it does | Every piece of text drawn is noted with the box it takes; text crossing other text by more than a third of a line, or going past the screen's edge, is logged once per session as `layoutcheck: ...`, with that screen's buttons to say where. |
-| What it costs | A little time on every frame with text: don't leave it on for benchmark runs. |
-| Turn it off | Delete the file. |
+| What it does | When a frame's text differs from the last frame checked (at most every 15 frames), every piece of text is noted with the box it takes; text crossing other text by more than a third of a line, or going past the screen's edge, is logged once per session as `layoutcheck: ...`, with that screen's buttons to say where. |
+| What it costs | Its time is counted in the `measure:` line every 10 s (with the other always-on checks); the benchmark's second pass runs without them. |
+| Before #38 | It needed the `layoutcheck` file in `ux0:data/vitawind/`; from #38 the file does nothing and can be deleted. |
 | What it can't see | A picture or a frame under text, and what a scrolled list hides. Text under a solid box (a question over a screen) is left out. |
 
 ## What the checks can't replace

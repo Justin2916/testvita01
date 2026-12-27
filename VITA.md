@@ -214,6 +214,9 @@ python tools/vita/crash.py <file>.psp2dmp       # a crash dump (ux0:data) read b
 
 ## Measuring
 
+TESTING.md (from #38) is how a build is tested on the Vita: the logs kept per launch, the Testing page, Note this moment,
+the automatic benchmark, and Pack logs' one file to send.
+
 The log has the numbers each second (`display: 59.9 fps, cpu 8.9 ms ...`, then what the frame's time went to), and a `slow
 frame` line names the parts of any frame over 24 ms. On a Vita at 444 MHz: Seyda Neen and Balmora hold 60 fps with 9 to 14 ms
 of CPU work, a room inside takes 5. If GXM or its shaders can't start, the CPU draws a plain screen that says why.
@@ -259,6 +262,10 @@ From #37, all run by CI:
 - `python tools/test/report_check.py`: the report tool against real lines from a #36 log and #37's line formats (which
   it also looks for in `source/`).
 - `python tools/test/uipreview.py` (after `tools/test/native/build.py`): the interface preview, UI_QUALITY.md.
+
+From #38: `report_check.py` also checks #38's lines (launch, switches, `measure:`, `mark:`, `benchmark:`), and
+`uipreview.py` draws Options > Testing and presses Pack logs. Testing on the Vita itself (the Testing page, Note this
+moment, the benchmark, Pack logs) is described in TESTING.md.
 
 ## The PC test build
 

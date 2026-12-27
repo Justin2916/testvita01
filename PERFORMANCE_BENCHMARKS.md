@@ -84,6 +84,11 @@ shows "-" (the parsers read #29's and #30's logs as before).
 
 ## Optional testing files (off unless the file is there)
 
+**From #38 these are switches on Options > Testing (TESTING.md)**: set there, a switch is on for the next start only and
+then off by itself, so no file needs making or removing. `blowlog`, `clipcheck`, `layoutcheck` and `scriptprofile` are
+always on from #38 (within a small time budget, their cost logged every 10 s as `measure: ...`), and their files do
+nothing more. The files below still work as before for the others.
+
 Each is an empty file put in `ux0:data/vitawind/` (any name-only file: VitaShell's "New file" makes one). The game
 looks for it once, at startup; without it nothing about normal play changes. Remove it when the test is done and
 restart the game.
@@ -107,7 +112,54 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #37 (prepared, not yet built)
+## Build #38 (prepared, not yet built)
+
+Testing made easier: no hand-made files, one file to send. TESTING.md is the guide. Combat and the land are #39's.
+
+### Changes
+
+- **Logs kept per launch** (`components/debug/logkeep.cpp`): each start moves the last launch's log, a crash's included,
+  into `logs/` under the build, launch number and date; the folder is kept under 100 MB (the oldest deleted, the newest
+  5 always kept).
+- **Self-describing logs**: the launch's name, the switches on, how long the Vita had been on (`launch: the Vita on for
+  ...`); `mark:` lines for menus, cells, swimming, fights, setting changes and notes (`mwbase/activitymarks.cpp`,
+  `components/settings/settings.cpp`).
+- **The Testing page** (Options' sixth tab, `mwgui/systemmenus.cpp`): Run the benchmark, Benchmark save, Record the route,
+  Pack logs (`components/debug/logpack.cpp`: one zip), and the comparison switches for the next start only
+  (`components/debug/testswitch.cpp`). "test launch" by the title's build number while one is on.
+- **Measurements always on** within budgets (`components/debug/measure.cpp`): clipcheck (at most 3 actors a frame, a round
+  every 5 s, each actor told at most once a minute; fliers and swimmers no longer reported as "no floor"), layoutcheck
+  (only when a frame's text changed, at most every 15 frames), the blow log, the slow-script timing; their cost every
+  10 s.
+- **Note this moment** (game menu, `mwbase/momentnote.cpp`): a half-size picture read from the screen (the Vita's first
+  working screenshot, `platform/vita/gxm.cpp`), position, the nearest 24 actors and how they stand, the last 10 s of
+  frames, the last 64 log lines, and optionally what you noticed.
+- **The automatic benchmark** (`testdrive/benchmark.cpp`): a recorded route replayed on a copy of a save at 40, 40 with
+  the checks off and 30, then a reload and a load elsewhere; real frame times and the play log; nothing of yours written
+  while it runs (`g_benchmarkGuard` in saves, the save list and `settings.txt`).
+- **The weapon is no longer put away by itself** (`mwmechanics/combat.cpp`): it was after 20 s without a fight, and when a
+  menu opened. Now only the button and a script's PayFine put it away.
+- **OpenMW import** (`mwstate/omwsave.cpp`, separate commit): an emptied body or container stays empty (Almalexia's in
+  Sotha Sil's dome came back with her things: 254 containers, 266 creatures and 8 people in save33 were the same);
+  faction reactions changed in play are carried over. The interior map's explored parts are #39's.
+- **The report tool** reads Pack logs' zip, the #38 lines, fights against the rest, a timeline, the benchmark's passes,
+  and keeps a build's numbers in `tools/perf/history/` (`--history`).
+
+### Expected, not measured (estimates)
+
+- The always-on checks cost well under 1 % of the frames' time (the `measure:` line will say; the benchmark's second
+  pass, with them off, shows the difference).
+- Starting the game: under 0.1 s more for moving the last log; Pack logs a few seconds for a large log.
+
+### Test (TESTING.md)
+
+1. Set up the benchmark once (record a route, choose a save), then run it from the title. Twice if you can, restarting
+   the Vita before the second.
+2. Play as usual. Use Note this moment for anything odd, and check that your weapon stays out.
+3. Load an OpenMW save that had emptied containers or bodies (Sotha Sil's dome) and look at Almalexia.
+4. Options > Testing > Pack logs; send `vitawind-logs.zip`.
+
+## Build #37 (tested on the Vita)
 
 Fixes from #36's test, measurements for #38's combat and loading work, and the interface check (UI_QUALITY.md). Combat
 timing and behaviour are unchanged apart from the water fixes. Each change is its own commit.
