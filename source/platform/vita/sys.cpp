@@ -58,6 +58,13 @@ u64 sysUptimeMs()
 	return us > 0 ? (u64)us / 1000ULL : 0;
 }
 
+void sysStayAwake()
+{
+	sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+	sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_OFF);
+	sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_DIMMING);
+}
+
 u64 sysTimeMs()
 {
 	SceRtcTick utc, local;

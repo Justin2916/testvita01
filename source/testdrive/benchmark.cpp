@@ -6,6 +6,7 @@
 #include "components/debug/testswitch.hpp"
 #include "mwbase/session.hpp"
 #include "platform/console.hpp"
+#include "platform/pad.hpp"
 #include "testdrive/autoinput.hpp"
 #include "version.hpp"
 
@@ -391,12 +392,57 @@ bool benchmarkFollowEnded()
 	return e;
 }
 
-void benchmarkSteer(Session& s, PlayerInput& in, float dt)
+void benchmarkSteer(Session& s, PlayerInput& in, u32& down, float dt)
 {
 	if (!s_follow || !g_benchmarkGuard || s_done)
 		return;
 	Player& p = s.w.player;
 	s_followClock += dt;
+	// (#38 fix) A message box, a menu or a conversation stops the player as it does in play (Session::menuOpen): the
+	// scripted tests' walk clicked boxes away, and this follower at first didn't, so a box that came up at the start (a
+	// script's message, a crime noticed) held the character still for the whole pass. Clicked away and closed as a player
+	// would, said in the log; the time isn't counted as being held up
+	if (!s.messages.empty())
+	{
+		static bool pressA = false;
+		if (!pressA)
+		{
+			logf("benchmark: a message in the way, clicked away: \"%.60s\"", s.messages.front().text.c_str());
+			down |= KEY_A;
+		}
+		pressA = !pressA;                // (A on one frame, let go the next)
+		s_stuckClock = 0.0f;
+		memcpy(s_stuckAt, p.feet, sizeof(s_stuckAt));
+		return;
+	}
+	if (s.screen != SCR_NONE || s.dlg.open)
+	{
+		logf("benchmark: a %s open in the way: closed", s.dlg.open ? "conversation" : "menu");
+		s.closeScreen();
+		s_stuckClock = 0.0f;
+		memcpy(s_stuckAt, p.feet, sizeof(s_stuckAt));
+		return;
+	}
+	// what else stops a player's stick, said once every 5 s (the follower's hold-up then moves on as below)
+	static float whyClock = 0.0f;
+	whyClock -= dt;
+	if (whyClock <= 0.0f && (!s.w.controlsEnabled || s.w.effectTotal(45) > 0.0f || p.loadSpeed <= 0.0f))
+	{
+		logf("benchmark: the character can't move: %s", !s.w.controlsEnabled ? "a script turned the controls off"
+			: s.w.effectTotal(45) > 0.0f ? "paralysed" : "carrying too much");
+		whyClock = 5.0f;
+	}
+	// (a line every 10 s: where the follow is, for the log's reader)
+	static float statusClock = 0.0f;
+	static float statusAt[2] = {};
+	statusClock += dt;
+	if (statusClock >= 10.0f)
+	{
+		logf("benchmark: following, point %zu of %zu, moved %.0f in 10 s", s_leg, s_route.size(),
+			hypotf(p.feet[0] - statusAt[0], p.feet[1] - statusAt[1]));
+		statusClock = 0.0f;
+		statusAt[0] = p.feet[0], statusAt[1] = p.feet[1];
+	}
 	if (s_followClock > 890.0f)
 	{
 		followDone("cut short (15 minutes)");
@@ -602,6 +648,14 @@ void benchmarkFrame(Session& s, float frameMs)
 {
 	if (!g_benchmarkGuard)
 		return;
+	// no button is pressed while it runs: the Vita kept from going to sleep or dimming its screen (the user had to touch
+	// it), each second until the game closes. Only under the benchmark: play keeps the console's own timers
+	static u64 awakeAt = 0;
+	if (sysTimeMs() - awakeAt >= 1000)
+	{
+		sysStayAwake();
+		awakeAt = sysTimeMs();
+	}
 	if (!s_passes.empty())
 	{
 		Pass& p = s_passes.back();

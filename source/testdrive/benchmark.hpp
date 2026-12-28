@@ -9,6 +9,7 @@
 // and the buffered log, as play: not the scripted tests' fixed steps. Nothing of the player's is written meanwhile
 // (g_benchmarkGuard: saves, the saves' list, settings.txt). A results screen at the end, and the results in the log and in
 // benchmark/results-<launch>.txt; then the game closes (the next start is an ordinary one)
+#include "platform/sys.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -42,7 +43,7 @@ void benchmarkLegFailed(const char* why);
 // The route followed (BENCH:follow): the stick and the view, each frame of the step (the step runner, after the driver);
 // true once when the route's end is reached (the step then ends)
 struct PlayerInput;
-void benchmarkSteer(Session& s, PlayerInput& in, float dt);
+void benchmarkSteer(Session& s, PlayerInput& in, u32& down, float dt);
 bool benchmarkFollowEnded();
 // A load's time (the engine's reload and loading-screen paths: the frame after starts its clock afresh)
 void benchmarkLoadTook(int ms);       // a leg the walk gave up on (TestDriver::fail)

@@ -110,7 +110,10 @@ bool makeTestItem(Session& s, const std::string& base, const std::string& id, in
 
 bool mechanicsOp(Session& s, const std::vector<std::string>& a)
 {
-	for (auto part : { opsStats, opsPose, opsItems, opsWorld, opsSystem, benchmarkOp })
+	// (#38 fix: the benchmark's first. opsSystem answers false, not "not mine", for a verb it doesn't know, which ended
+	// the search there: BENCH: never reached benchmarkOp, so the benchmark never set up its passes, went to the route's
+	// start, timed anything or reloaded; only its walking steps ran)
+	for (auto part : { benchmarkOp, opsStats, opsPose, opsItems, opsWorld, opsSystem })
 		if (std::optional<bool> r = part(s, a))
 			return *r;
 	return false;

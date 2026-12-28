@@ -112,6 +112,7 @@ u64 sysTick()
 {
 	return (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+void sysStayAwake() {}
 // (#38: VITAWIND_UPTIME_MS stands in for the console's time since it was switched on, for the tests)
 u64 sysUptimeMs()
 {

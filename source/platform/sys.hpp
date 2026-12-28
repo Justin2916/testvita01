@@ -65,6 +65,9 @@ u64 sysTimeMs();
 // (#38) How long the console has been switched on, in milliseconds (the Vita's system time; the PC's steady clock). The
 // log says it at the start, so a launch straight after a restart (the system's file cache empty) tells itself apart
 u64 sysUptimeMs();
+// (#38) Tells the console someone is there: its sleep timer and its screen's dimming and switching off start over (each
+// call holds them off for their whole wait). Called each second only while the benchmark runs, which presses no button
+void sysStayAwake();
 
 void sysSleepNs(s64 ns);
 

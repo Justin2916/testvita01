@@ -63,15 +63,20 @@ without you timing anything.
 
 **Set it up once:**
 
-1. In play, go to where the route should begin. Choose Options, then Testing, then **Record the route**, then Start.
-2. Walk the route. A town such as Balmora or Vivec, a minute or two, is plenty. A door or a teleport is fine.
-3. Choose Options, then Testing, then Record the route, then **Stop**.
-4. Save the game near where the route starts. On the Testing page, choose that save as the **Benchmark save**.
+1. In play, go to where the route should begin and **save the game there first**. This is the save the benchmark will use.
+2. Choose Options, then Testing, then **Record the route**, then Start.
+3. Walk the route. A town such as Balmora or Vivec, a minute or two, is plenty. A door or a teleport is fine.
+4. Choose Options, then Testing, then Record the route, then **Stop**. You don't need to save afterwards.
+5. On the Testing page, choose the save from step 1 as the **Benchmark save**.
+
+Any save works (each pass starts by moving your character to the route's start), but the save from where the route
+begins is best: there's no extra loading screen before the first pass, and the world (the time of day, who's about) is
+the one you walked through.
 
 The route and the chosen save are kept in `ux0:data/vitawind/benchmark/` for later builds.
 
 **Run it:** from the title, choose Options, then Testing, then **Run the benchmark**. Don't touch anything for about
-6 minutes. It plays:
+6 minutes; the Vita is kept from going to sleep or dimming its screen while it runs (only then). It plays:
 
 1. the route at a limit of 40 fps;
 2. the route at 40 with the always-on checks off (to show their cost);
