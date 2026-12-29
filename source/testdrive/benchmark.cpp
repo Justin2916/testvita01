@@ -32,6 +32,9 @@ struct RoutePoint
 	float pos[3] = {}, yaw = 0.0f;
 	bool interior = false;
 	std::string cell;          // (an interior's name)
+	// (#38 fix) when, seconds from the recording's start (the time in menus and message boxes left out), and the view's
+	// pitch: a route recorded with them is replayed at the player's own pace and view. -1: an older route (points only)
+	float t = -1.0f, pitch = 0.0f;
 };
 
 static std::string encoded(const std::string& s)
@@ -58,12 +61,15 @@ static std::vector<RoutePoint> readRoute()
 	{
 		RoutePoint p;
 		cell[0] = 0;
-		const int n = sscanf(line, "%7s %f %f %f %f %7s %159s", kind, &p.pos[0], &p.pos[1], &p.pos[2], &p.yaw, where, cell);
+		const int n = sscanf(line, "%7s %f %f %f %f %7s %159s %f %f", kind, &p.pos[0], &p.pos[1], &p.pos[2], &p.yaw, where, cell,
+			&p.t, &p.pitch);
 		if (n < 4)
 			continue;
 		p.jump = strcmp(kind, "walk") != 0;
 		p.interior = n >= 6 && strcmp(where, "in") == 0;
-		p.cell = n >= 7 ? decoded(cell) : "";
+		p.cell = n >= 7 && strcmp(cell, "-") != 0 ? decoded(cell) : "";
+		if (n < 8)
+			p.t = -1.0f;
 		out.push_back(p);
 	}
 	fclose(f);
@@ -103,7 +109,7 @@ int benchmarkRoutePoints()
 // ---- recording
 static bool s_recording = false;
 static std::vector<RoutePoint> s_rec;
-static float s_recClock = 0.0f, s_lastFeet[3] = {};
+static float s_recClock = 0.0f, s_recTime = 0.0f, s_lastFeet[3] = {};
 static int s_lastCell = -1;
 
 bool benchmarkRecording() { return s_recording; }
@@ -115,6 +121,8 @@ static RoutePoint here(Session& s, bool jump)
 	p.jump = jump;
 	memcpy(p.pos, w.player.feet, sizeof(p.pos));
 	p.yaw = w.player.yaw;
+	p.pitch = w.player.pitch;
+	p.t = s_recTime;
 	p.interior = w.current >= 0 && w.cells[w.current].interior;
 	if (p.interior)
 		p.cell = w.cells[w.current].name.str();
@@ -126,6 +134,7 @@ void benchmarkRecordToggle(Session& s)
 	if (!s_recording)
 	{
 		s_rec.clear();
+		s_recTime = 0.0f;
 		s_rec.push_back(here(s, true));          // (where it starts: the run goes there first if the save isn't there)
 		memcpy(s_lastFeet, s.w.player.feet, sizeof(s_lastFeet));
 		s_lastCell = s.w.current;
@@ -141,8 +150,8 @@ void benchmarkRecordToggle(Session& s)
 	if (FILE* f = fopen(kRoute, "w"))
 	{
 		for (const RoutePoint& p : s_rec)
-			fprintf(f, "%s %.0f %.0f %.0f %.3f %s %s\n", p.jump ? "jump" : "walk", p.pos[0], p.pos[1], p.pos[2], p.yaw,
-				p.interior ? "in" : "out", p.interior ? encoded(p.cell).c_str() : "-");
+			fprintf(f, "%s %.0f %.0f %.0f %.3f %s %s %.2f %.3f\n", p.jump ? "jump" : "walk", p.pos[0], p.pos[1], p.pos[2], p.yaw,
+				p.interior ? "in" : "out", p.interior ? encoded(p.cell).c_str() : "-", p.t, p.pitch);
 		fclose(f);
 	}
 	logf("benchmark: route recorded, %d points (%s)", (int)s_rec.size(), kRoute);
@@ -154,7 +163,12 @@ void benchmarkRecordTick(Session& s)
 	if (!s_recording)
 		return;
 	World& w = s.w;
+	// (#38 fix: the player's pace and view, four times a second, standing still included: the time in a menu or a message
+	// box isn't counted, as the replay opens none: the Mazed Band's inventory and its question took 2 s of the user's route)
+	if (s.menuOpen())
+		return;
 	s_recClock += s.frameDt;
+	s_recTime += s.frameDt;
 	if (s_recClock < 0.25f)
 		return;
 	s_recClock = 0.0f;
@@ -171,11 +185,14 @@ void benchmarkRecordTick(Session& s)
 		logf("benchmark: route: a jump to %s", w.cellName().c_str());
 		return;
 	}
-	const RoutePoint& last = s_rec.back();
-	const float dx = f[0] - last.pos[0], dy = f[1] - last.pos[1], dz = f[2] - last.pos[2];
-	// (a point every 160 units: the replay follows the line between them, so a bend is kept)
-	if (dx * dx + dy * dy + dz * dz > 160.0f * 160.0f && s_rec.size() < 4000)
+	// (14 minutes at most: the replay's step lasts 15)
+	if (s_rec.size() < 3360)
 		s_rec.push_back(here(s, false));
+	else if (s_rec.size() == 3360)
+	{
+		s_rec.push_back(here(s, false));
+		logf("benchmark: the route is 14 minutes long: the rest isn't recorded");
+	}
 }
 
 // ---- the run
@@ -277,9 +294,10 @@ void benchmarkSteps(ScriptedSteps& out)
 		walk();
 		step(0.1f, "BENCH:end");
 	};
+	// (#38 fix: the pass with the always-on checks off is left out: the user's first full run measured their cost at
+	// 0.12% of the frames' time, and a route walked at the player's pace takes minutes; BENCH:pass:<name>:<fps>:off still
+	// runs one)
 	walkingPass("40", 40, true);
-	step(0.5f, "BENCH:reload");
-	walkingPass("40-checks-off", 40, false);
 	step(0.5f, "BENCH:reload");
 	walkingPass("30", 30, true);
 	// a load of the same save again (what's kept in memory through a load), then a move far along the route (another cell's
@@ -363,9 +381,15 @@ static bool s_follow = false, s_followEnded = false;
 static size_t s_leg = 1;
 static float s_followClock = 0.0f, s_stuckClock = 0.0f, s_stuckAt[3] = {};
 static int s_stuckTries = 0;
+static bool s_timed = false;          // (the route has its times: replayed at the player's pace and view)
+static float s_replayT = 0.0f;        // (where in the route's time the replay is)
 
 static void followStart(Session& s)
 {
+	s_timed = s_route.size() >= 2;
+	for (const RoutePoint& r : s_route)
+		s_timed = s_timed && r.t >= 0.0f;
+	s_replayT = 0.0f;
 	if (!s_passes.empty())
 		s_passes.back().walking = true;
 	s_follow = s_route.size() >= 2;
@@ -382,7 +406,134 @@ static void followDone(const char* how)
 		s_passes.back().reachedEnd = true;
 	s_follow = false;
 	s_followEnded = true;
-	logf("benchmark: route %s after %.0f s", how, s_followClock);
+	logf("benchmark: route %s after %.0f s%s", how, s_followClock, s_timed ? " (at the recorded pace)" : " (an older route: at a run)");
+}
+
+// ---- the timed replay (#38 fix). The user saw the first follower turn suddenly at each point and run the route in 71 s
+// that they had walked in about 4 minutes, a 30 s stop outside the temple included. A route recorded with its times is
+// played back as it was walked: the view turned as the player turned it (a smooth curve through the moments recorded,
+// four a second), the character steered to be where the player was at that moment, a little ahead, by the stick
+// forward and sideways as the player's thumb would (so standing where they stood, walking where they walked), a door
+// or a teleport taken at its moment. Points are followed in order, so a stair's flights above and below play no part
+
+static float unwrapNear(float a, float near)
+{
+	return near + remainderf(a - near, 6.2831853f);
+}
+
+// The route at a moment: a Catmull-Rom curve through the walked points around it (a jump ends the curve: the side
+// toward it holds its end), the yaw unwrapped along it. The segment k (route[k] to route[k+1]) is returned
+static size_t routeAt(float T, float pos[3], float& yaw, float& pitch)
+{
+	const size_t n = s_route.size();
+	// (from the last answer on: the replay's moments only move forward, two a frame)
+	static size_t hint = 0;
+	size_t k = hint < n && s_route[hint].t <= T ? hint : 0;
+	while (k + 1 < n && s_route[k + 1].t <= T)
+		k++;
+	if (k + 1 >= n || s_route[k + 1].jump)
+	{
+		memcpy(pos, s_route[k].pos, sizeof(float) * 3);
+		yaw = s_route[k].yaw, pitch = s_route[k].pitch;
+		hint = k;
+		return k;
+	}
+	hint = k;
+	const RoutePoint& p1 = s_route[k];
+	const RoutePoint& p2 = s_route[k + 1];
+	const RoutePoint& p0 = k > 0 && !p1.jump ? s_route[k - 1] : p1;
+	const RoutePoint& p3 = k + 2 < n && !s_route[k + 2].jump ? s_route[k + 2] : p2;
+	const float span = fmaxf(p2.t - p1.t, 0.01f);
+	const float u = fminf(1.0f, fmaxf(0.0f, (T - p1.t) / span)), u2 = u * u, u3 = u2 * u;
+	auto cr = [&](float a, float b, float c, float d) {
+		return 0.5f * (2.0f * b + (c - a) * u + (2.0f * a - 5.0f * b + 4.0f * c - d) * u2 + (3.0f * b - a - 3.0f * c + d) * u3);
+	};
+	for (int i = 0; i < 3; i++)
+		pos[i] = cr(p0.pos[i], p1.pos[i], p2.pos[i], p3.pos[i]);
+	const float y1 = p1.yaw, y0 = unwrapNear(p0.yaw, y1), y2 = unwrapNear(p2.yaw, y1), y3 = unwrapNear(p3.yaw, y2);
+	yaw = cr(y0, y1, y2, y3);
+	pitch = p1.pitch + (p2.pitch - p1.pitch) * u;
+	return k;
+}
+
+static void steerTimed(Session& s, PlayerInput& in, float dt)
+{
+	Player& p = s.w.player;
+	const float before = s_replayT;
+	s_replayT += dt;
+	if (s_replayT >= s_route.back().t)
+	{
+		followDone("walked to its end");
+		return;
+	}
+	// a door or a teleport whose moment came: taken (the loading screen when it's another cell)
+	for (size_t i = 1; i < s_route.size(); i++)
+		if (s_route[i].jump && s_route[i].t > before && s_route[i].t <= s_replayT)
+		{
+			teleportTo(s, s_route[i]);
+			s_leg = i + 1;
+			s_stuckClock = 0.0f;
+			s_stuckTries = 0;
+			memcpy(s_stuckAt, s_route[i].pos, sizeof(s_stuckAt));
+			return;
+		}
+	float now[3], ahead[3], yaw, pitch, y2, p2;
+	s_leg = routeAt(s_replayT, now, yaw, pitch) + 1;
+	routeAt(s_replayT + 0.3f, ahead, y2, p2);
+	// the view as the player had it, eased toward it (a frame's step at most a quarter of the way, so a teleport's or a
+	// load's jump in the view is turned, not snapped)
+	const float want = unwrapNear(yaw, p.yaw);
+	p.yaw += (want - p.yaw) * fminf(1.0f, dt * 12.0f);
+	p.pitch += (pitch - p.pitch) * fminf(1.0f, dt * 12.0f);
+	// the stick: toward where the player was 0.3 s from now, at the speed that gets there by then, in the view's own
+	// directions (forward and sideways), as long as a full push at most. Within 12 units: standing
+	const float vx = (ahead[0] - p.feet[0]) / 0.3f, vy = (ahead[1] - p.feet[1]) / 0.3f;
+	const float run = fmaxf(p.runSpeed * fmaxf(p.loadSpeed, 0.1f), 50.0f);
+	const float sy = sinf(p.yaw), cy = cosf(p.yaw);
+	float fwd = (vx * sy + vy * cy) / run, side = (vx * cy - vy * sy) / run;
+	const float len = hypotf(fwd, side);
+	if (len > 1.0f)
+		fwd /= len, side /= len;
+	if (hypotf(ahead[0] - p.feet[0], ahead[1] - p.feet[1]) < 12.0f)
+		fwd = side = 0.0f;
+	in.moveY = fwd;
+	in.moveX = side;
+	// fallen behind where the player was, and no headway for 2.5 s: a jump first; still: there (counted as skipped)
+	const float behind = hypotf(now[0] - p.feet[0], now[1] - p.feet[1]);
+	s_stuckClock += dt;
+	if (s_stuckClock >= 2.5f)
+	{
+		const float mx = p.feet[0] - s_stuckAt[0], my = p.feet[1] - s_stuckAt[1];
+		if (behind > 150.0f && mx * mx + my * my < 60.0f * 60.0f)
+		{
+			if (++s_stuckTries == 1)
+			{
+				in.jump = true;
+				logf("benchmark: held up at %.0f %.0f %.0f, %.0f behind the route: a jump", p.feet[0], p.feet[1], p.feet[2], behind);
+				if (!s_passes.empty())
+					s_passes.back().heldUp++;
+			}
+			else
+			{
+				logf("benchmark: held up at %.0f %.0f %.0f: moved on to where the route is (%.0f away)", p.feet[0], p.feet[1],
+					p.feet[2], behind);
+				if (!s_passes.empty())
+				{
+					s_passes.back().skipped++;
+					s_passes.back().skippedLength += behind;
+				}
+				RoutePoint at = s_route[s_leg - 1];
+				memcpy(at.pos, now, sizeof(now));
+				at.yaw = p.yaw;
+				teleportTo(s, at);
+				s_stuckTries = 0;
+			}
+		}
+		else
+			s_stuckTries = 0;
+		s_stuckClock = 0.0f;
+		memcpy(s_stuckAt, p.feet, sizeof(s_stuckAt));
+	}
 }
 
 bool benchmarkFollowEnded()
@@ -438,14 +589,19 @@ void benchmarkSteer(Session& s, PlayerInput& in, u32& down, float dt)
 	statusClock += dt;
 	if (statusClock >= 10.0f)
 	{
-		logf("benchmark: following, point %zu of %zu, moved %.0f in 10 s", s_leg, s_route.size(),
-			hypotf(p.feet[0] - statusAt[0], p.feet[1] - statusAt[1]));
+		logf("benchmark: following, point %d of %d (%.0f s in), at %.0f %.0f %.0f, moved %.0f in 10 s", (int)s_leg,
+			(int)s_route.size(), s_replayT, p.feet[0], p.feet[1], p.feet[2], hypotf(p.feet[0] - statusAt[0], p.feet[1] - statusAt[1]));
 		statusClock = 0.0f;
 		statusAt[0] = p.feet[0], statusAt[1] = p.feet[1];
 	}
 	if (s_followClock > 890.0f)
 	{
 		followDone("cut short (15 minutes)");
+		return;
+	}
+	if (s_timed)
+	{
+		steerTimed(s, in, dt);
 		return;
 	}
 	// a door or a teleport, as recorded: there at once (the loading screen when it's another cell)
@@ -462,7 +618,9 @@ void benchmarkSteer(Session& s, PlayerInput& in, u32& down, float dt)
 	while (s_leg < s_route.size() && !s_route[s_leg].jump)
 	{
 		const float dx = s_route[s_leg].pos[0] - p.feet[0], dy = s_route[s_leg].pos[1] - p.feet[1];
-		if (dx * dx + dy * dy > 180.0f * 180.0f)
+		// (#38 fix: and at about its height: on the Vivec temple's switchback stairs a point a flight above or below was
+		// "passed" by the map's distance alone, and the walk cut toward a later one into the wall, held up 4 times a pass)
+		if (dx * dx + dy * dy > 180.0f * 180.0f || fabsf(s_route[s_leg].pos[2] - p.feet[2]) > 120.0f)
 			break;
 		s_leg++;
 	}

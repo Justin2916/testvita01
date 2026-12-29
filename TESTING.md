@@ -73,16 +73,21 @@ Any save works (each pass starts by moving your character to the route's start),
 begins is best: there's no extra loading screen before the first pass, and the world (the time of day, who's about) is
 the one you walked through.
 
-The route and the chosen save are kept in `ux0:data/vitawind/benchmark/` for later builds.
+The route and the chosen save are kept in `ux0:data/vitawind/benchmark/` for later builds. The recording keeps your pace
+and where you looked, four times a second, stops included; time spent in menus and message boxes isn't kept. A route
+recorded before this change has no timing: it still plays, at a run, but recording it again is better.
 
-**Run it:** from the title, choose Options, then Testing, then **Run the benchmark**. Don't touch anything for about
-6 minutes; the Vita is kept from going to sleep or dimming its screen while it runs (only then). It plays:
+**Run it:** from the title, choose Options, then Testing, then **Run the benchmark**. Don't touch anything until the
+results come up: about twice your route's length plus 2 minutes (a 4-minute route takes about 10). The Vita is kept from
+going to sleep or dimming its screen while it runs (only then). It plays:
 
 1. the route at a limit of 40 fps;
-2. the route at 40 with the always-on checks off (to show their cost);
-3. the route at 30;
-4. a reload of the same save, timed;
-5. a load far along the route, timed.
+2. the route at 30;
+3. a reload of the same save, timed;
+4. a load far along the route, timed.
+
+(The always-on checks' cost was measured at 0.12% of the frame time in the first full run, so the pass without them is
+no longer part of every run.)
 
 All passes use Very high (300 / 300 / 300), Smoothest movement and Far detail off, at noon, in clear weather. The dice
 are fixed and nothing can hurt your character. A results screen comes at the end. Closing it closes the game. **Start
@@ -92,8 +97,10 @@ stops the benchmark early** and shows the results so far.
 the save list or `settings.txt`: the log says so if anything tried. Your next start is an ordinary one.
 
 **The results** are on the results screen, in the log (`benchmark:` lines) and in `benchmark/results-<launch>.txt`.
-Pack logs takes them. Your character follows the line you walked, turning smoothly. If something holds it up (a closed
-door, someone in the way) it jumps once, then moves on to the route's next point, which counts as skipped.
+Pack logs takes them, with the recorded route. Your character replays your walk: where you were at each moment, looking
+where you looked, standing where you stood, through the doors and teleports you took. If something holds it up (a closed
+door, someone in the way) and it falls behind, it jumps once, then moves on to where the route has got to, which counts
+as skipped.
 
 **Runs are only compared like for like.** Each walking pass's result says how much of the route it walked, how often it
 was held up and how many points it skipped. A pass that skipped part of the route, was held up more than twice or didn't

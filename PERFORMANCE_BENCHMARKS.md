@@ -134,9 +134,10 @@ Testing made easier: no hand-made files, one file to send. TESTING.md is the gui
 - **Note this moment** (game menu, `mwbase/momentnote.cpp`): a half-size picture read from the screen (the Vita's first
   working screenshot, `platform/vita/gxm.cpp`), position, the nearest 24 actors and how they stand, the last 10 s of
   frames, the last 64 log lines, and optionally what you noticed.
-- **The automatic benchmark** (`testdrive/benchmark.cpp`): a recorded route replayed on a copy of a save at 40, 40 with
-  the checks off and 30, then a reload and a load elsewhere; real frame times and the play log; nothing of yours written
-  while it runs (`g_benchmarkGuard` in saves, the save list and `settings.txt`). The route is followed by the benchmark's
+- **The automatic benchmark** (`testdrive/benchmark.cpp`): a recorded route replayed on a copy of a save at 40 and 30,
+  then a reload and a load elsewhere (the pass with the checks off dropped after the first full run measured them at
+  0.12%; a route recorded with its times is replayed at the player's own pace and view); real frame times and the play
+  log; nothing of yours written while it runs (`g_benchmarkGuard` in saves, the save list and `settings.txt`). The route is followed by the benchmark's
   own steering along the recorded line. Each walking pass reports the share of the route walked, the hold-ups and the
   points skipped; one that skipped any, was held up more than twice or stopped short is marked NOT LIKE FOR LIKE, and
   the report tool warns before comparing it.

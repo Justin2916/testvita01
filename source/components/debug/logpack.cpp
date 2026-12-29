@@ -177,7 +177,7 @@ PackResult logPack()
 	if (DIR* d = opendir("ux0:data/vitawind/benchmark"))
 	{
 		while (dirent* e = readdir(d))
-			if (strncmp(e->d_name, "results-", 8) == 0)
+			if (strncmp(e->d_name, "results-", 8) == 0 || strcmp(e->d_name, "route.txt") == 0)   // (#38 fix: the route too)
 				z.add(std::string("ux0:data/vitawind/benchmark/") + e->d_name, std::string("benchmark/") + e->d_name);
 		closedir(d);
 	}
