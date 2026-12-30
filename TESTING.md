@@ -93,7 +93,7 @@ A line at the top of the screen says which part is playing ("Benchmark 3 of 4: r
 (The always-on checks' cost was measured at 0.12% of the frame time in the first full run, so the pass without them is
 no longer part of every run.)
 
-All passes use Very high (300 / 300 / 300), Smoothest movement and Far detail off, at noon, in clear weather. The dice
+All passes use Very high (300 / 300 / 300), Smoothest movement and Far detail one cell further, at noon, in clear weather. The dice
 are fixed and nothing can hurt your character. A results screen comes at the end. Closing it closes the game. **Start
 stops the benchmark early** and shows the results so far.
 

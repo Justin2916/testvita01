@@ -29,7 +29,7 @@ EXPECTED = [
     "conditions: launch", "conditions: switches", "conditions: Vita on before the start (min)",
     "always-on checks % of frame time (mean)", "fps in fights (mean)", "fps outside fights (mean)", "notes taken",
     "settings changed", "benchmark 40: fps", "benchmark 40: low", "benchmark load-elsewhere: pauses",
-    "benchmark 40: route walked %", "benchmark 40: like for like", "benchmark 30: like for like", "benchmark 30: skipped",
+    "benchmark 40: route walked %", "conditions: benchmark settings", "benchmark 40: like for like", "benchmark 30: like for like", "benchmark 30: skipped",
 ]
 # (each #37 line the report reads, as the game's source words it)
 FORMATS = {
@@ -59,6 +59,7 @@ FORMATS = {
     "benchmark: %s": "source/testdrive/benchmark.cpp",
     "%s: %.1f fps, 1%% low %.0f fps, middle frame %.1f ms, %d pauses over 0.1 s, %.0f s timed%s%s%s": "source/testdrive/benchmark.cpp",
     "; route walked %d%%, held up %d, skipped %d%s%s": "source/testdrive/benchmark.cpp",
+    "view %d%%, detail %d%%, people %d%%, movement %d, far detail %d, full view": "source/testdrive/benchmark.cpp",
     " (NOT LIKE FOR LIKE: compare with care)": "source/testdrive/benchmark.cpp",
 }
 

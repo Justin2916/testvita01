@@ -356,13 +356,14 @@ void benchmarkSteps(ScriptedSteps& out)
 		s_partsTotal += l.find("BENCH:pass:") != std::string::npos;
 }
 
-// The benchmark's own picture: Very high (300 / 300 / 300, Smoothest), Far detail off, the full view, at this limit. In
-// memory only: settings.txt is not written while it runs
+// The benchmark's own picture: Very high (300 / 300 / 300, Smoothest), Far detail one cell further (#38 fix: as the user
+// plays; it was off, and the user saw the far land come in at full detail later than in play), the full view, at this
+// limit. In memory only: settings.txt is not written while it runs
 static void benchmarkPicture(Session& s, int fps)
 {
 	g_picture.view = 300, g_picture.detail = 300, g_picture.people = 300, g_picture.motion = 2;
 	pictureShareOf(g_picture);
-	g_picture.scenery = 0;
+	g_picture.scenery = 1;
 	g_picture.fpsCap = fps;
 	pictureApply();
 	s.viewMode = Session::VIEW_MAX;
@@ -773,6 +774,15 @@ void benchmarkSteer(Session& s, PlayerInput& in, u32& down, float dt)
 	}
 }
 
+// (#38) The picture the benchmark plays at, said with its results: runs at other settings aren't compared as equal
+static std::string settingsLine()
+{
+	char t[160];
+	snprintf(t, sizeof(t), "view %d%%, detail %d%%, people %d%%, movement %d, far detail %d, full view", g_picture.view,
+		g_picture.detail, g_picture.people, g_picture.motion, g_picture.scenery);
+	return t;
+}
+
 static void showResults(Session& s, bool stopped)
 {
 	if (s_done)
@@ -785,7 +795,7 @@ static void showResults(Session& s, bool stopped)
 		logf("benchmark: %s", passLine(s_passes.back()).c_str());
 	}
 	std::string text = std::string(stopped ? "Benchmark stopped early" : "Benchmark finished") + " (" + s_saveName + ", build " +
-		std::to_string(kVitaWindBuild) + ", switches: " + testSwitchSummary() + ").\n";
+		std::to_string(kVitaWindBuild) + ", switches: " + testSwitchSummary() + ").\nSettings: " + settingsLine() + ".\n";
 	for (const Pass& p : s_passes)
 		text += passLine(p) + "\n";
 	text += "\nThe results are in the log and in the benchmark folder: Pack logs on the Testing page puts them in the file "
@@ -827,6 +837,8 @@ std::optional<bool> benchmarkOp(Session& s, const std::vector<std::string>& a)
 		s_loadAsked = 0;
 		s_loadMs = -1;
 		benchmarkPicture(s, p.fps);
+		if (s_passes.empty())
+			logf("benchmark: settings: %s", settingsLine().c_str());
 		w.setWeatherHere(0);
 		g_measureQuiet = p.quiet;
 		logf("mark: benchmark pass %s (limit %d%s)%s", p.name.c_str(), p.fps, p.quiet ? ", the always-on checks off" : "",

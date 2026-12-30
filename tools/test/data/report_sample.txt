@@ -167,6 +167,7 @@
 [   39300] measure: the always-on checks took 41.2 ms in 10 s (0.41% of the frames' time; clipping 20.1, text 3.0, blows 1.1, scripts 17.0, notes 0.0 ms)
 [   39400] clipcheck: 2 people and creatures near you looked wrong in the last round
 [   39500] mark: note ux0:data/vitawind/notes/b38-0004_2027-01-03_14-05_note-01 (picture saved, 38 ms; 6 near you)
+[   39590] benchmark: settings: view 300%, detail 300%, people 300%, movement 2, far detail 1, full view
 [   39600] benchmark: 40: 37.8 fps, 1% low 21 fps, middle frame 25.1 ms, 3 pauses over 0.1 s, 92 s timed; route walked 100%, held up 0, skipped 0
 [   39650] benchmark: 30: 29.6 fps, 1% low 20 fps, middle frame 33.4 ms, 2 pauses over 0.1 s, 88 s timed; route walked 81%, held up 3, skipped 1 (NOT LIKE FOR LIKE: compare with care)
 [   39700] benchmark: load-elsewhere: 33.0 fps, 1% low 12 fps, middle frame 27.0 ms, 5 pauses over 0.1 s, 15 s timed, load 6.2 s

@@ -100,6 +100,7 @@ def report(path):
     # (#38's: the launch's name and switches, how long the Vita had been on, the always-on checks' cost, the "mark:" lines
     # that split a session into its parts, the benchmark's passes, the clipping check's rounds)
     launch, switches, vita_on, measure_pct, marks, bench, clip_rounds, fps_t = None, None, None, [], [], [], 0, []
+    bench_settings = None
     for ln in lines:
         m = re.match(r"\[\s*(\d+)\] (.*)", ln)
         if not m:
@@ -118,6 +119,8 @@ def report(path):
                 measure_pct.append(float(mm[1]))
         elif s.startswith("mark: "):
             marks.append((t, s[len("mark: "):]))
+        elif s.startswith("benchmark: settings: "):
+            bench_settings = s[len("benchmark: settings: "):]
         elif s.startswith("benchmark: ") and ": " in s[len("benchmark: "):] and " fps, 1% low " in s:
             mm = re.match(r"benchmark: (\S+): ([\d.]+) fps, 1% low ([\d.]+) fps, middle frame ([\d.]+) ms, (\d+) pauses", s)
             if mm:
@@ -745,6 +748,7 @@ def report(path):
         "conditions: launch": launch,
         "conditions: switches": switches,
         "conditions: Vita on before the start (min)": vita_on,
+        "conditions: benchmark settings": bench_settings,
         "always-on checks % of frame time (mean)": round(st.mean(measure_pct), 2) if measure_pct else None,
         "fps in fights (mean)": parts["fight"],
         "fps outside fights (mean)": parts["calm"],
@@ -776,9 +780,17 @@ def compare(paths):
     lines = [" " * width + "  " + "  ".join(f"{n:>22}" for n in names)]
     for key in cols[0]:
         cells = ["-" if c.get(key) is None else str(c[key]) for c in cols]
-        if key.startswith("conditions"):
+        if key.startswith("conditions") and key != "conditions: benchmark settings":
             cells = [c[-22:] for c in cells]
+        elif key == "conditions: benchmark settings":
+            # (too long for a column: said once when all agree, else in the warning above)
+            cells = ["same" if len({c for c in cells if c != "-"}) <= 1 and c != "-" else c[:22] for c in cells]
         lines.append(f"{key:<{width}}  " + "  ".join(f"{c:>22}" for c in cells))
+    # (#38) runs at different benchmark settings: their numbers differ for that reason too
+    sets = {c.get("conditions: benchmark settings") for c in cols if c.get("conditions: benchmark settings")}
+    if len(sets) > 1:
+        lines.insert(0, "WARNING: these runs used different benchmark settings, so their numbers are not like for like: "
+                        + "; ".join(f"{n}: {c.get('conditions: benchmark settings') or '-'}" for n, c in zip(names, cols)))
     if warn:
         lines.insert(0, "WARNING: these benchmark passes did not follow the route as recorded (held up, skipped part of it "
                         "or stopped short); their numbers are not like for like with the others: " + "; ".join(warn))
