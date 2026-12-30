@@ -894,6 +894,7 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	static u32 aiFineFrames = 0, aiFighting = 0;
 	const bool fine = (w.frame & 7) == 0;
 	aiFineFrames += fine;
+	combatTimed = fine;
 	u64 partAt = 0;
 	auto aiMark = [&](int part) {
 		if (!fine)
@@ -1174,6 +1175,16 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				"heads %.2f, fight rating %.2f, choices %.2f, voice %.2f, combat %.2f; %.1f people in a fight", aiFineFrames,
 				fms(AIP_UPKEEP), fms(AIP_EFFECTS), fms(AIP_FATIGUE), fms(AIP_HEADS), fms(AIP_RATING), fms(AIP_CHOICES),
 				fms(AIP_VOICE), fms(AIP_COMBAT), (float)aiFighting / fmaxf(1.0f, (float)aiFrames));
+			// (#40: the combat part's own parts, the same frames' share)
+			{
+				const u64* c = combatPartTicks;
+				const u64 inParts = c[CPART_CANFIGHT] + c[CPART_FLEE] + c[CPART_SIGHT] + c[CPART_CHASE] + c[CPART_MOVES];
+				auto cms = [&](u64 t) { return (float)t * 1000.0f / kSysTickHz / fmaxf(1.0f, (float)aiFineFrames); };
+				logf("ai combat parts a frame (the same frames): can it fight there %.2f, fleeing %.2f, lines of sight %.2f, "
+					"chasing %.2f, combat moves %.2f, the rest %.2f", cms(c[CPART_CANFIGHT]), cms(c[CPART_FLEE]),
+					cms(c[CPART_SIGHT]), cms(c[CPART_CHASE]), cms(c[CPART_MOVES]),
+					cms(aiPartTicks[AIP_COMBAT] > inParts ? aiPartTicks[AIP_COMBAT] - inParts : 0));
+			}
 			// (#34: the attack on sight's looks, and how many people's needed no disposition)
 			const FightCheckCounts& fc = g_fightCounts;
 			if (fc.looked)
@@ -1201,6 +1212,8 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 		aiLoopTicks = aiWanderTicks = aiPackageTicks = 0;
 		aiFrames = aiPeople = 0;
 		for (auto& t : aiPartTicks)
+			t = 0;
+		for (auto& t : combatPartTicks)
 			t = 0;
 		aiFineFrames = aiFighting = 0;
 	}

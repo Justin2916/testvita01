@@ -171,3 +171,9 @@
 [   39600] benchmark: 40: 37.8 fps, 1% low 21 fps, middle frame 25.1 ms, 3 pauses over 0.1 s, 92 s timed; route walked 100%, held up 0, skipped 0
 [   39650] benchmark: 30: 29.6 fps, 1% low 20 fps, average frame 33.8 ms, 2 pauses over 0.1 s, 88 s timed; route walked 81%, held up 3, skipped 1 (NOT LIKE FOR LIKE: compare with care)
 [   39700] benchmark: load-elsewhere: 33.0 fps, 1% low 12 fps, middle frame 27.0 ms, 5 pauses over 0.1 s, 15 s timed, load 6.2 s
+[   96000] profile draw: wait 0.01 sky 0.12 cull 0.39 opaque 2.23 distant 0.88 layers 0.82 actors 6.60 blend 1.03 extras 0.09 hud 1.25 bottom 0.00 map 0.00 ms, ui draws top 203 bottom 0, calls disp 0 rays 120 floors 316 steps 17 objects 62, replay 0/0, rays past a cell 96
+[   96100] ai: 1200 would attack on sight; 960 of them couldn't fight the player there, no line of sight traced (80%)
+[   96100] ai combat parts a frame (the same frames): can it fight there 0.21, fleeing 0.05, lines of sight 0.80, chasing 1.10, combat moves 0.30, the rest 0.40
+[   96100] fightcheck: 400 side checks made from every loaded actor as well, 0 disagreed
+[   96100] fightcheck: 900 rays that passed a cell by walked through it as well, 0 disagreed
+[   96200] world: ordinator falls from 2048 (floor -95) at 31000 -82000 in "Vivec, Foreign Quarter" (3, -10)

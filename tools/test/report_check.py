@@ -30,6 +30,9 @@ EXPECTED = [
     "always-on checks % of frame time (mean)", "fps in fights (mean)", "fps outside fights (mean)", "notes taken",
     "settings changed", "benchmark 40: fps", "benchmark 40: low", "benchmark load-elsewhere: pauses",
     "benchmark 40: route walked %", "conditions: benchmark settings", "benchmark 40: like for like", "benchmark 30: like for like", "benchmark 30: skipped",
+    # (#40's)
+    "sight rays a frame (mean)", "sight rays past a cell a frame (mean)", "attack on sight: no line of sight needed %",
+    "ai combat: lines of sight ms a frame", "ai combat: chasing ms a frame", "actors falling over 200 units",
 ]
 # (each #37 line the report reads, as the game's source words it)
 FORMATS = {
@@ -61,6 +64,16 @@ FORMATS = {
     "; route walked %d%%, held up %d, skipped %d%s%s": "source/testdrive/benchmark.cpp",
     "view %d%%, detail %d%%, people %d%%, movement %d, far detail %d, full view": "source/testdrive/benchmark.cpp",
     " (NOT LIKE FOR LIKE: compare with care)": "source/testdrive/benchmark.cpp",
+    # (#40's)
+    "objects %d, replay %d/%d, rays past a cell %d": "source/engine.cpp",
+    "ai: %u would attack on sight; %u of them couldn't fight the player there, no line of sight traced (%.0f%%)":
+        "source/mwmechanics/combat.cpp",
+    "ai combat parts a frame (the same frames): can it fight there %.2f, fleeing %.2f, lines of sight %.2f, ":
+        "source/mwmechanics/combat.cpp",
+    "\"chasing %.2f, combat moves %.2f, the rest %.2f\"": "source/mwmechanics/combat.cpp",
+    "fightcheck: %u side checks made from every loaded actor as well, %u disagreed": "source/mwmechanics/combat.cpp",
+    "fightcheck: %u rays that passed a cell by walked through it as well, %u disagreed": "source/mwmechanics/combat.cpp",
+    "world: %s falls from %.0f (floor %.0f) at %.0f %.0f in \\\"%s\\\"%s": "source/mwphysics/movementsolver.cpp",
 }
 
 

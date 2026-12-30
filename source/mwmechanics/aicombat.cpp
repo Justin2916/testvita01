@@ -9,6 +9,7 @@
 #include <unordered_map>
 
 #include "components/debug/debuglog.hpp"
+#include "platform/sys.hpp"
 #include "mwmechanics/canfight.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/combathelpers.hpp"
@@ -149,6 +150,20 @@ static void blowNote(World& w, int ri, const Object* wpn, int how, float dist, f
 	}
 }
 
+// (#40: a part of a fight's time, timed while it lasts in the frames the AI's parts are timed: combatPartTicks)
+struct CombatPartTimer
+{
+	u64* into;
+	u64 from;
+	CombatPartTimer(bool on, u64& ticks) : into(on ? &ticks : nullptr), from(on ? sysTick() : 0) {}
+	CombatPartTimer(const CombatPartTimer&) = delete;           // (made in place: counted once)
+	~CombatPartTimer()
+	{
+		if (into)
+			*into += sysTick() - from;
+	}
+};
+
 void Session::npcCombat(int ri, float dt)
 {
 	Ref& r = w.refs[ri];
@@ -156,10 +171,19 @@ void Session::npcCombat(int ri, float dt)
 	const Object* wpn = w.game.object(r.weapon);
 	float dx = w.player.feet[0] - r.pos[0], dy = w.player.feet[1] - r.pos[1];
 	float dist = sqrtf(dx * dx + dy * dy);
+	auto timed = [&](int part) { return CombatPartTimer(combatTimed, combatPartTicks[part]); };
+	auto sight = [&](const float* from, const float* to) {
+		CombatPartTimer t = timed(CPART_SIGHT);
+		return w.lineOfSight(from, to);
+	};
 	// (#36) A creature that can't fight the player where the player is (in the water, out of its reach: mwmechanics/
 	// canfight.hpp): it backs off if it or the player has swung at the other in this fight, else gives it up (OpenMW's
 	// AiCombat::attack: hitAttemptMatchesTarget either way, ActionFlee)
-	const bool canFight = creatureCanFight(w, ri);
+	bool canFight;
+	{
+		CombatPartTimer t = timed(CPART_CANFIGHT);
+		canFight = creatureCanFight(w, ri);
+	}
 	// (#37: not one that only swims: it gives up, as before #36. Backing off, its flee ran it up out of the water and
 	// onto the shore: nothing here keeps a fish in the water but its own way of moving)
 	const bool onlySwims = def.creature && creatureMovesOnlyBy(creatureMoveFlags(def.afloat), 0x10u);
@@ -215,6 +239,7 @@ void Session::npcCombat(int ri, float dt)
 	}
 	if (r.fleeing)
 	{
+		CombatPartTimer fleeTime = timed(CPART_FLEE);
 		// OpenMW's AiCombat::updateFleeing: it stands until the foe, in sight, comes within the reach of the foe's
 		// weapon (any distance for a bow or a throwing weapon), then runs to a path grid point picked at random among
 		// those its nearest one leads to in that cell (none: away from the foe for 1 s), and stands again there or
@@ -327,7 +352,7 @@ void Session::npcCombat(int ri, float dt)
 	if (!attacking && r.castTimer <= 0.0f && (!def.combatSpells.empty() || !def.spells.empty()))   // (a summon among its spells)
 	{
 		r.castTimer = 3.0f + frand() * 3.0f;
-		if (w.lineOfSight(eyeA, eyeB))
+		if (sight(eyeA, eyeB))
 			npcCastSpell(ri);
 		attacking = r.hitAt >= 0.0f;
 	}
@@ -336,7 +361,7 @@ void Session::npcCombat(int ri, float dt)
 	bool see = true;
 	// (OpenMW's getHitContact wants line of sight for a blow too: none through a gate or a wall)
 	if (!attacking && (ranged || dist <= keep))
-		see = w.lineOfSight(eyeA, eyeB);
+		see = sight(eyeA, eyeB);
 	// in reach only on about the same level (a player on the platform above can't be struck from below:
 	// that's a chase, which stands still when it gets nowhere, not an idle that flips back each frame)
 	// (one that flies or swims is in reach only within its reach up or down too, as OpenMW measures it to the target's
@@ -352,7 +377,10 @@ void Session::npcCombat(int ri, float dt)
 		r.backingUp = false;
 		r.approach = true;                 // (out of range: the next time in range it walks on to 64 again)
 		float was[2] = { r.pos[0], r.pos[1] };
-		npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+		{
+			CombatPartTimer t = timed(CPART_CHASE);
+			npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+		}
 		float moved = hypotf(r.pos[0] - was[0], r.pos[1] - was[1]);
 		// progress: how far it really got each second (sliding to and fro against a door or a wall, or the
 		// player walking up to it, doesn't count)
@@ -406,7 +434,10 @@ void Session::npcCombat(int ri, float dt)
 		{
 			r.sideStep = 0;
 			r.backingUp = false;
-			npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+			{
+				CombatPartTimer t = timed(CPART_CHASE);
+				npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+			}
 			// (mid-blow: the legs run under the swing)
 			if (attacking && a && a->mode == ANIM_ONCE)
 			{
@@ -418,7 +449,8 @@ void Session::npcCombat(int ri, float dt)
 				&& !actorPlay(*set, *a, stanceGroup(*set, *a, "RunForward", wpn).c_str(), ANIM_LOOP))
 				actorPlay(*set, *a, "WalkForward", ANIM_LOOP);
 		}
-		else if (!combatMove(ri, *cell, dist, diff, ranged, playerWeapon(), dt) && a && (a->mode == ANIM_LOOP || a->mode == ANIM_IDLE))
+		else if (![&] { CombatPartTimer t = timed(CPART_MOVES); return combatMove(ri, *cell, dist, diff, ranged, playerWeapon(), dt); }()
+			&& a && (a->mode == ANIM_LOOP || a->mode == ANIM_IDLE))
 		{
 			// ready to strike: the weapon's stance (its idles otherwise, left to run on)
 			std::string idle = stanceGroup(*set, *a, "Idle", wpn);

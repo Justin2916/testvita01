@@ -101,6 +101,9 @@ def report(path):
     # that split a session into its parts, the benchmark's passes, the clipping check's rounds)
     launch, switches, vita_on, measure_pct, marks, bench, clip_rounds, fps_t = None, None, None, [], [], [], 0, []
     bench_settings = None
+    # (#40's: sight-line ray tests a frame and those that passed a cell by; the attack on sight's shortcut before its line
+    # of sight; the fightcheck's side and ray comparisons; the combat part's parts; actors' falls and where)
+    rays, rays_past, sight_skip, fight_more, combat_parts, falls = [], [], [0, 0], [0, 0, 0, 0], defaultdict(list), []
     for ln in lines:
         m = re.match(r"\[\s*(\d+)\] (.*)", ln)
         if not m:
@@ -146,11 +149,27 @@ def report(path):
                     fight[i] += int(mm[i + 1])
         if s.startswith("fightcheck: "):
             mm = re.search(r"fightcheck: (\d+) shortcuts worked out in full as well, (\d+) disagreed", s)
+            m2 = re.search(r"fightcheck: (\d+) side checks made from every loaded actor as well, (\d+) disagreed", s)
+            m3 = re.search(r"fightcheck: (\d+) rays that passed a cell by walked through it as well, (\d+) disagreed", s)
             if mm:
                 fight_check[0] += int(mm[1])
                 fight_check[1] += int(mm[2])
+            elif m2 or m3:
+                k = 0 if m2 else 2
+                fight_more[k] += int((m2 or m3)[1])
+                fight_more[k + 1] += int((m2 or m3)[2])
             elif "DISAGREE" in s:
                 fight_disagree.append(s)
+        if s.startswith("ai: ") and " would attack on sight; " in s:
+            mm = re.search(r"ai: (\d+) would attack on sight; (\d+) of them", s)
+            if mm:
+                sight_skip[0] += int(mm[1])
+                sight_skip[1] += int(mm[2])
+        if s.startswith("ai combat parts a frame"):
+            for k, v in re.findall(r"([a-z ]+?) ([\d.]+)(?:,|$)", s.split("):", 1)[-1]):
+                combat_parts[k.strip()].append(float(v))
+        if s.startswith("world: ") and " falls from " in s:
+            falls.append(s[len("world: "):])
         if s.startswith("diagnostic: the attack on sight's shortcut checked"):
             fight_check_on = True
         if s.startswith("viewmodel: the first build after the load"):
@@ -328,6 +347,12 @@ def report(path):
                 for k, v in re.findall(r"(\w+) ([\d.]+)", mm[2]):
                     upd[k].append(float(v))
         elif s.startswith("profile draw:"):
+            mm = re.search(r"calls disp \d+ rays (\d+)", s)
+            if mm:
+                rays.append(int(mm[1]))
+            mm = re.search(r"rays past a cell (\d+)", s)
+            if mm:
+                rays_past.append(int(mm[1]))
             parts = dict((k, float(v)) for k, v in re.findall(r"(\w+) ([\d.]+)", s.split(" ms,")[0][len("profile draw:"):]))
             if sum(parts.values()) < 200:
                 for k, v in parts.items():
@@ -559,7 +584,21 @@ def report(path):
         out.append("attack on sight: missing (before #34)")
     if fight_check_on:
         out.append(f"fightcheck on: {fight_check[0]} shortcuts worked out in full as well, {fight_check[1]} disagreed"
+                   + (f"; {fight_more[0]} side checks from every loaded actor, {fight_more[1]} disagreed; {fight_more[2]} rays "
+                      f"past a cell walked all the same, {fight_more[3]} disagreed" if fight_more[0] or fight_more[2] else "")
                    + "".join("\n  " + d for d in fight_disagree[:5]))
+    # (#40's)
+    if rays:
+        out.append(f"sight-line ray tests a frame: {summary(rays, '', 0)}"
+                   + (f"; past a cell, no triangle looked at: {summary(rays_past, '', 0)}" if rays_past
+                      else " (the cells passed by: missing, before #40)"))
+    if sight_skip[0]:
+        out.append(f"attack on sight, once aware: {sight_skip[0]} would attack; {sight_skip[1]} of them couldn't fight the "
+                   f"player there, no line of sight traced ({100 * sight_skip[1] / sight_skip[0]:.0f}%)")
+    if combat_parts:
+        out.append("ai combat parts ms a frame: " + ", ".join(f"{k} {st.mean(v):.2f}" for k, v in combat_parts.items()))
+    if falls:
+        out.append(f"actors falling over 200 units: {len(falls)}" + "".join("\n  " + f for f in falls[:8]))
     for i, ff in enumerate(first_frames):
         out.append(f"first frame after load {i + 1}: " + ("not a slow frame" if ff is None else
                    f"{ff[0]:.0f} ms" + (f" (the arms {ff[1]:.0f} of it)" if ff[1] is not None else "")))
@@ -763,6 +802,15 @@ def report(path):
         "heap used MB (max)": round(max(heap)) if heap else None,
         "biggest free block MB (min)": round(min(h[2] for h in heap_lines) / 1024) if heap_lines else None,
         "linear free MB (min)": round(min(linfree)) if linfree else None,
+        # (#40's)
+        "sight rays a frame (mean)": round(st.mean(rays)) if rays else None,
+        "sight rays past a cell a frame (mean)": round(st.mean(rays_past)) if rays_past else None,
+        "attack on sight: no line of sight needed %": round(100 * sight_skip[1] / sight_skip[0]) if sight_skip[0] else None,
+        "ai combat: lines of sight ms a frame": round(st.mean(combat_parts["lines of sight"]), 2)
+        if combat_parts["lines of sight"] else None,
+        "ai combat: chasing ms a frame": round(st.mean(combat_parts["chasing"]), 2) if combat_parts["chasing"] else None,
+        "fightcheck: side and ray disagreements": fight_more[1] + fight_more[3] if fight_more[0] or fight_more[2] else None,
+        "actors falling over 200 units": len(falls) if launch else None,
     }
     return "\n".join(out)
 

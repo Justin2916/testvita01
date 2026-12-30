@@ -629,8 +629,14 @@ void Session::actorGravity(float dt)
 			r.falling = true;
 			r.fallVz = 0.0f;
 			r.fallTop = r.pos[2];
+			// (#40: where, as well: a second ordinator by the Vivec bridge fell, and where from wasn't told)
 			if (r.pos[2] - best > 200.0f)
-				logf("world: %s falls from %.0f (floor %.0f)", r.id.c_str(), r.pos[2], best);
+			{
+				const LevelCell* c = r.cell >= 0 && r.cell < (int)w.cells.size() ? &w.cells[r.cell] : nullptr;
+				logf("world: %s falls from %.0f (floor %.0f) at %.0f %.0f in \"%s\"%s", r.id.c_str(), r.pos[2], best, r.pos[0],
+					r.pos[1], c ? c->name.c_str() : "?", c && !c->interior ? (" (" + std::to_string(c->gx) + ", "
+					+ std::to_string(c->gy) + ")").c_str() : "");
+			}
 		}
 		r.fallVz = fmaxf(r.fallVz - kActorGravity * dt, -3000.0f);
 		float z = r.pos[2] + r.fallVz * dt;

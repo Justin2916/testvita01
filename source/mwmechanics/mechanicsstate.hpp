@@ -20,6 +20,12 @@ struct MechanicsState
 	// frame is added (makeHostile, the only way into one); the list's own tests are made on each as before
 	std::vector<int> fightingNow;
 	u32 fightingNowFrame = ~0u, fightingNowLists = ~0u;
+	// (#40) Where a fight's time goes (Session::npcCombat), timed in the frames the AI's parts are (one in eight) and told
+	// with their line: whether it can fight the player there, fleeing, lines of sight, chasing and closing in, its combat
+	// moves; the rest of the combat part is the rest (facing, potions, spells, the blow)
+	enum { CPART_CANFIGHT, CPART_FLEE, CPART_SIGHT, CPART_CHASE, CPART_MOVES, CPART_COUNT };
+	u64 combatPartTicks[CPART_COUNT] = {};
+	bool combatTimed = false;
 	float attackCharge = -1.0f;       // 0..1 while X is held, -1 idle
 
 	int swingCount = 0, castCount = 0;   // blows let go and spells cast (the tests count them)
