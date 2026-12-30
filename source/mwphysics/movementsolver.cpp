@@ -94,6 +94,9 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 	g_profCalls[PCALL_STEPS]++;
 	Ref& r = w.refs[ri];
 	float body[3] = { r.pos[0] + dirX * step, r.pos[1] + dirY * step, r.pos[2] + 70.0f };
+	// (#39) the way it was asked to go, whether it gets there or not: its walk's pace (actorAdvance)
+	if (Actor* a = w.actorOf(ri))
+		a->wantDist += step;
 	// Another person's or creature's body is in the way (OpenMW's actors collide with each other: an actor's collision
 	// mask holds CollisionType_Actor while its collision is on). Without it a pack of wolves under a levitating player
 	// stood in one spot, five in one body, and bit as one. A step into one slides round it: never closer than the two

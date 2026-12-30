@@ -36,6 +36,14 @@ STEPS = {
     "guar-under-water-back-out": (1, "a guar left under the water walks back out"),
     "swims-and-walks-into-deep-water": (1, "a creature that swims and walks goes into deep water"),
 }
+# (#39) a run cycle's pace after 2 s: wanted rate, a word on why
+PACES = {
+    "pace-running": (1.0, "running as fast as its cycle: full pace"),
+    "pace-held-up": (1.0, "held up while it runs (a racer against the player): full pace, as OpenMW"),
+    "pace-diving": (1.0, "diving straight down (a racer's dive): full pace"),
+    "pace-standing": (0.5, "nothing asked and nothing moved: the slowest, as before"),
+    "pace-slow-crawl": (0.5, "a slow crawl: its cycle slowed to match, as before"),
+}
 
 
 def main():
@@ -68,6 +76,8 @@ def main():
             got[parts[0]] = (float(parts[1]), int(parts[2]))
         if len(parts) == 3 and parts[0] in STEPS:
             moved[parts[0]] = int(parts[1])
+        if len(parts) == 3 and parts[0] == "pace":
+            moved[parts[1]] = float(parts[2])
     bad = 0
     for name, (z, falling, why) in WANT.items():
         g = got.get(name)
@@ -78,6 +88,10 @@ def main():
         ok = moved.get(name) == want
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}: {why}" + ("" if ok else f" (moved: {moved.get(name)})"))
+    for name, (want, why) in PACES.items():
+        ok = moved.get(name) is not None and abs(moved[name] - want) < 0.06
+        bad += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: {why}" + ("" if ok else f" (rate {moved.get(name)})"))
     log = [ln for ln in p.stderr.splitlines() + p.stdout.splitlines() if "world:" in ln]
     for ln in log[:8]:
         print("   ", ln.strip())

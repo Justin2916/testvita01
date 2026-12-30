@@ -988,19 +988,28 @@ void actorAdvance(ActorSet& set, Actor& a, float dt)
 		// multiplier: any cycle whose root moves at all (over 1 a second, OpenMW's test). Over 20 only, the Kwama
 		// Forager's slow crawl (14 a second, the actor 20) played at its own pace: its wriggle lagged OpenMW's
 		float gs = a.group < (int)sk.groupSpeed.size() ? sk.groupSpeed[a.group] : 0.0f;
-		float x = a.place[3], y = a.place[7];
-		if (gs > 1.0f && dt > 0.0f && a.lastXY[0] < 1e8f)
+		float x = a.place[3], y = a.place[7], z = a.place[11];
+		const bool known = dt > 0.0f && a.lastXY[0] < 1e8f;
+		const float dx = x - a.lastXY[0], dy = y - a.lastXY[1], dz = z - a.lastZ;
+		a.moveSpeed = known ? sqrtf(dx * dx + dy * dy) / dt : 0.0f;
+		// (#39) The pace: how fast it went, climbs and dives too, or how fast the AI asked it to go when that is more (OpenMW
+		// paces a movement cycle by the speed the actor moves at, not by what it covered: held up against the player, a
+		// rock or the water's edge it runs on at its pace). A cliff racer diving at the player, or hovering against them
+		// to bite, covered little ground and flapped at half speed (#37's player: "cliff racers' animations played too
+		// slow sometimes")
+		a.pace = known ? fmaxf(sqrtf(dx * dx + dy * dy + dz * dz) / dt, a.wantDist / dt) : 0.0f;
+		a.wantDist = 0.0f;
+		if (gs > 1.0f && known)
 		{
-			float moved = sqrtf((x - a.lastXY[0]) * (x - a.lastXY[0]) + (y - a.lastXY[1]) * (y - a.lastXY[1])) / dt;
 			float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
-			float want = fmaxf(0.5f, fminf(1.8f, moved / (gs * scale)));
+			float want = fmaxf(0.5f, fminf(1.8f, a.pace / (gs * scale)));
 			a.rate += (want - a.rate) * fminf(1.0f, dt * 6.0f);
 		}
 		else
 			a.rate = 1.0f;
-		a.moveSpeed = dt > 0.0f && a.lastXY[0] < 1e8f ? sqrtf((x - a.lastXY[0]) * (x - a.lastXY[0]) + (y - a.lastXY[1]) * (y - a.lastXY[1])) / dt : 0.0f;
 		a.lastXY[0] = x;
 		a.lastXY[1] = y;
+		a.lastZ = z;
 		a.time += dt * a.rate;
 		const AnimGroup& g = sk.groups[a.group];
 		// A looping group with its own Loop Stop before Stop goes round from there back to Loop Start while loops are
@@ -1082,7 +1091,7 @@ void actorAdvance(ActorSet& set, Actor& a, float dt)
 		a.legFrames++;
 		float gs = a.legGroup < (int)sk.groupSpeed.size() ? sk.groupSpeed[a.legGroup] : 0.0f;
 		float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
-		float rate = gs > 1.0f ? fmaxf(0.5f, fminf(1.8f, a.moveSpeed / (gs * scale))) : 1.0f;
+		float rate = gs > 1.0f ? fmaxf(0.5f, fminf(1.8f, a.pace / (gs * scale))) : 1.0f;
 		a.legTime = a.legTime < legs->start || a.legTime > legs->stop ? legs->start : a.legTime + dt * rate;
 		if (a.legTime >= legs->stop)
 			a.legTime = legs->start + fmodf(a.legTime - legs->start, fmaxf(0.01f, legs->stop - legs->start));

@@ -161,6 +161,9 @@ struct Actor
 	float headPitch = 0.0f;           // and tilted (radians, up positive), after the turn
 	float rate = 1.0f;                 // animation speed: walk / run cycles follow how fast the actor moves
 	float lastXY[2] = { 1e9f, 1e9f };  // where it stood last frame
+	float lastZ = 0.0f;                // ... and how high (#39: a flier's climb and dive count toward its pace)
+	float wantDist = 0.0f;             // (#39) the way the AI asked it to go since it was last posed (Session::npcStep)
+	float pace = 0.0f;                 // (#39) the speed its walk / run cycle follows: moved or asked, the more
 	bool showWeapon = false;
 	bool torchOut = false;             // holds its torch out (night, out of a fight: World::actorTorchOut)
 	bool torchSprites = false;         // its torch's fire and smoke are particles now (Session::updateTorchFx): not its quads

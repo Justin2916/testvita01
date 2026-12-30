@@ -1206,7 +1206,10 @@ void World::update(float dt)
 					a.fallFor = 0.0f;
 			}
 			if (a.ref < 0 || !refs[a.ref].visible() || d2 >= reach * reach)
+			{
+				a.wantDist = 0.0f;           // (#39: the way asked of it while unposed isn't its pace when it comes near)
 				continue;
+			}
 			// (paralyzed, alive: it stands frozen mid-move, its animation's time held: OpenMW's skipAnim)
 			if (!refs[a.ref].dead && !refs[a.ref].effects.empty() && actorEffect(a.ref, 45) > 0.0f)
 				continue;

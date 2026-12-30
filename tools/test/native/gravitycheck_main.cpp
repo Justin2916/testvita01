@@ -198,5 +198,51 @@ int main()
 			printf("%s %d %.0f\n", st.name, fabsf(r.pos[0] - x0) > 50.0f ? 1 : 0, r.pos[2]);
 		}
 	}
+	// 8. (#39) The walk / run / fly cycle's pace (mwrender/animation.cpp actorAdvance): a cycle whose root goes 300 a second,
+	// posed every other frame at 30 fps; "pace <case> <rate>" after 2 s
+	{
+		struct Pace { const char* name; float asked, xy, z; };
+		const Pace paces[] = {
+			{ "pace-running", 300, 300, 0 },           // goes as fast as its cycle: 1
+			{ "pace-held-up", 300, 0, 0 },             // asked to go, held against something: its pace, 1 (was half)
+			{ "pace-diving", 0, 0, -300 },             // straight down at 300 (a racer's dive): 1 (was half)
+			{ "pace-standing", 0, 0, 0 },              // nothing asked, nothing moved: the slowest, half, as before
+			{ "pace-slow-crawl", 150, 150, 0 },        // a slow crawl: half, as before (the Kwama Forager's)
+		};
+		for (const Pace& pc : paces)
+		{
+			ActorSet set;
+			set.skeletons.resize(1);
+			Skeleton& sk = set.skeletons[0];
+			SkelBone b = {};
+			strcpy(b.name, "Bip01");
+			b.parent = -1;
+			b.rest[0] = b.rest[5] = b.rest[10] = 1.0f;
+			sk.bones.push_back(b);
+			sk.trackOfBone.push_back(-1);
+			AnimGroup g = {};
+			strncpy(g.name, "RunForward", sizeof(g.name));
+			g.start = 0.0f, g.loopStart = 0.0f, g.loopStop = 1.0f, g.stop = 1.0f;
+			sk.groups.push_back(g);
+			sk.groupSpeed.push_back(300.0f);
+			set.actors.resize(1);
+			Actor& a = set.actors[0];
+			a.skeleton = 0;
+			a.group = 0;
+			a.mode = ANIM_LOOP;
+			a.loopsLeft = -1;
+			a.place[0] = a.place[5] = a.place[10] = 1.0f;
+			const float dt = 1.0f / 30.0f;
+			for (int f = 0; f < 60; f++)
+			{
+				a.place[3] += pc.xy * dt;
+				a.place[11] += pc.z * dt;
+				a.wantDist += pc.asked * dt;
+				if (f % 2 == 1)
+					actorAdvance(set, a, 2.0f * dt);
+			}
+			printf("pace %s %.2f\n", pc.name, a.rate);
+		}
+	}
 	return 0;
 }
