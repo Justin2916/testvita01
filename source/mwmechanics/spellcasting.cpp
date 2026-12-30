@@ -17,6 +17,8 @@
 #include "components/debug/debuglog.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/magichelpers.hpp"
+#include "components/debug/measure.hpp"
+#include "testdrive/benchmark.hpp"
 
 static const char* kSchoolName[6] = { "alteration", "conjuration", "destruction", "illusion", "mysticism", "restoration" };
 static const float kTargetRange = 3000.0f;
@@ -117,6 +119,7 @@ void Session::castSpell()
 // the next cast waits a moment anyway
 void Session::beginCast(const SpellDef& sp, int school, bool animate)
 {
+	benchmarkNoteCast(w.stats.selectedSpell);      // (#38: a route being recorded keeps it; nothing otherwise)
 	playSound(-1, spellSound(sp, 0));
 	{
 		// The cast's visual is modelled around the caster's feet, its flames up the arms (OpenMW attaches it to the
@@ -152,7 +155,12 @@ void Session::finishCast()
 	castPending = false;
 	const SpellDef sp = castDef;
 	int school = castSchool;
-	if (rand() % 100 >= castChance(sp))
+	// (#38: under the benchmark a cast the player made while recording lands: a failed roll would walk another route. The
+	// die is rolled all the same, so the dice after it are as they'd be)
+	const bool failed = rand() % 100 >= castChance(sp);
+	if (failed && g_benchmarkGuard)
+		logf("benchmark: a cast of %s would have failed its roll: it lands, as the recorded one did", sp.id.c_str());
+	if (failed && !g_benchmarkGuard)
 	{
 		static const char* failure[6] = { "Spell Failure Alteration", "Spell Failure Conjuration",
 			"Spell Failure Destruction", "Spell Failure Illusion", "Spell Failure Mysticism", "Spell Failure Restoration" };

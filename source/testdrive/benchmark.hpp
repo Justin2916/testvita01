@@ -32,7 +32,9 @@ int benchmarkRoutePoints();
 // Recording, in play
 bool benchmarkRecording();
 void benchmarkRecordToggle(Session& s);
-void benchmarkRecordTick(Session& s);           // each frame (nothing unless recording)
+void benchmarkRecordTick(Session& s);
+// The player's cast as it begins (Session::beginCast): kept with the route while recording, as the Magic screen's choice
+void benchmarkNoteCast(const std::string& what);           // each frame (nothing unless recording)
 
 // The run: the copy made and the guard on (the path to load; "" and nothing changed when it can't), the steps
 std::string benchmarkBegin();

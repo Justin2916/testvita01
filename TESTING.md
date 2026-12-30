@@ -74,7 +74,9 @@ begins is best: there's no extra loading screen before the first pass, and the w
 the one you walked through.
 
 The route and the chosen save are kept in `ux0:data/vitawind/benchmark/` for later builds. The recording keeps your pace
-and where you looked, four times a second, stops included; time spent in menus and message boxes isn't kept. A route
+and where you looked, four times a second, stops included; time spent in menus and message boxes isn't kept. It also
+keeps the spells and magic items you cast (a Levitate staff, for example), which the replay casts at the same moment,
+and when you were levitating. A route
 recorded before this change has no timing: it still plays, at a run, but recording it again is better.
 
 **Run it:** from the title, choose Options, then Testing, then **Run the benchmark**. Don't touch anything until the
@@ -83,8 +85,10 @@ going to sleep or dimming its screen while it runs (only then). It plays:
 
 1. the route at a limit of 40 fps;
 2. the route at 30;
-3. a reload of the same save, timed;
-4. a load far along the route, timed.
+3. a reload of the same save, then 15 s standing still at the route's start, timed;
+4. a jump to the place on the route that's hardest to load (often an interior), then 15 s standing still, timed.
+
+A line at the top of the screen says which part is playing ("Benchmark 3 of 4: reload test, standing 15 s").
 
 (The always-on checks' cost was measured at 0.12% of the frame time in the first full run, so the pass without them is
 no longer part of every run.)
@@ -98,7 +102,8 @@ the save list or `settings.txt`: the log says so if anything tried. Your next st
 
 **The results** are on the results screen, in the log (`benchmark:` lines) and in `benchmark/results-<launch>.txt`.
 Pack logs takes them, with the recorded route. Your character replays your walk: where you were at each moment, looking
-where you looked, standing where you stood, through the doors and teleports you took. If something holds it up (a closed
+where you looked, standing where you stood, through the doors and teleports you took, casting what you cast (it always
+lands in the benchmark, so a failed roll can't change the route) and levitating where you levitated. If something holds it up (a closed
 door, someone in the way) and it falls behind, it jumps once, then moves on to where the route has got to, which counts
 as skipped.
 

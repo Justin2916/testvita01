@@ -35,7 +35,19 @@ struct RoutePoint
 	// (#38 fix) when, seconds from the recording's start (the time in menus and message boxes left out), and the view's
 	// pitch: a route recorded with them is replayed at the player's own pace and view. -1: an older route (points only)
 	float t = -1.0f, pitch = 0.0f;
+	// (#38 fix) the levitation's magnitude at that moment (0: on foot): the user's route levitated from the Vivec temple
+	// onto Baar Dau with an enchanted staff, and the replay, which cast nothing, stayed below and fell behind
+	float lev = 0.0f;
 };
+
+// A spell or a magic item the player cast while recording, at its moment ("cast <t> <what>" lines: what is the Magic
+// screen's choice, a spell's id or "item:" and the item's): the replay casts it then, as the player did
+struct RouteCast
+{
+	float t = 0.0f;
+	std::string what;
+};
+static std::vector<RouteCast> s_routeCasts;
 
 static std::string encoded(const std::string& s)
 {
@@ -56,13 +68,24 @@ static std::vector<RoutePoint> readRoute()
 	FILE* f = fopen(kRoute, "r");
 	if (!f)
 		return out;
+	s_routeCasts.clear();
 	char line[256], kind[8], where[8], cell[160];
 	while (fgets(line, sizeof(line), f))
 	{
 		RoutePoint p;
 		cell[0] = 0;
-		const int n = sscanf(line, "%7s %f %f %f %f %7s %159s %f %f", kind, &p.pos[0], &p.pos[1], &p.pos[2], &p.yaw, where, cell,
-			&p.t, &p.pitch);
+		if (strncmp(line, "cast ", 5) == 0)
+		{
+			RouteCast c;
+			if (sscanf(line, "cast %f %159s", &c.t, cell) == 2)
+			{
+				c.what = decoded(cell);
+				s_routeCasts.push_back(c);
+			}
+			continue;
+		}
+		const int n = sscanf(line, "%7s %f %f %f %f %7s %159s %f %f %f", kind, &p.pos[0], &p.pos[1], &p.pos[2], &p.yaw, where, cell,
+			&p.t, &p.pitch, &p.lev);
 		if (n < 4)
 			continue;
 		p.jump = strcmp(kind, "walk") != 0;
@@ -109,6 +132,7 @@ int benchmarkRoutePoints()
 // ---- recording
 static bool s_recording = false;
 static std::vector<RoutePoint> s_rec;
+static std::vector<RouteCast> s_recCasts;
 static float s_recClock = 0.0f, s_recTime = 0.0f, s_lastFeet[3] = {};
 static int s_lastCell = -1;
 
@@ -123,6 +147,7 @@ static RoutePoint here(Session& s, bool jump)
 	p.yaw = w.player.yaw;
 	p.pitch = w.player.pitch;
 	p.t = s_recTime;
+	p.lev = w.player.levitate;
 	p.interior = w.current >= 0 && w.cells[w.current].interior;
 	if (p.interior)
 		p.cell = w.cells[w.current].name.str();
@@ -134,6 +159,7 @@ void benchmarkRecordToggle(Session& s)
 	if (!s_recording)
 	{
 		s_rec.clear();
+		s_recCasts.clear();
 		s_recTime = 0.0f;
 		s_rec.push_back(here(s, true));          // (where it starts: the run goes there first if the save isn't there)
 		memcpy(s_lastFeet, s.w.player.feet, sizeof(s_lastFeet));
@@ -150,12 +176,22 @@ void benchmarkRecordToggle(Session& s)
 	if (FILE* f = fopen(kRoute, "w"))
 	{
 		for (const RoutePoint& p : s_rec)
-			fprintf(f, "%s %.0f %.0f %.0f %.3f %s %s %.2f %.3f\n", p.jump ? "jump" : "walk", p.pos[0], p.pos[1], p.pos[2], p.yaw,
-				p.interior ? "in" : "out", p.interior ? encoded(p.cell).c_str() : "-", p.t, p.pitch);
+			fprintf(f, "%s %.0f %.0f %.0f %.3f %s %s %.2f %.3f %.0f\n", p.jump ? "jump" : "walk", p.pos[0], p.pos[1], p.pos[2], p.yaw,
+				p.interior ? "in" : "out", p.interior ? encoded(p.cell).c_str() : "-", p.t, p.pitch, p.lev);
+		for (const RouteCast& c : s_recCasts)
+			fprintf(f, "cast %.2f %s\n", c.t, encoded(c.what).c_str());
 		fclose(f);
 	}
-	logf("benchmark: route recorded, %d points (%s)", (int)s_rec.size(), kRoute);
+	logf("benchmark: route recorded, %d points and %d casts (%s)", (int)s_rec.size(), (int)s_recCasts.size(), kRoute);
 	s.notify("Route recorded: " + std::to_string(s_rec.size()) + " points.");
+}
+
+void benchmarkNoteCast(const std::string& what)
+{
+	if (!s_recording || what.empty())
+		return;
+	s_recCasts.push_back({ s_recTime, what });
+	logf("benchmark: route: a cast of %s at %.1f s", what.c_str(), s_recTime);
 }
 
 void benchmarkRecordTick(Session& s)
@@ -270,6 +306,8 @@ std::string benchmarkBegin()
 	return kCopy;
 }
 
+static int s_partsTotal = 0;           // (the passes, for the on-screen "Benchmark 2 of 4" line)
+
 void benchmarkSteps(ScriptedSteps& out)
 {
 	out.lines.clear();
@@ -313,6 +351,9 @@ void benchmarkSteps(ScriptedSteps& out)
 	step(15.0f, "BENCH:wait");
 	step(0.1f, "BENCH:end");
 	step(1.0f, "BENCH:done");
+	s_partsTotal = 0;
+	for (const std::string& l : out.lines)
+		s_partsTotal += l.find("BENCH:pass:") != std::string::npos;
 }
 
 // The benchmark's own picture: Very high (300 / 300 / 300, Smoothest), Far detail off, the full view, at this limit. In
@@ -477,9 +518,55 @@ static void steerTimed(Session& s, PlayerInput& in, float dt)
 			memcpy(s_stuckAt, s_route[i].pos, sizeof(s_stuckAt));
 			return;
 		}
+	// a cast whose moment came: the same choice on the Magic screen, cast as the player cast it (its magicka or charge
+	// paid, its animation played; it lands for sure under the benchmark: Session::finishCast)
+	for (const RouteCast& c : s_routeCasts)
+		if (c.t > before && c.t <= s_replayT)
+		{
+			logf("benchmark: casting %s, as the route did at %.1f s", c.what.c_str(), c.t);
+			s.w.stats.selectedSpell = c.what;
+			s.castSpell();
+		}
 	float now[3], ahead[3], yaw, pitch, y2, p2;
 	s_leg = routeAt(s_replayT, now, yaw, pitch) + 1;
 	routeAt(s_replayT + 0.3f, ahead, y2, p2);
+	// Levitating where the player levitated. A cast above gives it; when that didn't (a potion, a scroll read in a menu,
+	// a route recorded without its casts), a second after the moment the levitation is given as the player had it, for as
+	// long as the route has it, and said in the log once
+	{
+		const RoutePoint& here = s_route[s_leg - 1];
+		World& w = s.w;
+		static float without = 0.0f;
+		static bool said = false;
+		float ours = 0.0f;
+		for (ActiveEffect& e : w.effects)
+			if (e.effect == 10 && e.source == "benchmark")
+				ours += e.magnitude;
+		if (here.lev > 0.0f && w.effectTotal(10) - ours <= 0.0f)
+		{
+			without += dt;
+			if (without > 1.0f)
+			{
+				bool found = false;
+				for (ActiveEffect& e : w.effects)
+					if (e.effect == 10 && e.source == "benchmark")
+						e.remaining = 0.5f, e.magnitude = here.lev, found = true;
+				if (!found)
+				{
+					ActiveEffect a = {};
+					a.effect = 10, a.attribute = a.skill = -1;
+					a.magnitude = here.lev, a.remaining = 0.5f;
+					a.source = "benchmark";
+					w.effects.push_back(a);
+				}
+				if (!said)
+					logf("benchmark: the route levitates here (%.0f) and the replay didn't: given it", here.lev);
+				said = true;
+			}
+		}
+		else
+			without = 0.0f;
+	}
 	// the view as the player had it, eased toward it (a frame's step at most a quarter of the way, so a teleport's or a
 	// load's jump in the view is turned, not snapped)
 	const float want = unwrapNear(yaw, p.yaw);
@@ -498,8 +585,17 @@ static void steerTimed(Session& s, PlayerInput& in, float dt)
 		fwd = side = 0.0f;
 	in.moveY = fwd;
 	in.moveX = side;
-	// fallen behind where the player was, and no headway for 2.5 s: a jump first; still: there (counted as skipped)
-	const float behind = hypotf(now[0] - p.feet[0], now[1] - p.feet[1]);
+	// levitating: up or down (the jump and sneak buttons, as the player rises and sinks) to be at the height the player was
+	if (p.levitate > 0.0f)
+	{
+		const float dz = ahead[2] - p.feet[2] - (in.moveY * sinf(p.pitch) * p.flySpeed * 0.3f);
+		in.up = dz > 40.0f;
+		in.down = dz < -40.0f;
+	}
+	// fallen behind where the player was (the height counts past a flight of stairs: below the player's levitation on
+	// the ground is behind), and no headway for 2.5 s: a jump first; still: there (counted as skipped)
+	const float rise = fmaxf(0.0f, fabsf(now[2] - p.feet[2]) - 150.0f);
+	const float behind = sqrtf((now[0] - p.feet[0]) * (now[0] - p.feet[0]) + (now[1] - p.feet[1]) * (now[1] - p.feet[1]) + rise * rise);
 	s_stuckClock += dt;
 	if (s_stuckClock >= 2.5f)
 	{
@@ -736,6 +832,13 @@ std::optional<bool> benchmarkOp(Session& s, const std::vector<std::string>& a)
 		logf("mark: benchmark pass %s (limit %d%s)%s", p.name.c_str(), p.fps, p.quiet ? ", the always-on checks off" : "",
 			p.loadMs >= 0 ? (", its load took " + std::to_string(p.loadMs) + " ms").c_str() : "");
 		s_passes.push_back(p);
+		// (#38 fix: said on screen, which part this is: the user took the reload's 15 s standing still and the far load's
+		// jump into the temple for a fault. A notice, not a box: nothing stops for it)
+		const std::string what = p.name == "reload" ? "reload test, standing 15 s"
+			: p.name == "load-elsewhere" ? "far-load test, standing 15 s"
+			: "your route at " + std::to_string(p.fps) + " fps" + (p.quiet ? ", checks off" : "");
+		s.notify("Benchmark " + std::to_string(s_passes.size()) + " of " + std::to_string(std::max(s_partsTotal, (int)s_passes.size()))
+			+ ": " + what);
 		return true;
 	}
 	if (what == "wait")
