@@ -1378,7 +1378,9 @@ float angleDelta(float a, float b)
 
 void World::rebuildLoadedLists()
 {
-	loadedActors.clear();
+	// (an actor new to the list has to stand on a floor again before it may fall: Session::actorGravity)
+	std::vector<int> was;
+	was.swap(loadedActors);
 	loadedDoors.clear();
 	loadedPickables.clear();
 	for (auto it = moverShapes.begin(); it != moverShapes.end();)
@@ -1395,6 +1397,14 @@ void World::rebuildLoadedLists()
 		if (r.hasBox && r.obj)
 			loadedPickables.push_back(i);        // whether it's usable right now is checked when picking
 	});
+	for (int i : loadedActors)
+		if (!refs[i].listed)
+			refs[i].settled = false;
+	for (int i : was)
+		if (i < (int)refs.size())
+			refs[i].listed = false;
+	for (int i : loadedActors)
+		refs[i].listed = true;
 	g_pickSerial++;
 }
 

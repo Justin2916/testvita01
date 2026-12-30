@@ -1,4 +1,5 @@
 // Moving the player and actors through the world: collision, steps, slopes, swimming, gravity
+#include <unordered_set>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -391,6 +392,63 @@ static bool actorFloorMaybeUnloaded(World& w, const Ref& r)
 	return false;
 }
 
+// (#39) Outdoors: one of the 8 cells round the actor's that exists but isn't loaded, however far the actor is from it.
+// A Vivec bridge's deck can be another cell's: an ordinator standing on it when his own cell came in first found no
+// floor under him but the sea bed, fell, and was caught by the floor inside the deck as the bridge's cell came, 53 units
+// under the walkway (logged: "falls from 2048 (floor -95)"); another fell into the water
+static bool actorNeighbourMissing(World& w, const Ref& r)
+{
+	if (w.current < 0 || w.cells[w.current].interior)
+		return false;
+	const int gx = (int)floorf(r.pos[0] / 8192.0f), gy = (int)floorf(r.pos[1] / 8192.0f);
+	for (int dx = -1; dx <= 1; dx++)
+		for (int dy = -1; dy <= 1; dy++)
+		{
+			const int g = w.gridCell(gx + dx, gy + dy);
+			if (g >= 0 && !w.cells[g].live)
+				return true;
+		}
+	return false;
+}
+
+// (#39) A walkable surface through the body (from a little over the feet to about the middle, as the clipping check
+// measures it) at the height the level placed the actor, with room to stand on it: the actor is put back on it, as
+// that is where it was meant to be. The saved games hold the Vivec ordinator in the bridge (feet 1994, the walkway 2047,
+// placed at 2048). Only at the level it was placed at: a merchant placed behind a counter is never put on top of it
+static bool liftToPlacedLevel(World& w, int i)
+{
+	Ref& r = w.refs[i];
+	const float s = r.scale > 0.0f ? r.scale : 1.0f;
+	const float up = r.start[2] - r.pos[2];
+	if (r.spawnedRef || up < 15.0f || up > 64.0f * s + 24.0f)
+		return false;
+	float inside = -1e9f;
+	for (LoadedCell* l : w.loaded)
+	{
+		float z;
+		if (collisionFootFloor(l->cell.collision, r.pos[0], r.pos[1], kActorFootReach, r.pos[2] + 64.0f * s, r.pos[2] + 15.0f, &z))
+			inside = fmaxf(inside, z);
+	}
+	if (inside < -1e8f || fabsf(inside - r.start[2]) > 24.0f)
+		return false;
+	// (room over it: nothing between a step over the surface and the top of a head)
+	const float a[3] = { r.pos[0], r.pos[1], inside + 34.0f }, b[3] = { r.pos[0], r.pos[1], inside + 128.0f * s };
+	for (LoadedCell* l : w.loaded)
+	{
+		float t;
+		if (collisionRaycast(l->cell.collision, a, b, &t))
+			return false;
+	}
+	logf("world: %s stood %.0f under a floor at %.0f %.0f %.0f, the height it was placed at: put back on it", r.id.c_str(),
+		inside - r.pos[2], r.pos[0], r.pos[1], inside);
+	r.pos[2] = inside;
+	r.falling = false;
+	r.fitBox();
+	r.moved = true;
+	w.syncActor(i);
+	return true;
+}
+
 void Session::actorGravity(float dt)
 {
 	for (int i : w.loadedActors)
@@ -470,6 +528,12 @@ void Session::actorGravity(float dt)
 		{
 			if (best > r.pos[2] - 40.0f)
 			{
+				// (#39) on a floor: anything over it at the placed height looked at as it first stands, and while it is
+				// below that height by less than its own (liftToPlacedLevel)
+				const bool wasSettled = r.settled;
+				r.settled = true;
+				if ((!wasSettled || r.start[2] - r.pos[2] > 15.0f) && liftToPlacedLevel(w, i))
+					continue;
 				// standing; placed a little above the floor (Ganciele Douar), or a step down: onto it. The dead too (OpenMW's
 				// physics drops them like anyone): the bodies the game places in Shishi hung a foot above the floor
 				float dz = best - r.pos[2];
@@ -499,6 +563,16 @@ void Session::actorGravity(float dt)
 			// neighbours within reach of the actor is missing
 			if (r.pos[2] - best > 400.0f && actorFloorMaybeUnloaded(w, r))
 				continue;
+			// (#39) Not on a floor yet since its cell came in, and a cell round it still to come: held where it is, as OpenMW
+			// keeps an actor still while what's under it isn't loaded (more than OpenMW's step down, 62: a step down is a step)
+			if (!r.settled && r.pos[2] - best > 62.0f && actorNeighbourMissing(w, r))
+			{
+				static std::unordered_set<int> s_told;      // (once an actor, 20 in all)
+				if (s_told.size() < 20 && s_told.insert(i).second)
+					logf("world: %s held at %.0f %.0f %.0f till the cells round it are in (no floor under it nearer than %.0f)",
+						r.id.c_str(), r.pos[0], r.pos[1], r.pos[2], r.pos[2] - best);
+				continue;
+			}
 			r.falling = true;
 			r.fallVz = 0.0f;
 			r.fallTop = r.pos[2];

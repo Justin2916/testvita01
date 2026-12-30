@@ -169,6 +169,9 @@ struct Ref
 	// hurt by the landing as the player is
 	bool falling = false;
 	float fallVz = 0.0f, fallTop = 0.0f, floorCheck = 0.0f;
+	// (#39) Not saved: stood on a floor since its cell came in (Session::actorGravity holds one that hasn't, with no floor
+	// under it, till the cells around it are in), and whether it's in World::loadedActors (rebuildLoadedLists)
+	bool settled = false, listed = false;
 	float fleeTimer = 0.0f;       // until the flee choice is made again (OpenMW's ActionFlee cooldown, 3 s)
 	u8 fleeState = 0;             // fleeing: 0 standing, 1 running blindly away, 2 running to fleeDest (OpenMW's FleeState)
 	float fleeRun = 0.0f;         // seconds run blindly
