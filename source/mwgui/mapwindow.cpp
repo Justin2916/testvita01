@@ -308,6 +308,40 @@ void Session::updateLocalMap()
 	}
 }
 
+// (#39) An OpenMW map of an interior (World::OmwFog) onto ours: each of our squares takes the fog at its middle in OpenMW's
+// pictures (LocalMap::worldToInteriorMapPosition: turned by the north marker's angle round the centre, then into a segment
+// of 8192 units, its rows from the top; isPositionExplored's spacing, the corners' squares on the segment's corners), read
+// between the four squares round it. Our squares out of every picture stay fogged. The number made clearer than fog
+int fogFromOpenmw(const World::OmwFog& o, const float localMin[2], float localSize, std::vector<u8>& fog)
+{
+	const int n = World::kMapFog;
+	const float square = localSize / n, seg = 8192.0f, c = cosf(o.angle), s = sinf(o.angle);
+	int explored = 0;
+	for (int j = 0; j < n; j++)
+		for (int i = 0; i < n; i++)
+		{
+			const float x = localMin[0] + (i + 0.5f) * square - o.center[0], y = localMin[1] + localSize - (j + 0.5f) * square - o.center[1];
+			const float rx = c * x - s * y + o.center[0], ry = s * x + c * y + o.center[1];
+			const int sx = (int)ceilf((rx - o.bounds[0]) / seg) - 1, sy = (int)ceilf((ry - o.bounds[1]) / seg) - 1;
+			const std::vector<u8>* t = nullptr;
+			for (size_t k = 0; k < o.tex.size() && !t; k++)
+				if (o.at[2 * k] == sx && o.at[2 * k + 1] == sy)
+					t = &o.tex[k];
+			if (!t)
+				continue;
+			const float u = fminf(1.0f, fmaxf(0.0f, (rx - o.bounds[0] - seg * sx) / seg)) * (o.res - 1);
+			const float v = fminf(1.0f, fmaxf(0.0f, 1.0f - (ry - o.bounds[1] - seg * sy) / seg)) * (o.res - 1);
+			const int u0 = (int)u, v0 = (int)v, u1 = std::min(u0 + 1, o.res - 1), v1 = std::min(v0 + 1, o.res - 1);
+			const float fu = u - u0, fv = v - v0;
+			auto at = [&](int uu, int vv) { return (float)(*t)[vv * o.res + uu]; };
+			const float level = (at(u0, v0) * (1 - fu) + at(u1, v0) * fu) * (1 - fv) + (at(u0, v1) * (1 - fu) + at(u1, v1) * fu) * fv;
+			u8& f = fog[j * n + i];
+			f = std::min<u8>(f, (u8)lroundf(level));
+			explored += f < 15;
+		}
+	return explored;
+}
+
 // Interior fog of war: the squares within reach of the player come out of it, the nearer the clearer (OpenMW's local
 // map: an explore radius of 0.17 of a fog texture's width, 32 squares to an 8192-unit segment, so about 1350 units).
 // Every frame, over the interior's local map area whether or not its picture has been drawn yet
@@ -319,9 +353,22 @@ void Session::revealLocalMap()
 	if (!interiorMapArea(w.here(), &localMin[0], &localMin[1], &localSize))
 		return;
 	const int n = World::kMapFog;
-	std::vector<u8>& fog = w.mapFog[lower(w.cells[w.current].name)];
+	const std::string key = lower(w.cells[w.current].name);
+	std::vector<u8>& fog = w.mapFog[key];
 	if (fog.size() != (size_t)(n * n))
+	{
 		fog.assign(n * n, 15);
+		auto omw = w.mapFogOpenmw.find(key);
+		if (omw != w.mapFogOpenmw.end())
+		{
+			const int explored = fogFromOpenmw(omw->second, localMin, localSize, fog);
+			logf("map: %s's map from the OpenMW save made ours (%d of its %d squares explored)", w.cells[w.current].name.c_str(),
+				explored, n * n);
+			w.mapFogOpenmw.erase(omw);
+		}
+	}
+	else if (!w.mapFogOpenmw.empty())
+		w.mapFogOpenmw.erase(key);         // (the game's own map of it stands: OpenMW's is never laid over it)
 	const float radius = 0.17f * 31.0f * 8192.0f / 32.0f, square = localSize / n;
 	float gx = (w.player.feet[0] - localMin[0]) / square, gy = (localMin[1] + localSize - w.player.feet[1]) / square;
 	int reach = (int)ceilf(radius / square);

@@ -1,5 +1,7 @@
 #pragma once
 
+struct cJSON;
+
 // World::update's parts, timed (worldimp.cpp, logged by engine.cpp): the weather, choosing who is posed how often, the
 // actors' loop (posing inside it, also counted alone as POSE), doors and movers, the rest
 enum { WORLD_PART_WEATHER, WORLD_PART_CHOOSE, WORLD_PART_ACTORS, WORLD_PART_POSE, WORLD_PART_DOORS, WORLD_PART_REST,
@@ -156,6 +158,20 @@ struct World
 	// name (saved)
 	static constexpr int kMapFog = 32;
 	std::unordered_map<std::string, std::vector<u8>> mapFog;
+	// (#39) The map of an interior an OpenMW save brought over, not entered since: OpenMW's own fog pictures (its local map's
+	// segments of 8192 units, turned by the cell's north marker), made ours (mapFog) the first time the player is in it, as
+	// the area our map covers is only known then (mapwindow.cpp revealLocalMap). Never over a map the game already has of
+	// it. Saved as "map_fog_openmw" till then (the import writes the same)
+	struct OmwFog
+	{
+		float bounds[4] = {}, angle = 0.0f, center[2] = {};
+		int res = 0;
+		std::vector<int> at;                       // each picture's segment: x, y
+		std::vector<std::vector<u8>> tex;          // ... and its squares, res x res from the top row, fog 0 (clear) to 15
+	};
+	std::unordered_map<std::string, OmwFog> mapFogOpenmw;
+	static cJSON* omwFogJson(const OmwFog& f);
+	static bool omwFogRead(const cJSON* j, OmwFog& f);
 	std::unordered_map<std::string, int> factionReactions;       // "a|b" -> ModFactionReaction total
 	int scriptCell = -1;          // the player's cell when scripts last ran (CellChanged)
 	bool forceSneak = false;      // ForceSneak: the player crouches (scripts)
@@ -580,3 +596,6 @@ void doorSwing(const Ref& r, float angle, const float in[3], float out[3]);
 // Whether the crosshair can find an actor where it stands: a look from 100 units off (on the player's side)
 // at its middle (worked out from its position) meets its box; what stands in front of it doesn't count
 bool actorAimable(const World& w, int ri);
+// (#39, mapwindow.cpp) An OpenMW save's map of an interior laid onto ours (World::kMapFog squares over the square from
+// localMin, localSize wide), only ever making squares clearer; how many came out of the fog
+int fogFromOpenmw(const World::OmwFog& o, const float localMin[2], float localSize, std::vector<u8>& fog);

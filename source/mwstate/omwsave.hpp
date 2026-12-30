@@ -3,8 +3,8 @@
 // OpenMW's own saves (.omwsave, its format 37: version 0.49 and what is near it, and format 16: 0.48), read as they are: they
 // show in the Load lists beside the game's, and one that is picked becomes, in memory, what a save of ours holds
 // (World::applySave goes on from there). Nothing is ever written to them or beside them. What doesn't come across: what
-// plugins the data wasn't converted with added, the map's fog indoors, running spells, creatures from levelled lists (the
-// spots roll their own again)
+// plugins the data wasn't converted with added, running spells, creatures from levelled lists (the spots roll their own
+// again). (The map's fog indoors does from #39: World::mapFogOpenmw)
 #include <string>
 #include <vector>
 
@@ -30,3 +30,5 @@ cJSON* omwConvert(World& w, const std::string& path);
 // Why the last one wouldn't convert, for the title screen ("" when it did), and how many things of mods' it left out
 extern std::string g_omwProblem;
 extern int g_omwLeftOut;
+// (#39) An OpenMW fog picture's alpha, from the top row (8-bit RGBA or grey and alpha PNGs alone): false for any other
+bool omwPngAlpha(const unsigned char* p, unsigned n, int& width, int& height, std::vector<unsigned char>& alpha);

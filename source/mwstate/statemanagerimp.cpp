@@ -3,6 +3,7 @@
 // that no longer line up instead of applying their state to the wrong object. Only objects that
 // changed are written; cells not in memory keep theirs in World::cellStates (the same items).
 #include "components/debug/measure.hpp"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -920,6 +921,12 @@ SaveOutcome World::saveGame(const char* path, bool legacy, bool background, bool
 			hex[k] = "0123456789abcdef"[f.second[k] & 15];
 		cJSON_AddStringToObject(fog, f.first.c_str(), hex.c_str());
 	}
+	if (!mapFogOpenmw.empty())
+	{
+		cJSON* omw = cJSON_AddObjectToObject(root, "map_fog_openmw");
+		for (auto& f : mapFogOpenmw)
+			cJSON_AddItemToObject(omw, f.first.c_str(), omwFogJson(f.second));
+	}
 	cJSON* ex = cJSON_AddArrayToObject(root, "expelled");
 	for (auto& f : pcExpelled)
 		cJSON_AddItemToArray(ex, cJSON_CreateString(f.c_str()));
@@ -1526,6 +1533,13 @@ bool World::applySave(const char* path)
 				g[k] = c >= 'a' ? c - 'a' + 10 : c - '0';
 			}
 		}
+	mapFogOpenmw.clear();
+	cJSON_ArrayForEach(f, cJSON_GetObjectItem(root, "map_fog_openmw"))
+	{
+		OmwFog o;
+		if (f->string && !mapFog.count(f->string) && omwFogRead(f, o))
+			mapFogOpenmw[f->string] = std::move(o);
+	}
 	mapCells.clear();
 	cJSON_ArrayForEach(f, cJSON_GetObjectItem(root, "map_cells"))
 		if (cJSON_IsNumber(f))
@@ -2227,4 +2241,61 @@ void Session::pollSaveWriter()
 				saveFilter.name = g_lastSaveInfo.name;
 		}
 	}
+}
+
+// (#39) An OpenMW map waiting for its interior (World::mapFogOpenmw): {"b": its bounds, "a": its north angle, "c": the centre
+// it turns round, "r": a picture's width, "t": [[x, y, one hex digit a square], ...]}
+cJSON* World::omwFogJson(const OmwFog& f)
+{
+	cJSON* j = cJSON_CreateObject();
+	cJSON_AddItemToObject(j, "b", cJSON_CreateFloatArray(f.bounds, 4));
+	cJSON_AddNumberToObject(j, "a", f.angle);
+	cJSON_AddItemToObject(j, "c", cJSON_CreateFloatArray(f.center, 2));
+	cJSON_AddNumberToObject(j, "r", f.res);
+	cJSON* t = cJSON_AddArrayToObject(j, "t");
+	for (size_t k = 0; k < f.tex.size() && 2 * k + 1 < f.at.size(); k++)
+	{
+		std::string hex(f.tex[k].size(), '0');
+		for (size_t q = 0; q < hex.size(); q++)
+			hex[q] = "0123456789abcdef"[f.tex[k][q] & 15];
+		cJSON* e = cJSON_CreateArray();
+		cJSON_AddItemToArray(e, cJSON_CreateNumber(f.at[2 * k]));
+		cJSON_AddItemToArray(e, cJSON_CreateNumber(f.at[2 * k + 1]));
+		cJSON_AddItemToArray(e, cJSON_CreateString(hex.c_str()));
+		cJSON_AddItemToArray(t, e);
+	}
+	return j;
+}
+
+bool World::omwFogRead(const cJSON* j, OmwFog& f)
+{
+	const cJSON *b = cJSON_GetObjectItem(j, "b"), *c = cJSON_GetObjectItem(j, "c"), *a = cJSON_GetObjectItem(j, "a"),
+		*r = cJSON_GetObjectItem(j, "r");
+	if (cJSON_GetArraySize(b) != 4 || cJSON_GetArraySize(c) != 2 || !cJSON_IsNumber(a) || !cJSON_IsNumber(r))
+		return false;
+	for (int k = 0; k < 4; k++)
+		f.bounds[k] = (float)cJSON_GetArrayItem(b, k)->valuedouble;
+	for (int k = 0; k < 2; k++)
+		f.center[k] = (float)cJSON_GetArrayItem(c, k)->valuedouble;
+	f.angle = (float)a->valuedouble;
+	f.res = r->valueint;
+	if (f.res < 2 || f.res > 256 || !std::isfinite(f.angle) || !std::isfinite(f.bounds[0] + f.bounds[1] + f.center[0] + f.center[1]))
+		return false;
+	const cJSON* e;
+	cJSON_ArrayForEach(e, cJSON_GetObjectItem(j, "t"))
+	{
+		const cJSON* hex = cJSON_GetArrayItem(e, 2);
+		if (cJSON_GetArraySize(e) != 3 || !cJSON_IsString(hex) || strlen(hex->valuestring) != (size_t)(f.res * f.res))
+			continue;
+		std::vector<u8> squares(f.res * f.res);
+		for (size_t q = 0; q < squares.size(); q++)
+		{
+			char ch = hex->valuestring[q];
+			squares[q] = ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= '0' && ch <= '9' ? ch - '0' : 15;
+		}
+		f.at.push_back(cJSON_GetArrayItem(e, 0)->valueint);
+		f.at.push_back(cJSON_GetArrayItem(e, 1)->valueint);
+		f.tex.push_back(std::move(squares));
+	}
+	return !f.tex.empty();
 }
