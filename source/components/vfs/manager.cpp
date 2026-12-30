@@ -298,6 +298,13 @@ void stopCheck()
 		logf("vfs: the background check stopped before its end, in %llu ms", (unsigned long long)(sysTimeMs() - from));
 }
 
+// The converter's archives of Data Files' loose pictures (tools/convert/picturepack.py): vitawind-pictures.bsa, -2.bsa...
+bool isPicturePack(const std::string& lowerName)
+{
+	return lowerName.compare(0, 17, "vitawind-pictures") == 0 && lowerName.size() >= 21 &&
+		lowerName.compare(lowerName.size() - 4, 4, ".bsa") == 0;
+}
+
 u32 le32(const u8* p)
 {
 	return p[0] | (p[1] << 8) | (p[2] << 16) | ((u32)p[3] << 24);
@@ -445,16 +452,19 @@ bool init(const std::string& dataFilesDir)
 		logf("vfs: no Data Files at %s", dataFilesDir.c_str());
 		return false;
 	}
+	// (the converter's archives of Data Files' loose pictures last, over every other: they hold what was loose)
 	auto rank = [](const std::string& n) {
 		std::string l = normalize(n);
-		return l == "morrowind.bsa" ? 0 : l == "tribunal.bsa" ? 1 : l == "bloodmoon.bsa" ? 2 : 3;
+		return l == "morrowind.bsa" ? 0 : l == "tribunal.bsa" ? 1 : l == "bloodmoon.bsa" ? 2 : isPicturePack(l) ? 4 : 3;
 	};
 	std::sort(bsas.begin(), bsas.end(), [&](const std::string& a, const std::string& b) {
 		int ra = rank(a), rb = rank(b);
 		return ra != rb ? ra < rb : normalize(a) < normalize(b);
 	});
+	std::vector<int> packs;
 	for (auto& b : bsas)
-		addArchive(dataFilesDir + "/" + b);
+		if (addArchive(dataFilesDir + "/" + b) && isPicturePack(normalize(b)))
+			packs.push_back((int)s_archives.size() - 1);
 	size_t inArchives = s_files.size();
 	const u64 archivesMs = sysTimeMs() - t0;
 	const char* why = nullptr;
@@ -466,6 +476,23 @@ bool init(const std::string& dataFilesDir)
 	}
 	for (auto& rel : s_looseRels)
 		addLooseRel(rel);
+	// The pictures' archives over the loose copies of the same files that a conversion before them left in Data Files:
+	// a file opened in a folder of thousands took 178 ms on the Vita's card (#38). A loose file put there later (the
+	// background check's "added") and data/files (addLooseRoot) still go over them
+	size_t packed = 0, shadowed = 0;
+	for (auto& f : s_files)
+		if (std::find(packs.begin(), packs.end(), f.second.archive) != packs.end())
+		{
+			packed++;
+			if (!f.second.loose.empty())
+			{
+				f.second.loose.clear();
+				shadowed++;
+			}
+		}
+	if (!packs.empty())
+		logf("vfs: %u pictures read from the converter's picture archive%s%s", (unsigned)packed, packs.size() > 1 ? "s" : "",
+			shadowed ? (", over " + std::to_string(shadowed) + " loose copies an older conversion left in Data Files (they can be deleted)").c_str() : "");
 	s_ready = !s_files.empty();
 	const u64 listedMs = sysTimeMs() - t0 - archivesMs;
 	bool wrote = false;

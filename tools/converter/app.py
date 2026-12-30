@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONVERT = ROOT / "tools" / "convert"
 sys.path.insert(0, str(CONVERT))
 import crew                             # how many processes convert cells (tools/convert/crew.py)
+import picturepack                      # Data Files' loose pictures in archives (tools/convert/picturepack.py)
 
 MADE = "vitawind"                       # the folder made, as it goes on the card: ux0:data/vitawind
 NEED_GB = 7                             # free space: 2 GB kept, three times that while it works
@@ -429,11 +430,28 @@ class Conversion:
         (copy_done / copy_whole: how far; copy_error: why it couldn't)."""
         try:
             data, to = entry(self.game, "Data Files"), self.out.parent / "Data Files"
+            if to.resolve() == data.resolve():
+                return                         # (never: the made folder is <chosen>/vitawind, but nothing of Morrowind's is touched)
             files = [p for p in sorted(data.rglob("*")) if p.is_file() and not p.name.startswith(".")
                      and p.relative_to(data).parts[0].lower() not in NOT_COPIED and p.suffix.lower() not in NOT_COPIED]
             self.copy_whole = sum(p.stat().st_size for p in files) or 1
+
+            def moved(n):
+                self.copy_done += n
+
+            # The loose pictures into archives of their own (tools/convert/picturepack.py): a file opened in a folder of
+            # thousands is slow on the Vita's card. A loose copy a conversion before this one made is taken away here
+            packed = picturepack.pack(data, to, moved, lambda: self.stopped or self.stopped_copy)
+            if packed is None:
+                return
+            packed = set(packed)
+            for rel in packed:
+                (to / rel).unlink(missing_ok=True)
             for p in files:
-                here = to / p.relative_to(data)
+                rel = p.relative_to(data)
+                if rel.as_posix() in packed:
+                    continue
+                here = to / rel
                 # (there already, from a conversion before)
                 if not here.is_file() or here.stat().st_size != p.stat().st_size:
                     here.parent.mkdir(parents=True, exist_ok=True)
@@ -445,6 +463,13 @@ class Conversion:
                             self.copy_done += len(block)
                 else:
                     self.copy_done += p.stat().st_size
+            # (the picture folders it emptied)
+            for top in [d for d in to.iterdir() if d.is_dir() and d.name.lower() in picturepack.FOLDERS]:
+                for d in sorted((x for x in top.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)) + [top]:
+                    try:
+                        d.rmdir()
+                    except OSError:
+                        pass
         except OSError as e:
             self.copy_error = e
 

@@ -318,6 +318,57 @@ int main(int argc, char** argv)
 		printf("the loose files' list: kept, used, a change found, a damaged one listed again\n");
 	}
 
+	// The converter's archive of the loose pictures (tools/convert/picturepack.py): over the loose copy an older conversion
+	// left of the same file, under a loose file put there after it and under data/files; the other loose files as before
+	{
+		const std::string df = root + "/Data Files", pack = df + "/vitawind-pictures.bsa";
+		const std::string left = df + "/Icons/shadow.txt";
+		mkdir((df + "/Icons").c_str(), 0755);
+		if (FILE* a = fopen(left.c_str(), "wb"))
+		{
+			fputs("an old loose copy", a);
+			fclose(a);
+		}
+		CHECK(rename((root + "/vitawind-pictures.bsa").c_str(), pack.c_str()) == 0, "couldn't put the pictures' archive in");
+		CHECK(Vfs::init(df), "Vfs::init with the pictures' archive failed");
+		CHECK(Vfs::read("icons/Shadow.txt", d) && str(d) == "from the pack", "the archive not over an old loose copy: '%s'", str(d).c_str());
+		CHECK(Vfs::read("ICONS\\PACKONLY.TXT", d) && str(d) == "pack only", "the archive's own file: '%s'", str(d).c_str());
+		CHECK(Vfs::read("textures/deep/inner.dds", d) && str(d) == "deep in the pack", "a file in a folder of the archive: '%s'", str(d).c_str());
+		CHECK(Vfs::read("Sound/Fx/override.wav", d) && str(d) == "loose", "a loose file it doesn't hold: '%s'", str(d).c_str());
+		CHECK(Vfs::read("icons/only.txt", d) && str(d) == "archive only", "Morrowind.bsa's own file: '%s'", str(d).c_str());
+		// A loose file added after (the kept list's check finds it): over the archive's
+		struct stat ic;
+		stat((df + "/Icons").c_str(), &ic);
+		const std::string later = df + "/Icons/PackOnly.txt";
+		if (FILE* a = fopen(later.c_str(), "wb"))
+		{
+			fputs("added later", a);
+			fclose(a);
+		}
+		struct utimbuf ut = { ic.st_atime, ic.st_mtime };
+		utime((df + "/Icons").c_str(), &ut);
+		CHECK(Vfs::init(df), "Vfs::init after a loose file was added failed");
+		CHECK(Vfs::read("icons/packonly.txt", d) && str(d) == "added later", "a loose file added after the archive: '%s'", str(d).c_str());
+		CHECK(Vfs::read("icons/shadow.txt", d) && str(d) == "from the pack", "the old loose copy again: '%s'", str(d).c_str());
+		// data/files over everything
+		const std::string over = root + "/overlay";
+		mkdir(over.c_str(), 0755);
+		mkdir((over + "/icons").c_str(), 0755);
+		if (FILE* a = fopen((over + "/icons/shadow.txt").c_str(), "wb"))
+		{
+			fputs("data/files", a);
+			fclose(a);
+		}
+		CHECK(Vfs::addLooseRoot(over), "addLooseRoot failed");
+		CHECK(Vfs::read("icons/shadow.txt", d) && str(d) == "data/files", "data/files not over the archive: '%s'", str(d).c_str());
+		remove(pack.c_str());
+		remove(left.c_str());
+		remove(later.c_str());
+		CHECK(Vfs::init(df), "Vfs::init with the archive taken away failed");
+		CHECK(!Vfs::exists("icons/packonly.txt") && Vfs::read("Sound/Fx/override.wav", d) && str(d) == "loose", "after the archive was taken away");
+		printf("the pictures' archive: over an old loose copy, under a newer loose file and data/files\n");
+	}
+
 	checkPicture(root, "textures/t_dxt1.dds", 8, IMAGE_DXT1);
 	checkPicture(root, "textures/t_dxt3.dds", 8, IMAGE_DXT3);
 	checkPicture(root, "textures/t_dxt5.dds", 8, IMAGE_DXT5);
