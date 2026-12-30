@@ -160,6 +160,7 @@ struct Actor
 	float headYaw = 0.0f;             // head turned this far (radians, around the actor's up axis)
 	float headPitch = 0.0f;           // and tilted (radians, up positive), after the turn
 	float rate = 1.0f;                 // animation speed: walk / run cycles follow how fast the actor moves
+	float playRate = 1.0f;             // (#40) ... any other group's: a blow at its weapon's speed (actorPlay sets 1)
 	float lastXY[2] = { 1e9f, 1e9f };  // where it stood last frame
 	float lastZ = 0.0f;                // ... and how high (#39: a flier's climb and dive count toward its pace)
 	float wantDist = 0.0f;             // (#39) the way the AI asked it to go since it was last posed (Session::npcStep)

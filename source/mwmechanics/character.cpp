@@ -67,8 +67,10 @@ void attackFollowThrough(ActorSet& set, Actor& a, float strength)
 		|| strncmp(sk.groups[a.group].name, "Attack", 6) != 0)
 		return;
 	std::string next = std::string(sk.groups[a.group].name) + (strength < 0.33f ? "S" : "M");
-	if (actorFindGroup(sk, next.c_str()) >= 0)
-		actorPlay(set, a, next.c_str(), ANIM_ONCE);
+	// (#40: at the blow's own speed, the weapon's: OpenMW plays the follow at weapSpeed too)
+	const float rate = a.playRate;
+	if (actorFindGroup(sk, next.c_str()) >= 0 && actorPlay(set, a, next.c_str(), ANIM_ONCE))
+		a.playRate = rate;
 }
 
 // First-person animation family of a weapon (tools/convert/firstperson.py group names); a lockpick or probe in

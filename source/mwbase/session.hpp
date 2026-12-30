@@ -178,6 +178,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool shieldBlocks(float blockSkill, float agility, float luck, float fatigue, float fatigueMax, bool still,
 		float attackSkill, float attackAgility, float attackLuck, float attackFatigue, float attackFatigueMax, float charge);
 	bool npcAware(int ref);
+	float blowTiming(int ref, Actor* a, const Object* wpn, float& windup, float& length);   // (#40) aicombat.cpp
 	bool wouldAttackOnSight(int ref);       // (#40) creatureCanFight, counted for the AI's line (combat.cpp)
 	bool awarenessCheck(int ref, float* target = nullptr, bool roll = true);   // OpenMW's awarenessCheck of the player by this
 	                                               // observer (cached roll; target: the x - y it must reach; roll false: no new die, none yet is unaware)

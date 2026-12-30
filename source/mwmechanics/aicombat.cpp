@@ -164,6 +164,32 @@ struct CombatPartTimer
 	}
 };
 
+// (#40) A blow just begun: its timing. OpenMW plays an NPC's or a creature's attack at the speed of the weapon it holds
+// out (CharacterController's weapSpeed, the follow-through too: a dagger's 2.5 swings two and a half times as fast as a
+// 1.0 longsword, a 0.9 war axe a little slower; fists and a creature's own attacks 1). It played at 1 whatever the
+// weapon. windup and length come in as the group's at 1 and leave at that speed. The pause before the next blow is
+// OpenMW's attack cooldown: fCombatDelayNPC (fCombatDelayCreature) + 0.01 x a roll of 0..99, at most that + 0.9, set
+// when a blow starts and counted down by the AI's reaction time (0.25 s), a reaction at a time once the blow is over;
+// the next blow starts at the reaction after it runs out. Ours has no reaction ticks: the blow ends at a random point
+// between two. It was the blow's length + 0.4 + up to 0.8 / the speed (about the same, 0.8 s on average, at speed 1,
+// but the weapon's speed went into the pause, not the swing). Returns the time to the next blow (Ref::attackTimer)
+float Session::blowTiming(int ri, Actor* a, const Object* wpn, float& windup, float& length)
+{
+	// (a weapon with no speed in its record: 1. OpenMW's would stand still: none in the game's own data)
+	const float speed = wpn && wpn->recType == REC_WEAP && wpn->speed > 0.0f ? wpn->speed : 1.0f;
+	if (a)
+		a->playRate = speed;
+	windup /= speed;
+	length /= speed;
+	const bool creature = w.refs[ri].actor >= 0 && w.game.actors[w.refs[ri].actor].creature;
+	const float base = w.game.gmstf(creature ? "fcombatdelaycreature" : "fcombatdelaynpc", 0.1f);
+	const float roll = (float)(rand() % 100);
+	int reactions = 0;
+	for (float cooldown = fminf(base + 0.01f * roll, base + 0.9f); cooldown > 0.0f; cooldown -= kAiReactionTime)
+		reactions++;                   // (as OpenMW counts it down, a float at a time)
+	return length + ((float)reactions + frand()) * kAiReactionTime;
+}
+
 void Session::npcCombat(int ri, float dt)
 {
 	Ref& r = w.refs[ri];
@@ -467,17 +493,18 @@ void Session::npcCombat(int ri, float dt)
 				a->showWeapon = wpn != nullptr;
 			if (!def.creature && rand() % 100 < (int)w.game.gmstf("ivoiceattackodds", 10.0f))
 				npcSayTopic(ri, "Attack");
-			if (a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE))
+			const bool played = a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE);
+			if (played)
 			{
 				const AnimGroup& g = actorSkeleton(*set, a->skeleton).groups[a->group];
 				windup = g.loopStart - g.start;
 				length = g.stop - g.start;
 			}
+			r.attackTimer = blowTiming(ri, played ? a : nullptr, wpn, windup, length);
 			r.hitAt = w.time + windup;
 			r.swungAtPlayer = true;
 			r.shooting = ranged;
 			r.castSpell = -1;
-			r.attackTimer = length + 0.4f + frand() * 0.8f / fmaxf(0.5f, wpn ? wpn->speed : 1.0f);
 		}
 	}
 	if (r.hitAt >= 0.0f && w.time >= r.hitAt)

@@ -13,6 +13,7 @@ enum { SKILL_BLOCK = 0, SKILL_MEDIUM_ARMOR = 2, SKILL_HEAVY_ARMOR = 3, SKILL_BLU
 static const float kCombatDistance = 128.0f;      // fCombatDistance: reach 1.0 weapons
 static const float kTurnSpeed = 6.0f;              // radians per second
 static const float kHostileGiveUp = 5000.0f;
+static const float kAiReactionTime = 0.25f;      // (#40) OpenMW's AI_REACTION_TIME: how often its AI takes its next step in a fight
 // Base weights per armor slot (iHelmWeight ...): lighter than 60% light armor, than 90% medium
 static const float kArmorSlotBaseWeight[11] = { 5, 30, 10, 10, 15, 20, 5, 5, 15, 5, 5 };
 

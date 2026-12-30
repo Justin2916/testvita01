@@ -788,6 +788,7 @@ bool actorPlay(ActorSet& set, Actor& a, const char* group, AnimMode mode)
 	}
 	a.group = g;
 	a.mode = mode;
+	a.playRate = 1.0f;
 	a.loopsLeft = -1;
 	a.groupStarts++;
 	a.legGroup = -1;                    // (a new group takes the whole body again)
@@ -1006,7 +1007,7 @@ void actorAdvance(ActorSet& set, Actor& a, float dt)
 			a.rate += (want - a.rate) * fminf(1.0f, dt * 6.0f);
 		}
 		else
-			a.rate = 1.0f;
+			a.rate = a.playRate;
 		a.lastXY[0] = x;
 		a.lastXY[1] = y;
 		a.lastZ = z;

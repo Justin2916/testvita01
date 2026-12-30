@@ -484,14 +484,16 @@ void Session::npcDuel(int ri, float dt)
 		if (!attacking && r.attackTimer <= 0.0f && fabsf(diff) < 0.6f)
 		{
 			float windup = 0.35f, length = 1.0f;
-			if (a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE))
+			const bool played = a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE);
+			if (played)
 			{
 				const AnimGroup& g = actorSkeleton(*set, a->skeleton).groups[a->group];
 				windup = g.loopStart - g.start;
 				length = g.stop - g.start;
 			}
+			// (#40: at its weapon's speed, and OpenMW's pause: Session::blowTiming)
+			r.attackTimer = blowTiming(ri, played ? a : nullptr, wpn, windup, length);
 			r.hitAt = w.time + windup;
-			r.attackTimer = length + 0.4f + frand() * 0.8f / fmaxf(0.5f, wpn ? wpn->speed : 1.0f);
 		}
 	}
 	if (r.hitAt >= 0.0f && w.time >= r.hitAt)
