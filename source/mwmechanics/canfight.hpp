@@ -12,7 +12,10 @@
 //  - Else, only walks (a guar, a kagouti, a rat): not a player walking on the water (Water Walking).
 //  - Else, only flies or only walks (a cliff racer; a guar again): not a player swimming, nine tenths under.
 //  - Else it can: one that swims too, or walks on two legs, follows the player into the water.
-// (OpenMW's levitation rule, one that can't fly giving up on a player levitating well above it, is not this one's)
+//  - (#40) Then, one that walks on two legs or can't fly: not a player levitating out of its reach, above it and above
+//    the land (OpenMW's levitation rule, outdoors: the caller works out the heights). A person is one that walks on two
+//    legs, swims and walks (kPersonMoveFlags: OpenMW's Npc::isBipedal, canSwim, canWalk), so only this rule holds a
+//    person back. A creature that only swims gives up on such a player too when wading is all that kept it fighting.
 struct CanFightIn
 {
 	unsigned flags = 0;            // the creature's movement flags
@@ -20,7 +23,10 @@ struct CanFightIn
 	bool playerWading = false;     // the player a quarter of their height in the water
 	bool playerSwimming = false;   // ... nine tenths
 	bool playerOnWater = false;    // standing on the water's surface (Water Walking)
+	bool playerLevitatingOutOfReach = false;   // (#40) levitating, outdoors, its attack's reach over it and over the land
 };
+
+static const unsigned kPersonMoveFlags = 0x51u;   // (#40) a person, as canFightHere counts one
 
 // (#37) The flags as the converter left them. From #37 it writes them for every creature, with 0x80 to say so: those are
 // taken as they are. Up to #36 it wrote them only for a creature that swims, flies or walks on two legs, so one that only
@@ -39,16 +45,26 @@ inline bool creatureMovesOnlyBy(unsigned flags, unsigned way)
 	return (flags & 0x71u) == way;
 }
 
+// (#40) Whether the levitation rule holds it back at all: one that walks on two legs, or can't fly (OpenMW's
+// isBipedal || !canFly)
+inline bool levitationRuleHolds(unsigned flags)
+{
+	return (flags & 0x01u) || !(flags & 0x20u);
+}
+
 inline bool canFightHere(const CanFightIn& in)
 {
+	const bool levitatingAway = in.playerLevitatingOutOfReach && levitationRuleHolds(in.flags);
 	if (creatureMovesOnlyBy(in.flags, 0x10u))
-		return in.playerWading || in.inReachAndSight;
+		return in.inReachAndSight || (in.playerWading && !levitatingAway);
 	if (in.inReachAndSight)
 		return true;
 	const bool onlyWalks = creatureMovesOnlyBy(in.flags, 0x40u), onlyFlies = creatureMovesOnlyBy(in.flags, 0x20u);
 	if (onlyWalks && in.playerOnWater)
 		return false;
 	if ((onlyFlies || onlyWalks) && in.playerSwimming)
+		return false;
+	if (levitatingAway)
 		return false;
 	return true;
 }

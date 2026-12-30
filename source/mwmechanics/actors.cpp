@@ -262,12 +262,15 @@ bool Session::sidesInPlayersFight(int i)
 			if (++told <= 20)
 				logf("fightcheck: DISAGREE on %s's side: the list of those fighting found %d, every loaded actor %d (the "
 					"walk over every one is used)", r.id.c_str(), side, all);
-			return all == 2 || (all == 1 && sidesSeePlayer(i));
+			return all == 2 || (all == 1 && creatureCanFight(w, i) && sidesSeePlayer(i));
 		}
 	}
 	if (side == 2)
 		return true;
-	return side == 1 && sidesSeePlayer(i);
+	// (#40) one of its side merely in a fight: it joins only where it could fight the player (OpenMW's engageCombat asks
+	// canFight first; one struck by the player is joined at once, above). It joined, and a fish that couldn't, or one
+	// under a levitating player, gave the fight up again the next frame
+	return side == 1 && creatureCanFight(w, i) && sidesSeePlayer(i);
 }
 
 // (sidesInPlayersFight: one whose side is in a fight with the player joins it once aware of the player and in sight of them)

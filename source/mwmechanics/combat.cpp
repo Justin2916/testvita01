@@ -31,21 +31,87 @@
 #include "mwmechanics/canfight.hpp"
 #include "mwmechanics/fightterm.hpp"
 #include "mwmechanics/magiceffects.hpp"
+#include "mwphysics/physicssystem.hpp"
 
 static const float kHeldLightShare = 0.5f;           // a held torch's colour on its holder (Actor::heldLight), against OpenMW
+
+// (#40) How far its attack reaches, as OpenMW's getMaxAttackDistance has it for canFight: a melee weapon's reach (1
+// at least) x fCombatDistance, fists and a creature's own attacks fCombatDistance; a bow, crossbow or thrown weapon
+// fProjectileMaxSpeed x its ammunition's speed (out of it: fists, as it fights then); a spell ready, a spell's speed x
+// fTargetSpellMaxSpeed (1000 at least). This engine keeps no spell ready between casts: one with a spell that reaches
+// (on target) among its combat spells counts as having one ready, so a caster fights on as before
+static float maxAttackDistance(World& w, int ri)
+{
+	const Ref& r = w.refs[ri];
+	if (r.actor >= 0)
+		for (const Atom& id : w.game.actors[r.actor].combatSpells)
+		{
+			auto it = w.game.spells.find(id.str());
+			if (it != w.game.spells.end())
+				for (const SpellEffect& e : it->second.effects)
+					if (e.range == 2)
+						return fmaxf(1000.0f, w.game.gmstf("ftargetspellmaxspeed", 1000.0f));
+		}
+	const Object* wpn = w.game.object(r.weapon);
+	// (a bow or thrown weapon with nothing left to shoot or throw: it fights with its fists, npcCombat)
+	if (wpn && wpn->recType == REC_WEAP && isRanged(wpn) && r.ammo <= 0)
+		wpn = nullptr;
+	float dist = 1.0f;
+	if (wpn && wpn->recType == REC_WEAP && isRanged(wpn))
+	{
+		dist = w.game.gmstf("fprojectilemaxspeed", 3000.0f);
+		const Object* ammo = r.ammo > 0 ? w.game.object(r.ammoId) : nullptr;
+		if (ammo && ammo->recType == REC_WEAP)
+			dist *= ammo->speed;
+	}
+	else if (wpn && wpn->recType == REC_WEAP && wpn->reach > 1.0f)
+		dist = wpn->reach;
+	if (dist <= 0.0f)
+		dist = 1.0f;
+	return dist < kCombatDistance ? dist * kCombatDistance : dist;
+}
+
+// (#40) OpenMW's levitation rule in canFight: the player levitating (any magnitude), outdoors, higher over its feet than
+// its attack reaches, and as high over the land under the player (the land alone, not what stands on it: OpenMW's
+// getTerrainHeightAt; a sea's cell with no land of its own counts at -2048, OpenMW's default height). It had no such
+// rule: fish and land creatures under a player levitating off Ebonheart's docks kept the fight, or came back to it
+bool playerLevitatesOutOfReach(World& w, int ri)
+{
+	const Player& p = w.player;
+	if (p.levitate <= 0.0f || w.current < 0 || w.current >= (int)w.cells.size() || w.cells[w.current].interior)
+		return false;
+	const float reach = maxAttackDistance(w, ri);
+	if (reach + w.refs[ri].pos[2] >= p.feet[2])
+		return false;
+	float land = -2048.0f;
+	bool found = false;
+	for (Cell* c : w.scene().cells)
+	{
+		float z;
+		if (c && collisionLandFloor(c->collision, p.feet[0], p.feet[1], 1e6f, -1e6f, &z) && (!found || z > land))
+			land = z, found = true;
+	}
+	return reach < p.feet[2] - land;
+}
 
 // Whether a creature can fight the player where the player is (#36: mwmechanics/canfight.hpp, OpenMW's canFight for the
 // water). Before #36 only one that only swims was held back: a cliff racer dived after a swimming player. One that can't
 // doesn't start a fight (Actors::engageCombat), and in one it backs off if it and the player have swung at each other,
-// else gives the fight up (AiCombat::attack, npcCombat)
+// else gives the fight up (AiCombat::attack, npcCombat). (#40) A person too, by OpenMW's levitation rule alone: a person
+// can fight the player anywhere else, as before
 bool creatureCanFight(World& w, int ri)
 {
 	const Ref& r = w.refs[ri];
-	if (r.recType != REC_CREA)
+	const bool person = r.recType != REC_CREA;
+	const unsigned flags = person ? kPersonMoveFlags : creatureMoveFlags(w.game.actors[r.actor].afloat);
+	const bool levitatingAway = levitationRuleHolds(flags) && playerLevitatesOutOfReach(w, ri);
+	// (a person: only the levitation rule can say no, so the rest is worked out only then. The same answer)
+	if (person && !levitatingAway)
 		return true;
 	const Player& p = w.player;
 	CanFightIn in;
-	in.flags = creatureMoveFlags(w.game.actors[r.actor].afloat);
+	in.flags = flags;
+	in.playerLevitatingOutOfReach = levitatingAway;
 	// (World::isWading and isSwimming: a quarter and nine tenths of the player's height under the surface; this engine's
 	// swim depth, 95, is the nine tenths, fSwimHeightScale)
 	in.playerWading = w.underWater(p.feet[2] + 95.0f * 0.25f / 0.9f);

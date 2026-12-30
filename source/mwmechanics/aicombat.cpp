@@ -217,8 +217,8 @@ void Session::npcCombat(int ri, float dt)
 	if (dist > kHostileGiveUp || playerDead || (!canFight && !backOff))
 	{
 		if (!canFight && !playerDead && dist <= kHostileGiveUp)
-			logf("combat: %s gives up: it can't fight the player there (in the water or on it), and neither has swung at "
-				"the other", r.id.c_str());
+			logf("combat: %s gives up: it can't fight the player there (in the water, on it, or levitating out of its "
+				"reach), and neither has swung at the other", r.id.c_str());
 		r.ai = AI_IDLE;
 		r.fleeing = false;
 		r.swungAtPlayer = false;
@@ -249,7 +249,8 @@ void Session::npcCombat(int ri, float dt)
 		npcSayTopic(ri, "Flee");
 		r.hitAt = -1.0f;
 		r.castSpell = -1;
-		logf("combat: %s flees%s", r.id.c_str(), backOff ? " (it can't fight the player there: in the water or on it)" : "");
+		logf("combat: %s flees%s", r.id.c_str(),
+			backOff ? " (it can't fight the player there: in the water, on it, or levitating out of its reach)" : "");
 	}
 	if (r.fleeing)
 	{
