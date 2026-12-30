@@ -162,5 +162,41 @@ int main()
 		run(c, 0.2f);
 		report("interior-no-floor", c);
 	}
+	// 7. (#39) Creatures and the water: a made-up shore, deep water to dry land in strips 100 wide along x (the sea at 0):
+	// -200, -130, -100, -70, -30, then land at 10. One step of 100 along x from where each stands; "moved" when it went
+	{
+		const std::vector<std::array<float, 5>> shore = {
+			{ 30000, -89000, 32300, -87000, -200 }, { 32300, -89000, 32400, -87000, -130 },
+			{ 32400, -89000, 32500, -87000, -100 }, { 32500, -89000, 32600, -87000, -70 },
+			{ 32600, -89000, 32700, -87000, -30 }, { 32700, -89000, 34000, -87000, 10 } };
+		struct Step { const char* name; unsigned flags; float x, z, dir; };
+		const Step steps[] = {
+			{ "fish-along-deep-water", 0x90, 32250, -150, 1 },
+			{ "fish-into-the-shallows", 0x90, 32550, -60, 1 },
+			{ "fish-on-land-down-to-the-water", 0x90, 32750, 10, -1 },
+			{ "fish-on-land-further-up", 0x90, 32750, 10, 1 },
+			{ "guar-wading-in", 0xC0, 32750, 10, -1 },
+			{ "guar-into-deep-water", 0xC0, 32650, -30, -1 },
+			{ "guar-under-water-back-out", 0xC0, 32450, -100, 1 },
+			{ "swims-and-walks-into-deep-water", 0xD0, 32650, -30, -1 },
+		};
+		for (const Step& st : steps)
+		{
+			Case c = world(true, st.z, st.z, {});
+			World& w = c.s->w;
+			mesh(c.own.cell.collision, shore);
+			c.own.cell.flags |= CELL_WATER;
+			c.own.cell.waterZ = 0.0f;
+			w.game.actors[0].creature = true;
+			w.game.actors[0].afloat = (u8)st.flags;
+			Ref& r = w.refs[0];
+			r.id = st.name;
+			r.recType = REC_CREA;
+			r.pos[0] = r.start[0] = st.x;
+			const float x0 = r.pos[0];
+			c.s->npcStep(0, c.own.cell, st.dir, 0.0f, 100.0f);
+			printf("%s %d %.0f\n", st.name, fabsf(r.pos[0] - x0) > 50.0f ? 1 : 0, r.pos[2]);
+		}
+	}
 	return 0;
 }

@@ -8,6 +8,7 @@
 #include "components/debug/debuglog.hpp"
 #include "components/debug/profile.hpp"
 #include "mwbase/session.hpp"
+#include "mwmechanics/canfight.hpp"
 #include "mwmechanics/combathelpers.hpp"
 
 static const float kNpcSwimDepth = 95.0f;          // as the player's: feet below the surface
@@ -42,6 +43,50 @@ static float actorRoomOver(Cell* const* cells, int count, float x, float y, floa
 			room = fminf(room, 2.0f + t * (kActorHeadroom - 2.0f));
 	}
 	return room;
+}
+
+// (#39) Creatures kept to the water or out of it, as OpenMW keeps them: one that only swims (a slaughterfish, a dreugh)
+// never moves out of it (OpenMW's movement solver refuses a pure water creature's move that would take its body out of
+// the water), one that only walks (a guar, a kagouti, a rat) never goes in deeper than wading (OpenMW's paths for an
+// actor that can't swim keep out of water it would swim in). #38's player saw dreughs and fish on the shore and land
+// creatures running along the sea bed. The depths are the game's own: a swimmer keeps 50 under the surface
+// (zMoverTop), and a walker wades to half a person's height. A step back toward where it belongs is never refused
+// (one an old save or a push left out of place)
+static const float kSwimmerDepth = 50.0f, kWalkerWade = 64.0f;
+
+static float floorAt(Cell** around, int aroundCount, float x, float y, float zTop)
+{
+	float best = -1e9f;
+	for (int k = 0; k < aroundCount; k++)
+	{
+		float z;
+		if (collisionFootFloor(around[k]->collision, x, y, kActorFootReach, zTop, zTop - 6000.0f, &z) && z > best)
+			best = z;
+	}
+	return best;
+}
+
+static bool creatureStepRefused(World& w, const Ref& r, const Cell& cell, Cell** around, int aroundCount, float fz, bool found)
+{
+	if (r.recType != REC_CREA || r.actor < 0 || r.dead || !cell.hasWater())
+		return false;
+	const unsigned flags = creatureMoveFlags(w.game.actors[r.actor].afloat);
+	const float water = cell.waterZ;
+	if (creatureMovesOnlyBy(flags, 0x10u))
+	{
+		// (nothing under the step: open water as far down as the floor test looks)
+		if (!found || fz <= water - kSwimmerDepth)
+			return false;
+		const float here = floorAt(around, aroundCount, r.pos[0], r.pos[1], r.pos[2] + 40.0f);
+		return here < -1e8f || fz >= here - 0.5f;          // (up out of shallows it is already in: still refused)
+	}
+	if (creatureMovesOnlyBy(flags, 0x40u))
+	{
+		if (!found || fz >= water - kWalkerWade)
+			return false;
+		return fz < r.pos[2] - 0.5f;                        // (deeper than it stands: refused; shallower, the way out)
+	}
+	return false;
 }
 
 bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
@@ -220,6 +265,8 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 	float top = zMoverTop(w, r, cell);
 	if (top > -1e8f)
 	{
+		if (creatureStepRefused(w, r, cell, around, aroundCount, fz, found))
+			return false;
 		float mx = body[0] - r.pos[0], my = body[1] - r.pos[1];
 		r.pos[0] = body[0];
 		r.pos[1] = body[1];
@@ -257,6 +304,9 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 		fz = swimZ;
 	}
 	fz = fmaxf(fz, swimZ);
+	// (#39) one that only walks, wading no deeper; one that only swims, stranded on land, only down toward the water
+	if (creatureStepRefused(w, r, cell, around, aroundCount, fz, true))
+		return false;
 	// A step goes down stairs and slopes, not over an edge: dropping more than a stair's height in one
 	// step (the prison ship's guard walked into the stairwell opening and ended up inside the stairs)
 	// (a follower held up outdoors, going where the player went, steps down a ledge as the player did: OpenMW's

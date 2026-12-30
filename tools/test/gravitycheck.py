@@ -25,6 +25,17 @@ WANT = {
     "settled-then-the-floor-goes": (None, 1, "falls as ever once he has stood on a floor"),
     "interior-no-floor": (None, 1, "an interior: falls as ever"),
 }
+# (#39) creatures and the water, one step each: moved wanted, a word on why
+STEPS = {
+    "fish-along-deep-water": (1, "a fish swims on through deep water"),
+    "fish-into-the-shallows": (0, "a fish doesn't swim up into water shallower than its depth"),
+    "fish-on-land-down-to-the-water": (1, "a fish left on land goes down toward the water"),
+    "fish-on-land-further-up": (0, "... and no further onto the land"),
+    "guar-wading-in": (1, "a guar wades into the shallows"),
+    "guar-into-deep-water": (0, "a guar doesn't go into water it would swim in"),
+    "guar-under-water-back-out": (1, "a guar left under the water walks back out"),
+    "swims-and-walks-into-deep-water": (1, "a creature that swims and walks goes into deep water"),
+}
 
 
 def main():
@@ -55,12 +66,18 @@ def main():
         parts = ln.split()
         if len(parts) == 3 and parts[0] in WANT:
             got[parts[0]] = (float(parts[1]), int(parts[2]))
+        if len(parts) == 3 and parts[0] in STEPS:
+            moved[parts[0]] = int(parts[1])
     bad = 0
     for name, (z, falling, why) in WANT.items():
         g = got.get(name)
         ok = g is not None and g[1] == falling and (z is None or abs(g[0] - z) < 1.0)
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}: {why}" + ("" if ok else f" (got {g})"))
+    for name, (want, why) in STEPS.items():
+        ok = moved.get(name) == want
+        bad += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: {why}" + ("" if ok else f" (moved: {moved.get(name)})"))
     log = [ln for ln in p.stderr.splitlines() + p.stdout.splitlines() if "world:" in ln]
     for ln in log[:8]:
         print("   ", ln.strip())
