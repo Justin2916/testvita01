@@ -1409,6 +1409,7 @@ void World::rebuildLoadedLists()
 	for (int i : loadedActors)
 		refs[i].listed = true;
 	g_pickSerial++;
+	loadedListsSerial++;
 }
 
 static bool isActivatable(const Ref& r)

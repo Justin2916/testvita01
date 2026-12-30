@@ -466,6 +466,7 @@ struct World
 	// (per-frame loops use these instead of every loaded reference)
 	std::vector<int> loadedActors, loadedDoors, loadedPickables;
 	void rebuildLoadedLists();
+	u32 loadedListsSerial = 0;            // (#40) one more each time they are rebuilt (lists made from them know they are old)
 	// Moved / turned objects' shapes as boxes where the level placed them (World::update moves them with the object;
 	// worked out again for another object in that slot or a new scale), while their cell is loaded
 	struct MoverShape { int cell = -1, mesh = -1; float scale = 0.0f; std::vector<CollisionBox> boxes; };

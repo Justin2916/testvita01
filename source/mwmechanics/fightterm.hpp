@@ -44,6 +44,8 @@ struct FightCheckCounts
 {
 	unsigned looked = 0, people = 0, skipped = 0, compared = 0, disagreed = 0;
 	unsigned wouldAttack = 0, noSightNeeded = 0;
+	// (#40, with fightcheck: the side check from the list of those fighting held against the walk over every loaded actor)
+	unsigned sidesCompared = 0, sidesDisagreed = 0;
 };
 extern bool g_fightCheck;
 extern FightCheckCounts g_fightCounts;

@@ -15,6 +15,11 @@ struct MechanicsState
 	// asks, each frame on a New 3DS, and most of the time the list is empty
 	std::vector<int> actorDuels;
 	u32 actorDuelsFrame = ~0u;
+	// (#40) the loaded actors in a fight, listed once a frame (and again when the loaded actors change) for
+	// sidesInPlayersFight: every idle actor asks, and each walked every loaded actor for it. One who starts a fight in the
+	// frame is added (makeHostile, the only way into one); the list's own tests are made on each as before
+	std::vector<int> fightingNow;
+	u32 fightingNowFrame = ~0u, fightingNowLists = ~0u;
 	float attackCharge = -1.0f;       // 0..1 while X is held, -1 idle
 
 	int swingCount = 0, castCount = 0;   // blows let go and spells cast (the tests count them)

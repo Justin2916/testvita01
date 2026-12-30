@@ -13,6 +13,8 @@
 #include <malloc.h>
 #include <array>
 #include <functional>
+
+#include "mwmechanics/fightterm.hpp"
 #include <sys/stat.h>
 #include <tex3ds.h>
 #include <citro2d.h>
@@ -23,6 +25,9 @@ void Session::makeHostile(int ri)
 	if (r.dead || r.ai == AI_COMBAT)
 		return;
 	r.ai = AI_COMBAT;
+	// (#40: on this frame's list of those in a fight, when it is made and this one is among the loaded actors)
+	if (fightingNowFrame == w.frame && fightingNowLists == w.loadedListsSerial && r.listed)
+		fightingNow.push_back(ri);
 	r.attackTimer = 0.3f + frand() * 0.5f;
 	r.castTimer = 1.0f + frand() * 2.0f;
 	r.hitAt = -1.0f;
@@ -207,24 +212,68 @@ bool Session::sidesInPlayersFight(int i)
 	const Ref& r = w.refs[i];
 	if (r.dead || r.ally || w.followsPlayer(i))
 		return false;
-	int leader = sideLeader(w, i), side = -1;
-	bool alone = leader == i;
-	for (int a : w.loadedActors)
+	// (#40) Those in a fight, from this frame's list of them (made once, a fight started since added: makeHostile): the
+	// same actors the walk over every loaded actor found, the same tests on each, so the same answer. Every idle actor
+	// asks each frame: up to 132 at once near Ebonheart (#39's log), each looking at every loaded actor, over 17,000
+	// looks a frame. Its side is worked out only once someone is in a fight (sideLeader only looks: who it follows)
+	if (fightingNowFrame != w.frame || fightingNowLists != w.loadedListsSerial)
 	{
-		const Ref& o = w.refs[a];
-		if (a == i || o.dead || o.ai != AI_COMBAT || o.duelFoe >= 0 || !w.active(a))
-			continue;
-		// (one with no leader is a side only with those who follow it)
-		int theirs = sideLeader(w, a);
-		if (theirs == leader && !(alone && theirs == a))
+		fightingNowFrame = w.frame;
+		fightingNowLists = w.loadedListsSerial;
+		fightingNow.clear();
+		for (int a : w.loadedActors)
+			if (w.refs[a].ai == AI_COMBAT)
+				fightingNow.push_back(a);
+	}
+	int leader = -2;
+	// 2: one of its side in a fight was struck by the player; 1: one of its side is in a fight; 0: none
+	auto sideIn = [&](const std::vector<int>& among) {
+		int found = 0;
+		for (int a : among)
 		{
-			side = a;
-			if (o.attacked)
-				return true;
+			if (a >= (int)w.refs.size())
+				continue;
+			const Ref& o = w.refs[a];
+			if (a == i || o.dead || o.ai != AI_COMBAT || o.duelFoe >= 0 || !w.active(a))
+				continue;
+			if (leader == -2)
+				leader = sideLeader(w, i);
+			// (one with no leader is a side only with those who follow it)
+			int theirs = sideLeader(w, a);
+			if (theirs == leader && !(leader == i && theirs == a))
+			{
+				found = 1;
+				if (o.attacked)
+					return 2;
+			}
+		}
+		return found;
+	};
+	const int side = sideIn(fightingNow);
+	// (ux0:data/vitawind/fightcheck: the walk over every loaded actor too, each time, and any disagreement told)
+	if (g_fightCheck)
+	{
+		g_fightCounts.sidesCompared++;
+		const int all = sideIn(w.loadedActors);
+		if (all != side)
+		{
+			static unsigned told = 0;
+			g_fightCounts.sidesDisagreed++;
+			if (++told <= 20)
+				logf("fightcheck: DISAGREE on %s's side: the list of those fighting found %d, every loaded actor %d (the "
+					"walk over every one is used)", r.id.c_str(), side, all);
+			return all == 2 || (all == 1 && sidesSeePlayer(i));
 		}
 	}
-	if (side < 0)
-		return false;
+	if (side == 2)
+		return true;
+	return side == 1 && sidesSeePlayer(i);
+}
+
+// (sidesInPlayersFight: one whose side is in a fight with the player joins it once aware of the player and in sight of them)
+bool Session::sidesSeePlayer(int i)
+{
+	const Ref& r = w.refs[i];
 	float head[3] = { r.pos[0], r.pos[1], r.pos[2] + 110.0f }, eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
 	return npcAware(i) && w.lineOfSight(head, eye);
 }
