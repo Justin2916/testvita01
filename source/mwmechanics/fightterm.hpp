@@ -46,6 +46,8 @@ struct FightCheckCounts
 	unsigned wouldAttack = 0, noSightNeeded = 0;
 	// (#40, with fightcheck: the side check from the list of those fighting held against the walk over every loaded actor)
 	unsigned sidesCompared = 0, sidesDisagreed = 0;
+	// (... and a ray told it passes by a cell's collision walked all the same: mwphysics/physicssystem.cpp)
+	unsigned raysCompared = 0, raysDisagreed = 0;
 };
 extern bool g_fightCheck;
 extern FightCheckCounts g_fightCounts;

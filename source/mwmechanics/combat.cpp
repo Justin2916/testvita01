@@ -1187,6 +1187,9 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			if (g_fightCheck && fc.sidesCompared)
 				logf("fightcheck: %u side checks made from every loaded actor as well, %u disagreed", fc.sidesCompared,
 					fc.sidesDisagreed);
+			if (g_fightCheck && fc.raysCompared)
+				logf("fightcheck: %u rays that passed a cell by walked through it as well, %u disagreed", fc.raysCompared,
+					fc.raysDisagreed);
 			// (#40: those that would attack on sight once aware, and how many of them were sure they couldn't fight the player
 			// where the player is before tracing a line of sight)
 			if (fc.wouldAttack)

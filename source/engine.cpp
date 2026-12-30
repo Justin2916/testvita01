@@ -1149,13 +1149,13 @@ bool Engine::frame()
 		const float* pd = g_profDraw;
 		logf("profile draw: wait %.2f sky %.2f cull %.2f opaque %.2f distant %.2f layers %.2f actors %.2f blend %.2f "
 			"extras %.2f hud %.2f bottom %.2f map %.2f ms, ui draws top %d bottom %d, "
-			"calls disp %d rays %d floors %d steps %d objects %d, replay %d/%d",
+			"calls disp %d rays %d floors %d steps %d objects %d, replay %d/%d, rays past a cell %d",
 			pd[DRAWP_WAIT] / frames, pd[DRAWP_SKY] / frames, pd[DRAWP_CULL] / frames, pd[DRAWP_OPAQUE] / frames,
 			pd[DRAWP_DISTANT] / frames, pd[DRAWP_LAYERS] / frames, g_profActorsMs / frames, pd[DRAWP_BLEND] / frames,
 			pd[DRAWP_EXTRAS] / frames, pd[DRAWP_HUD] / frames, pd[DRAWP_BOTTOM] / frames, pd[DRAWP_MAP] / frames,
 			uiPeakTop, uiPeakBottom, g_profCalls[PCALL_DISPOSITION] / frames, g_profCalls[PCALL_RAYS] / frames,
 			g_profCalls[PCALL_FLOORS] / frames, g_profCalls[PCALL_STEPS] / frames, g_profCalls[PCALL_OBJECTS] / frames,
-			g_replayCount, g_replayMissed);
+			g_replayCount, g_replayMissed, g_profCalls[PCALL_RAYS_PASSED] / frames);
 		g_replayCount = g_replayMissed = 0;
 		extern void hudPartsLog(float hudMs);
 		hudPartsLog(pd[DRAWP_HUD] / frames);      // (the HUD's parts, when it was costly: mwgui/playhud.cpp)
