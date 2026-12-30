@@ -82,6 +82,14 @@ The table's first rows are the run's conditions: the save loaded, the Frame rate
 comparison is only fair where those match. Every number is read from what the log states. A row a build doesn't log
 shows "-" (the parsers read #29's and #30's logs as before).
 
+## Still to look into (performance)
+
+- **Drawing the creatures** (from #40's look at Ebonheart, #39's logs): `actors` in `profile draw` was about 14.7 ms a
+  frame with about 34 creatures on screen, against a 25 ms frame at 40 fps. The aim: cheaper without fewer creatures
+  shown, lower animation quality or a shorter view. Not started.
+- **The sight re-check in a fight** (#40's 8th suggestion, on hold): OpenMW looks again twice a second, ours every frame.
+  To be weighed once #40's speed-ups are measured on the Vita (its `ai combat parts` line gives the lines of sight' share).
+
 ## Optional testing files (off unless the file is there)
 
 **From #38 these are switches on Options > Testing (TESTING.md)**: set there, a switch is on for the next start only and
@@ -96,7 +104,7 @@ restart the game.
 | File | What it does | When to create it | When to remove it |
 |---|---|---|---|
 | `threadtest` | At startup, before the title, makes 600 short threads one after another, each opening a file, and logs `threads: test: ...`. Adds a second or two to the start. | Before the one start meant for this check (from #32). | Right after that start, before the route. |
-| `fightcheck` | The attack on sight's shortcut (#34) checked against the full sum every time it is taken. Logs `diagnostic: the attack on sight's shortcut checked ...` at startup, `fightcheck: N shortcuts worked out in full as well, D disagreed` every 10 s, and a `fightcheck: DISAGREE on ...` line for each disagreement (the first 20; none are expected, and the full sum is used for it). The check costs what the shortcut saves, so the game is no faster than #33 while it is there. | Before one start meant for this check (from #34): play the route once with it. | After that run, before the timed routes: their numbers are taken without it. |
+| `fightcheck` | The fights' shortcuts checked the long way every time they are taken: #34's attack on sight shortcut against the full sum; (#40) the side check's list of those fighting against every loaded actor, and each sight line that passes a cell by walked through it all the same. Logs `diagnostic: the attack on sight's shortcut checked ...` at startup, every 10 s `fightcheck: N shortcuts worked out in full as well, D disagreed`, `fightcheck: N side checks made from every loaded actor as well, D disagreed` and `fightcheck: N rays that passed a cell by walked through it as well, D disagreed`, and a `fightcheck: DISAGREE on ...` line for each disagreement (the first 20 of each kind; none are expected, and the long way's answer is used for it). The checks cost what the shortcuts save, so fights are no faster while it is on. On the Testing page: "Check fight shortcuts". | Before one start meant for this check (from #34; #40's notes say when): a fight among many creatures, Ebonheart's shore. | After that run, before the timed routes: their numbers are taken without it. |
 | `mapcheck` | The corner map's marker sizes (#35) worked out the way before #35 as well, and compared. Logs `diagnostic: the map's marker sizes checked ...` at startup, `mapcheck: N places compared with the way before #35 (T ms that way): all the same` after each load, and a `mapcheck: DIFFERENT for "..."` line for each place that differs (the first 20; none are expected, and the old count is used for it). That run keeps the old ~0.6 s pause a few seconds after each load. | Before one start meant for this check (from #35): one load outdoors is enough. | After that run, before the timed routes. |
 | `offscreenposes` | #35's test file. From #36 what it tried is normal play, so the file does nothing: see `nooffscreenposes`. | - | Delete it whenever convenient. |
 | `nooffscreenposes` | (#36) Switches off what is normal from #36: every person's and creature's bones are worked out at their own rate, in view or not, as before #36. Logs `diagnostic: every actor's bones worked out at its own rate as before #36 (nooffscreenposes)` at startup. Without the file the log says `world: the bones of those out of view left behind their animation's clock (offscreenposes, normal from #36)` and keeps its `offscreenposes:` safety counts each second (both "wrongly" counts 0 expected). | For one comparison run at 40, after the ordinary #36 runs, from the same save. | Right after that run. |
@@ -112,9 +120,107 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #39 (prepared, not yet built)
+## Build #40 (prepared, not yet built)
+
+Fights compared with OpenMW's source (the findings shown and agreed first): the slowdown at Ebonheart, the weapon's speed,
+and a levitating player. Nothing about the drawing, the loading or the saves changes.
+
+### Changes
+
+Speed-ups (the same fights, worked out with less work: tools/test/combatcheck.py, below, finds every frame the same):
+
+1. **"Could I fight there?" before the sight line** (`mwmechanics/combat.cpp`): a creature that would attack on sight asks
+   whether it could fight you where you are before tracing its line of sight, as OpenMW does. #39's Ebonheart log: about
+   40 fish and dreugh under you, once you were out of the water, each traced a line through the land every frame (about
+   460 ray tests a frame, about 8 ms). The log's new line `ai: N would attack on sight; M of them couldn't fight the
+   player there, no line of sight traced` counts them.
+2. **The list of those fighting made once a frame** (`mwmechanics/actors.cpp`): every idle creature and person asked "is
+   someone of my side in a fight?" by looking at every loaded actor (up to 132 actors near Ebonheart in #39's log: over
+   17,000 looks a frame). Now the
+   few fighting are listed once a frame and each asks only of them.
+3. **Sight lines skip the cells they don't pass** (`mwphysics/physicssystem.cpp`): a line of sight was walked through every
+   loaded cell's collision, a step at a time, even one it never comes near. One that passes a cell by more than two of
+   its grid squares now skips it (the walk could find nothing there). `profile draw` ends with `rays past a cell N`.
+
+Measurement (nothing about play changes):
+
+4. **Where a fight's time goes**: `ai combat parts a frame (the same frames): can it fight there, fleeing, lines of sight,
+   chasing, combat moves, the rest`, timed one frame in eight as the AI's other parts.
+- **The ordinator's fall** (`mwphysics/movementsolver.cpp`): `world: X falls from Z (floor F) at x y in "cell" (grid)`.
+
+Gameplay, as OpenMW:
+
+5. **Weapons swing at their speed** (`mwmechanics/aicombat.cpp`, `mwrender/animation.cpp`): an enemy's blow, its wind-up
+   and follow-through play at the speed of the weapon it holds (a 2.5 dagger two and a half times as fast as a 1.0
+   longsword; fists and a creature's own attacks at 1). The pause before its next blow is OpenMW's: 0.1 s plus up to
+   0.99 s at random, counted down a quarter second at a time once the blow is over: 0.25 to 1.25 s, about 0.8 on average,
+   the same at every speed (it was about 0.8 at speed 1, but the weapon's speed changed the pause, not the swing). The
+   blows' timing in your logs (`combat: enemy blows ...`) will show the difference.
+6. **A levitating player out of reach** (`mwmechanics/canfight.hpp`, `combat.cpp`): outdoors, a creature that can't fly,
+   or a person, gives the fight up on a player levitating higher over it and over the land than its attack reaches; one
+   that has traded blows with you backs off instead, and both come back once you're down. Cliff racers and other fliers
+   follow you up. Archers and throwers with something left to shoot or throw, and casters with a spell that reaches,
+   reach far enough to fight on (OpenMW's 3000 for a bow's arrow at speed 1); one out of arrows fights with its fists,
+   so it is treated as the others. The land's height is the land's alone, not a building's (OpenMW's). And as in OpenMW,
+   one whose side is merely in a fight joins it only where it could fight you (one whose side you struck joins at once,
+   as before). The log says `gives up: it can't fight the player there (in the water, on it, or levitating out of its
+   reach)`.
+
+Not changed:
+
+- **The wind-up by the blow's strength** (#40's 7th suggestion): OpenMW holds a blow's wind-up longer for a harder one,
+  between its animation's "min attack" and "max attack" marks. The converter doesn't keep those marks for the third-person
+  animations (it does for the first person's), so it can't be matched exactly without a converter change and converting
+  again. Left for a later build.
+- **The sight re-check in a fight** (the 8th): on hold, see "Still to look into".
+- Every existing exception stays as it was: fish never flee onto the shore (#37), a creature that can't get any closer
+  stands still, a fish fights one in its reach and its sight (#27).
+
+### Checked on the PC
+
+- `tools/test/combatcheck.py` (new): the game's own fight code on a made-up shore, 31 creatures and people (fish,
+  dreugh, kagouti, guar, cliff racers, two bandits with a fast dagger and a slow hammer, people, a guard, a follower), the
+  player going a set way for 72 s: on land, wading, swimming, levitating over the sea and the land, walking on the water,
+  on a ledge, behind a wall. After speed-ups 1, 2 and 3, all 22,392 lines of its frame-by-frame record were the same as
+  #39's (and the sight line ray tests over the run down from 93,495 to 64,506, 51,548 of those skipping a cell). With
+  the `fightcheck` switch on, 45,000 side checks and 51,000 skipped rays worked out the long way too: 0 disagreed. Its
+  rules for 5 and 6: the bandits' blows wind up in 0.20 and 0.56 s and their animations run at 2.5x and 0.9x, the
+  pauses 0.25 to 1.25 s (0.87 on average over 82 blows); a kagouti and a dreugh give up on the levitating player, the
+  bandits and a dreugh that swung back off, all come back afterwards, a cliff racer follows. Those rules fail on #39's
+  code. A second run adds two archers: the one with arrows keeps fighting and shooting a levitating player, the one
+  out of arrows backs off like the bandits and comes back (a run of its own: more actors throw everyone's dice
+  differently, so the first run stays as it was checked).
+- `tools/test/canfight_check.py`: the rule against OpenMW's own, written out from its source, over all 256 creature
+  movement flags and a person, in every place (now levitating too): 3,084 answers, 0 different.
+- Only the Vita can say how much faster Ebonheart is, and how the fights feel.
+
+### Expected, not measured (estimates)
+
+- Ebonheart's shore with many fish: the AI's `choices` from about 8-13 ms to a few, so about 19 fps to about 23 (the
+  creatures' drawing, about 15 ms there, is unchanged: "Still to look into").
+- Elsewhere: little change; frame rates on the benchmark's route the same.
+
+### Before installing
+
+No converting needed: install the VPK over #39. Saves and settings stay as they are.
+
+### Test (TESTING.md)
+
+1. The benchmark once, with your usual save and route (the same as #39's, to compare).
+2. Play as usual. If you can: Ebonheart's shore with the slaughterfish, levitating over them and over land creatures, and
+   fights with fast and slow weapons (a dagger and a war axe or hammer).
+3. Options > Testing > Pack logs; send `vitawind-logs.zip`.
+
+## Build #39 (tested on the Vita)
 
 World fixes and faster loading. Combat is #40's (compared with OpenMW's source first, the findings shown before any change).
+
+Tested (logs b39-0001 to 0003, `tools/perf/history/build39.json`): the benchmark like for like with #38's second run
+(same save, route and settings): 40 fps pass 39.0 fps, 1% low 28, the same as #38; 30 fps pass 30.0. Loading: a
+clothing or body file opened in 19.4 ms (#38: 85.6), a loose file 16.0 ms (45.4); the view in full detail 10.1 s after
+the load (15.1); a cell streamed in 753 ms on average (847). Play: the ordinator stands on the Vivec bridge's walkway
+again, slaughterfish and land creatures keep to their ground, an OpenMW save's interiors map and items came over. Your
+own play's log (b39-0002) found the Ebonheart slowdown, about 19 fps among 40 fish: #40's subject.
 
 ### Changes
 
