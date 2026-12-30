@@ -12,6 +12,7 @@
 #include "components/debug/debuglog.hpp"
 #include "mwrender/npcanimation.hpp"
 #include "mwrender/renderingmanager.hpp"
+#include "components/files/datapath.hpp"
 #include "components/files/zfile.hpp"
 
 template <typename T> static bool rd(FILE* f, T& v) { return fread(&v, sizeof(T), 1, f) == 1; }
@@ -201,8 +202,8 @@ void dropDrawOffset(const FpPiece& piece, float off[3])
 FpPiece* fpLoadPiece(World& w, const Skeleton& sk, const std::string& name, bool* missing)
 {
 	g_fpPieceReads++;
-	char path[256];
-	snprintf(path, sizeof(path), "%s/fp/%s.fpm", w.dataDir, name.c_str());
+	const std::string where = fpPath(w.dataDir, name);
+	const char* path = where.c_str();
 	FILE* f = zopen(path);
 	if (!f)
 	{
