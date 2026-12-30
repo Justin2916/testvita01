@@ -122,11 +122,13 @@ def report(path):
         elif s.startswith("benchmark: settings: "):
             bench_settings = s[len("benchmark: settings: "):]
         elif s.startswith("benchmark: ") and ": " in s[len("benchmark: "):] and " fps, 1% low " in s:
-            mm = re.match(r"benchmark: (\S+): ([\d.]+) fps, 1% low ([\d.]+) fps, middle frame ([\d.]+) ms, (\d+) pauses", s)
+            # (#39 gives the average frame time; #38 gave the middle one)
+            mm = re.match(r"benchmark: (\S+): ([\d.]+) fps, 1% low ([\d.]+) fps, (middle|average) frame ([\d.]+) ms, (\d+) pauses", s)
             if mm:
                 r = re.search(r"route walked (\d+)%, held up (\d+), skipped (\d+)", s)
-                bench.append({"pass": mm[1], "fps": float(mm[2]), "low": float(mm[3]), "middle ms": float(mm[4]),
-                              "pauses": int(mm[5]), "line": s[len("benchmark: "):],
+                bench.append({"pass": mm[1], "fps": float(mm[2]), "low": float(mm[3]), f"{mm[4]} ms": float(mm[5]),
+                              "average ms": float(mm[5]) if mm[4] == "average" else None,
+                              "pauses": int(mm[6]), "line": s[len("benchmark: "):],
                               "route walked %": int(r[1]) if r else None, "held up": int(r[2]) if r else None,
                               "skipped": int(r[3]) if r else None,
                               # (#38: a pass that skipped part of the route, was held up repeatedly or didn't reach its end
@@ -754,7 +756,7 @@ def report(path):
         "fps outside fights (mean)": parts["calm"],
         "notes taken": sum(1 for _, m in marks if m.startswith("note ux0")) if launch else None,
         "settings changed": sum(1 for _, m in marks if m.startswith("setting ")) if launch else None,
-        **{f"benchmark {b['pass']}: {k}": b[k] for b in bench for k in ("fps", "low", "pauses", "route walked %", "held up",
+        **{f"benchmark {b['pass']}: {k}": b[k] for b in bench for k in ("fps", "low", "average ms", "pauses", "route walked %", "held up",
                                                                        "skipped", "like for like") if b[k] is not None},
         "startup: Data Files listed in ms": startup_list,
         "file check in the background s": round(((check_to or check_from) - check_from) / 1000, 1) if check_from is not None else None,

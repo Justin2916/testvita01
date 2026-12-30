@@ -101,6 +101,8 @@ stops the benchmark early** and shows the results so far.
 the save list or `settings.txt`: the log says so if anything tried. Your next start is an ordinary one.
 
 **The results** are on the results screen, in the log (`benchmark:` lines) and in `benchmark/results-<launch>.txt`.
+Each pass gives its frame rate, its 1% low (the slowest frames'), the average frame time (from #39; #38 gave the middle
+one) and its pauses over a tenth of a second.
 Pack logs takes them, with the recorded route. Your character replays your walk: where you were at each moment, looking
 where you looked, standing where you stood, through the doors and teleports you took, casting what you cast (it always
 lands in the benchmark, so a failed roll can't change the route) and levitating where you levitated. If something holds it up (a closed

@@ -112,7 +112,62 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #38 (prepared, not yet built)
+## Build #39 (prepared, not yet built)
+
+World fixes and faster loading. Combat is #40's (compared with OpenMW's source first, the findings shown before any change).
+
+### Changes
+
+- **Fewer slow file openings** (the SD card searches a folder from its start each time a file is opened, so a file in a
+  folder of thousands takes longer). #38's benchmark logs: the clothing and body pieces (`data/fp`, 3,537 files in one
+  folder) took 85.6 ms an opening, 9.4 s in all; the loose textures (`Data Files/Textures`, 4,731 files) 178 ms, 4.1 s;
+  the cells, already split into 64 folders, 12 ms.
+  - The pieces now go in 64 folders as the cells do (`tools/convert/level.py`, `components/files/datapath.hpp`
+    `fpPath`). Data converted before still reads (the game looks for `fp/layout.txt`).
+  - The converter packs the loose pictures (Textures, Icons, BookArt) into `vitawind-pictures.bsa` in the copied
+    `Data Files` (`tools/convert/picturepack.py`), read as Morrowind's own archives are, from one index. A loose picture
+    found later, and `data/files`, still win over it (`components/vfs/manager.cpp`). The log says how many come from it,
+    and over how many old loose copies, which can be deleted.
+  - The first start says in the log when a converted folder holds old files the conversion didn't make.
+- **The ordinator in the Vivec bridge** (`mwphysics/movementsolver.cpp`): his cell came in before the deck's, so he fell
+  from the walkway onto the floor inside the deck, and the saves kept him there. Now someone new to the loaded cells is
+  held where the level placed them until the cells round them are in, and someone standing under a floor at the height
+  they were placed at, with room over it, is put back on it (it mends saves that hold him in the deck). A merchant behind
+  a counter, someone who has stood on a floor since, and interiors are left as they were.
+- **Creatures and the water** (same file): a fish or slaughterfish doesn't swim up into water shallower than its depth (50
+  under the surface) or onto land, and a land creature doesn't walk into water deeper than it wades (64); one already
+  in the wrong place can still go the right way. Creatures that both swim and walk are unchanged.
+- **Animations' pace** (`mwrender/animation.cpp`): a walk, run or fly cycle follows how fast the creature moves, climbs
+  and dives included, or how fast the AI asks it to move when that is more (as OpenMW). A cliff racer diving at you, or
+  hovering against you to bite, covered little ground and flapped at half speed. #35's and #36's animation work is
+  unchanged (the clocks still run every frame; only the bones of the unseen wait).
+- **OpenMW saves bring the interiors' map over** (`mwstate/omwsave.cpp`, `mwgui/mapwindow.cpp`): OpenMW's explored areas
+  of every interior, made the game's own the first time you're in each (the map's area is only known then), and kept in
+  the save till then. A map the game already has of an interior is never laid over. Your Vita saves are unchanged: only
+  a save brought over from OpenMW carries them. save33: 905 interiors, about 150 KB more in each save till visited.
+- **The benchmark** gives the average frame time, not the middle one (the report tool reads both).
+
+### Expected, not measured (estimates)
+
+- Loading: the clothing and body pieces' 9.4 s of openings down to about 1.3 s, the loose pictures' 4.1 s to almost
+  nothing. Spread over the loading threads, so the land and people come in sooner, not the whole load shorter by 12 s.
+- Frame rate: unchanged (the new checks run once per actor as it comes in, and on a creature's step only near water).
+
+### Before installing
+
+Convert again (both file changes need it). On the Vita, delete `ux0:data/vitawind/data` before copying the new `data`,
+or at least its `fp` folder: old pieces left beside the new folders would still be searched. The old loose pictures in
+`ux0:data/vitawind/Data Files` (the `Textures`, `Icons` and `BookArt` folders) can be deleted too, to free space: the new
+`Data Files` has them in its archive. Your saves and settings are elsewhere and stay.
+
+### Test (TESTING.md)
+
+1. The benchmark once, with your usual save and route.
+2. Play as usual: the Vivec bridge (the ordinator on the walkway), slaughterfish near the shore, cliff racers diving,
+   and an interior you explored in OpenMW (an OpenMW save, loaded once, then saved here).
+3. Options > Testing > Pack logs; send `vitawind-logs.zip`.
+
+## Build #38 (tested on the Vita)
 
 Testing made easier: no hand-made files, one file to send. TESTING.md is the guide. Combat and the land are #39's.
 

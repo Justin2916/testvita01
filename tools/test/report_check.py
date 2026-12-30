@@ -57,7 +57,7 @@ FORMATS = {
     "mark: setting %s %s -> %s": "source/components/settings/settings.cpp",
     "mark: note %s (picture %s, %llu ms; %d near you)": "source/mwbase/momentnote.cpp",
     "benchmark: %s": "source/testdrive/benchmark.cpp",
-    "%s: %.1f fps, 1%% low %.0f fps, middle frame %.1f ms, %d pauses over 0.1 s, %.0f s timed%s%s%s": "source/testdrive/benchmark.cpp",
+    "%s: %.1f fps, 1%% low %.0f fps, average frame %.1f ms, %d pauses over 0.1 s, %.0f s timed%s%s%s": "source/testdrive/benchmark.cpp",
     "; route walked %d%%, held up %d, skipped %d%s%s": "source/testdrive/benchmark.cpp",
     "view %d%%, detail %d%%, people %d%%, movement %d, far detail %d, full view": "source/testdrive/benchmark.cpp",
     " (NOT LIKE FOR LIKE: compare with care)": "source/testdrive/benchmark.cpp",

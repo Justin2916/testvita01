@@ -78,6 +78,9 @@ buffer comes out of CDRAM first, so `Gxm::startLibrary` runs before the pools ar
    GOG. The Steam version is recommended: it is the one this is tested with.
 2. Copy the `vitawind` folder it makes into `ux0:data`. It holds all the game needs, about 2 GB: `data`, what the converter
    made, and `Data Files`, Morrowind's own archives, sounds and music (and any loose files mods added), read as they are.
+   From #39 the loose pictures (Textures, Icons, BookArt) come packed in `vitawind-pictures.bsa`, as the card opens a file in a
+   folder of thousands slowly. Over an older conversion, delete `ux0:data/vitawind/data` first (old files left in its
+   folders are still searched), and the old `Textures`, `Icons` and `BookArt` in `Data Files` can go.
 3. Install `vitawind.vpk` with VitaShell and start it. When something is missing, cut short or a folder too deep, it says what
    and what to do (`mwgui/setupscreen.cpp`). The first start counts the converted files, about four seconds.
 
@@ -127,8 +130,9 @@ The autosave there was is kept among the saves first, then the character brought
 What comes over: the character with custom class, skills and level progress, what they carry and wear, potions, spells and
 items made in play, quests, journal, topics, factions, crimes, kills, the mark, and what changed in the world (containers,
 the dead, doors, locks, things dropped or taken, scripts), the objects of the plugins the data was converted with included
-(a plugin's fort cleared, its doors opened). What doesn't: things of plugins the data wasn't converted with, spell effects
-still running, the map of interiors. Creatures from levelled lists are rolled again. Format 37 (OpenMW 0.49) is what it was
+(a plugin's fort cleared, its doors opened), and from #39 the explored parts of interiors' maps (each made the game's own
+the first time you're in it, never over a map the game already has of it). What doesn't: things of plugins the data
+wasn't converted with, spell effects still running. Creatures from levelled lists are rolled again. Format 37 (OpenMW 0.49) is what it was
 made for; format 16 (OpenMW 0.48, which wrote ids as plain names, cells as SPAC and CIDX, counts as COUN and effects by number)
 reads too.
 

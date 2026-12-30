@@ -410,8 +410,9 @@ static std::string passLine(const Pass& p)
 		snprintf(route, sizeof(route), "; route walked %d%%, held up %d, skipped %d%s%s", walked, p.heldUp, p.skipped,
 			p.reachedEnd ? "" : ", did not reach the end", like ? "" : " (NOT LIKE FOR LIKE: compare with care)");
 	}
-	snprintf(line, sizeof(line), "%s: %.1f fps, 1%% low %.0f fps, middle frame %.1f ms, %d pauses over 0.1 s, %.0f s timed%s%s%s",
-		p.name.c_str(), fps, low > 0.0f ? 1000.0f / low : 0.0f, percentile(p.frames, 0.5f), pauses, secs, load,
+	// (#39: the average frame time, not #38's middle one: a run of slow frames among quick ones moves it, as it moves the fps)
+	snprintf(line, sizeof(line), "%s: %.1f fps, 1%% low %.0f fps, average frame %.1f ms, %d pauses over 0.1 s, %.0f s timed%s%s%s",
+		p.name.c_str(), fps, low > 0.0f ? 1000.0f / low : 0.0f, p.frames.empty() ? 0.0f : 1000.0f * secs / p.frames.size(), pauses, secs, load,
 		p.quiet ? ", checks off" : "", route);
 	return line;
 }
