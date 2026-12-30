@@ -160,12 +160,14 @@ bool Engine::prepare()
 	if (testSwitch("threadtest"))
 		sysThreadTableTest(600);
 	// (#34: the attack on sight's shortcut checked against the full sum each time it's taken, disagreements logged;
-	// ux0:data/vitawind/fightcheck present. The check costs what the shortcut saves)
+	// ux0:data/vitawind/fightcheck present. The check costs what the shortcut saves. #40: and the side check's list of
+	// those fighting, and the rays that pass a cell by: mwmechanics/actors.cpp, mwphysics/physicssystem.cpp)
 	{
 		extern bool g_fightCheck;
 		g_fightCheck = testSwitch("fightcheck");
 		if (g_fightCheck)
-			logf("diagnostic: the attack on sight's shortcut checked against the full sum (fightcheck): no faster than #33");
+			logf("diagnostic: the attack on sight's shortcut checked against the full sum, and #40's side check and rays the "
+				"long way too (fightcheck): fights cost more");
 		// (#35: the corner map's marker sizes worked out the way before #35 too, ux0:data/vitawind/mapcheck present: that
 		// run keeps the pause after a load)
 		extern bool g_mapCheck;

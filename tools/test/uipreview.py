@@ -33,7 +33,7 @@ SCENES = {
     # the list's end, All off
     "testing": (SAVES, "120 RIGHT; 5 RIGHT; 5 RIGHT; 10 A; 40 R; 5 R; 5 R; 5 R; 5 R; 20 SHOT:testing.bmp; 5 DOWN; 10 SHOT:testing-save.bmp; "
                        "5 DOWN; 10 SHOT:testing-route.bmp; 5 DOWN; 10 SHOT:testing-pack.bmp; 5 A; 20 SHOT:testing-packed.bmp; 5 DOWN; 5 A; 10 SHOT:testing-switch.bmp; "
-                       "5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 10 SHOT:testing-end.bmp; 5 Y; 10 SHOT:testing-alloff.bmp; "
+                       "5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 5 DOWN; 10 SHOT:testing-fightcheck.bmp; 5 DOWN; 5 DOWN; 10 SHOT:testing-end.bmp; 5 Y; 10 SHOT:testing-alloff.bmp; "
                        "5 QUIT",
                 {"benchmark/setup.txt": "save ux0:data/vitawind/saves/save_003.json\n",
                  "benchmark/route.txt": "jump 1000 2000 300 0.5 out -\nwalk 1400 2000 300 0.5 out -\nwalk 1800 2100 300 0.5 out -\n"}),
