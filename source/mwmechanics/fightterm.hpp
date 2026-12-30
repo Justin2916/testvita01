@@ -38,10 +38,12 @@ inline bool fightTermShort(const FightTermSettings& s, int fight, float distance
 
 // The people's loop's looks at it (Session::fightReaches100), told every ten seconds with the AI's lines (combat.cpp):
 // creatures and people looked at, people the shortcut answered, and with ux0:data/vitawind/fightcheck (g_fightCheck)
-// how many of those had the full sum worked out too and how many it disagreed with
+// how many of those had the full sum worked out too and how many it disagreed with. (#40) And of those that would attack
+// on sight, how many were sure they couldn't fight the player there before their line of sight was traced (none traced)
 struct FightCheckCounts
 {
 	unsigned looked = 0, people = 0, skipped = 0, compared = 0, disagreed = 0;
+	unsigned wouldAttack = 0, noSightNeeded = 0;
 };
 extern bool g_fightCheck;
 extern FightCheckCounts g_fightCounts;

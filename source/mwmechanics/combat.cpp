@@ -70,6 +70,17 @@ static std::string weaponUpSound(const Object* wpn)
 	return std::string("Item Weapon ") + up[t >= 0 && t <= 11 ? t : 3] + " Up";
 }
 
+// (#40) The attack on sight's question whether it could fight the player there (creatureCanFight), counted for the AI's
+// line: how many were sure they couldn't before a line of sight was traced
+bool Session::wouldAttackOnSight(int ri)
+{
+	g_fightCounts.wouldAttack++;
+	if (creatureCanFight(w, ri))
+		return true;
+	g_fightCounts.noSightNeeded++;
+	return false;
+}
+
 void Session::warmWeapon(bool now)
 {
 	const Object* wpn = playerWeapon();
@@ -1070,7 +1081,12 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				npcDuel(i, dt);
 			// (never one on the player's side: a summon or a companion with a high Fight follows instead; OpenMW keeps the
 			// player's followers out of picking a fight with them)
-			else if (aggressive && !r.ally && !menu && !calm && npcAware(i) && w.lineOfSight(head, eye) && creatureCanFight(w, i))
+			// (#40) Whether it could fight the player there at all is asked before its line of sight is traced: both only look
+			// (neither changes anything), so the answer is the same. A fish that has given up on a player out of the water
+			// asks it again each frame, and traced a line through the land first: 40 fish under a player levitating off
+			// Ebonheart took about 8 ms a frame on the Vita (#39's logs: 460 ray tests a frame). OpenMW's engageCombat asks
+			// canFight first too
+			else if (aggressive && !r.ally && !menu && !calm && npcAware(i) && wouldAttackOnSight(i) && w.lineOfSight(head, eye))
 			{
 				r.aggressor = true;
 				makeHostile(i);
@@ -1168,6 +1184,11 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 						: "");
 			if (g_fightCheck && fc.looked)
 				logf("fightcheck: %u shortcuts worked out in full as well, %u disagreed", fc.compared, fc.disagreed);
+			// (#40: those that would attack on sight once aware, and how many of them were sure they couldn't fight the player
+			// where the player is before tracing a line of sight)
+			if (fc.wouldAttack)
+				logf("ai: %u would attack on sight; %u of them couldn't fight the player there, no line of sight traced (%.0f%%)",
+					fc.wouldAttack, fc.noSightNeeded, 100.0f * fc.noSightNeeded / fc.wouldAttack);
 		}
 		g_fightCounts = FightCheckCounts();
 		aiToldAt = sysTimeMs();
