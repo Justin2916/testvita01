@@ -58,7 +58,10 @@ static void shimmerStage(u32 rgb);
 static const float kFovY = 60.0f;      // the first-person arms' view, always (OpenMW's own first-person field of view)
 // The world's: kFovY, or wider seen through a werewolf's eyes in first person (OpenMW's General_Werewolf_FOV; engine.cpp)
 float g_worldFovY = kFovY;
-static const float kNear = 5.0f;
+// The view's nearest distance: OpenMW's (settings-default.cfg [Camera] near clip = 1). It was 5, the corners of that
+// plane 7.7 from the eye: a cave's roof the head stopped 4 from was cut through (#41's notes, #42). The depth test
+// keeps its precision: nearer is bigger, the far end 0, in the GPU's own 32-bit float depth while a scene is drawn
+static const float kNear = 1.0f;
 static const float kInteriorFar = 12000.0f;
 
 void rendererInit()

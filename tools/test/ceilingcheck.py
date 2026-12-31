@@ -1,7 +1,8 @@
 """The levitating player and a cave's roof (#41), on the game's own code: tools/test/native/ceilingcheck_main.cpp linked
 with the PC build's objects (python tools/test/native/build.py first) runs playerUpdate in a made-up cave. #40's player
-flew up to a roof in Ebonheart, Underground Caves and saw through it. The view's near plane reaches 7.7 from the eye, so
-the eye is kept 10 from a roof off the ground; passages and walking are as they were.
+flew up to a roof in Ebonheart, Underground Caves and saw through it. From #42 the view starts 1 ahead, as OpenMW's
+(renderingmanager.cpp kNear, read from there): its corners, 1.54 from the eye, stay short of every roof and wall the body
+stops at; passages and walking are as they were.
     python tools/test/ceilingcheck.py
 Exit 0 when every case ends as it should."""
 import importlib.util
@@ -15,12 +16,24 @@ spec = importlib.util.spec_from_file_location("nativebuild", HERE / "build.py")
 nb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nb)
 
-NEAR_CORNER = 7.7   # the near plane's corners from the eye: nearer than this, a surface can be cut through
+
+def near_corner():
+    """The near plane's corners from the eye (nearer than this, a surface can be cut through): kNear in the game's own
+    source, 60 degrees high, 960 x 544."""
+    import math
+    import re
+    src = (ROOT / "source" / "mwrender" / "renderingmanager.cpp").read_text(encoding="utf-8")
+    near = float(re.search(r"static const float kNear = ([0-9.]+)f;", src).group(1))
+    half_h = near * math.tan(math.radians(30.0))
+    return math.sqrt(near * near + half_h * half_h + (half_h * 960 / 544) ** 2)
+
+
+NEAR_CORNER = near_corner()
 
 # case: (test, a word on why)
 WANT = {
     "flat-roof-eye-room": (lambda v: v >= NEAR_CORNER + 1.0, "levitating up into a flat roof: the eye kept clear of it"),
-    "flat-roof-feet": (lambda v: v >= 255.0, "... and the body still goes up to near it (no more than 10 lower)"),
+    "flat-roof-feet": (lambda v: v >= 255.0, "... and the body still goes up to it"),
     "sloped-roof-eye-room": (lambda v: v >= NEAR_CORNER + 1.0, "up into a roof sloping 45 degrees: the eye kept clear"),
     "sloped-roof-flying-along-least-room": (lambda v: v >= NEAR_CORNER, "flying on under the slope: kept clear all along"),
     "low-passage-flying-distance": (lambda v: v >= 400.0, "levitating along a passage 150 high: goes along it"),
