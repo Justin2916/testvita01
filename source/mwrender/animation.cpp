@@ -14,6 +14,7 @@
 #include "platform/console.hpp"
 #include "components/debug/debuglog.hpp"
 #include "platform/memstat.hpp"
+#include "platform/sys.hpp"
 #include "components/files/zfile.hpp"
 
 // ---- 3x4 matrices: rows [r00 r01 r02 tx | r10 r11 r12 ty | r20 r21 r22 tz]
@@ -92,11 +93,22 @@ static void sampleVec(const std::vector<VecKey>& keys, float t, float* v);
 static void readRotKeys(FILE* f, std::vector<RotKey>& out, u32 count)
 {
 	out.resize(count);
-	float k[5];
-	for (u32 i = 0; i < count && fread(k, 4, 5, f) == 5; i++)
+	auto part = [](float v) { return (s16)lroundf(fmaxf(-1.0f, fminf(1.0f, v)) * 32767.0f); };
+	// (#42: 64 keys a read, not one: each fread was a trip through stdio and the packed file's stream; 1.3 KB of the
+	// readers' 64 KB stacks)
+	float k[64 * 5];
+	for (u32 i = 0; i < count;)
 	{
-		auto part = [](float v) { return (s16)lroundf(fmaxf(-1.0f, fminf(1.0f, v)) * 32767.0f); };
-		out[i] = { k[0], part(k[1]), part(k[2]), part(k[3]), part(k[4]) };
+		const u32 want = count - i < 64 ? count - i : 64;
+		const u32 got = (u32)fread(k, 20, want, f);
+		for (u32 j = 0; j < got; j++)
+		{
+			const float* q = k + j * 5;
+			out[i + j] = { q[0], part(q[1]), part(q[2]), part(q[3]), part(q[4]) };
+		}
+		i += got;
+		if (got < want)
+			break;
 	}
 }
 
@@ -246,18 +258,45 @@ bool skeletonsLoad(const char* path)
 	// One file per skeleton next to it: only count them now, read each when first needed
 	std::string dir = path;
 	dir = dir.substr(0, dir.rfind('/'));
+	// (#42) Counted by doubling, then halving: a look on the Vita's card is ~12 ms, and one a file (94 of them) was 1.2 s of
+	// every launch (#41). The converter writes skel_0 .. skel_<n-1> and removes any past them (tools/convert/level.py),
+	// so the first one missing ends them, as when they were counted one by one; a missing one is said when it is needed
+	const u64 t0 = sysTimeMs();
 	struct stat st;
-	int files = 0;
 	char one[256];
-	while (snprintf(one, sizeof(one), "%s/skel_%d.skl", dir.c_str(), files), stat(one, &st) == 0)
-		files++;
+	int looks = 0;
+	auto has = [&](int k) {
+		looks++;
+		snprintf(one, sizeof(one), "%s/skel_%d.skl", dir.c_str(), k);
+		return stat(one, &st) == 0;
+	};
+	int files = 0;
+	if (has(0))
+	{
+		int missing = 1;          // (files: known there up to it; missing: known not there)
+		files = 1;
+		while (missing < (1 << 20) && has(missing))
+		{
+			files = missing + 1;
+			missing *= 2;
+		}
+		while (files < missing)
+		{
+			const int mid = files + (missing - files) / 2;
+			if (has(mid))
+				files = mid + 1;
+			else
+				missing = mid;
+		}
+	}
 	if (files > 0)
 	{
 		sysLockInit(&s_skelLock);
 		s_skelDir = dir;
 		g_sharedSkeletons.assign(files, Skeleton());
 		s_skelLoaded.assign(files, false);
-		logf("actors: %d shared skeletons (read as needed)", files);
+		logf("actors: %d shared skeletons (read as needed; counted in %d looks, %llu ms)", files, looks,
+			(unsigned long long)(sysTimeMs() - t0));
 		return true;
 	}
 	FILE* f = zopen(path);
