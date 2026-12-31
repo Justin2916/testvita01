@@ -10,6 +10,7 @@
 #include "extern/cjson/cJSON.h"
 #include "components/debug/debuglog.hpp"
 #include "components/files/zfile.hpp"
+#include "components/misc/jsonarena.hpp"
 #include "mwworld/containerstore.hpp"
 #include <strings.h>
 #include "mwworld/esmhelpers.hpp"
@@ -256,11 +257,21 @@ static std::vector<SpellEffect> readEffects(const cJSON* list)
 // valid until the next call (or sectionDone).
 static cJSON* s_section = nullptr;
 static std::string s_dataDir;
+// (#42) While gameLoad runs, a section's parts are parsed into this (components/misc/jsonarena.hpp): all of a part's
+// nodes go at once when it is done with (sectionDone), as they went one free at a time before
+static JsonArena* s_arena = nullptr;
+
+static cJSON* parseSection(const char* text)
+{
+	return s_arena ? s_arena->parse(text) : cJSON_Parse(text);
+}
 
 static void sectionDone()
 {
 	cJSON_Delete(s_section);
 	s_section = nullptr;
+	if (s_arena)
+		s_arena->release();
 }
 
 // Reads game_<file>.json and returns its <name> member (nullptr: no such file)
@@ -272,7 +283,7 @@ static const cJSON* sectionFile(const std::string& file, const char* name)
 	char* text = zreadAll(path.c_str(), &size);
 	if (!text)
 		return nullptr;
-	s_section = cJSON_Parse(text);
+	s_section = parseSection(text);
 	free(text);
 	if (!s_section)
 	{
@@ -334,7 +345,7 @@ static const cJSON* section(const cJSON* root, const char* name)
 			char* t = zreadAll(part.c_str(), &size);
 			if (!t)
 				break;
-			cJSON* doc = cJSON_Parse(t);
+			cJSON* doc = parseSection(t);
 			free(t);
 			if (!doc)
 			{
@@ -360,7 +371,7 @@ static const cJSON* section(const cJSON* root, const char* name)
 		}
 		return all;
 	}
-	s_section = cJSON_Parse(text);
+	s_section = parseSection(text);
 	free(text);
 	if (!s_section)
 	{
@@ -449,6 +460,23 @@ static void parseUiTheme(const cJSON* ui, UiThemeDef& t)
 
 bool gameLoad(GameData& g, const char* path)
 {
+	// (#42) game.json's own nodes in one arena (they last the whole load), each section's in another (gone at each
+	// sectionDone); every block given back however this returns
+	struct Arenas
+	{
+		JsonArena sections, root;
+		Arenas()
+		{
+			jsonArenaBegin();
+			s_arena = &sections;
+		}
+		~Arenas()
+		{
+			sectionDone();
+			s_arena = nullptr;
+			logf("game: the data's JSON parsed in blocks (%u KB of them)", (unsigned)((sections.blockBytes() + root.blockBytes()) / 1024));
+		}
+	} arenas;
 	g_gameGeneration++;
 	s_dataDir = path;
 	size_t slash = s_dataDir.rfind('/');
@@ -461,7 +489,7 @@ bool gameLoad(GameData& g, const char* path)
 		return false;
 	}
 	logf("game: parsing %u KB, heap used %d KB", (unsigned)(size / 1024), mallinfo().uordblks / 1024);
-	cJSON* root = cJSON_Parse(text);
+	cJSON* root = arenas.root.parse(text);
 	free(text);
 	if (!root)
 	{
@@ -488,8 +516,10 @@ bool gameLoad(GameData& g, const char* path)
 		g.cells.push_back(c);
 	}
 	const cJSON* it;
-	// (as many as there are: grown by doubling it held half a megabyte of slack on an Old 3DS)
-	if (const cJSON* list = section(root, "actors"))
+	// (as many as there are: grown by doubling it held half a megabyte of slack on an Old 3DS. #42: counted only where
+	// the section is in game.json itself; in parts (game_actors_0.json ...) counting them read and parsed every part
+	// once more, 1.2 s of each load on the Vita: the slack is given back after instead)
+	if (const cJSON* list = cJSON_GetObjectItemCaseSensitive(root, "actors"))
 		g.actors.reserve(cJSON_GetArraySize(list));
 	forSection(root, "actors", [&](const cJSON* it) {
 		ActorDef a;
@@ -611,8 +641,9 @@ bool gameLoad(GameData& g, const char* path)
 			}
 			a.travel.push_back(d);
 		}
-		g.actors.push_back(a);
+		g.actors.push_back(std::move(a));
 	});
+	g.actors.shrink_to_fit();
 
 	forSection(root, "objects", [&](const cJSON* it) {
 		Object o;
@@ -653,7 +684,7 @@ bool gameLoad(GameData& g, const char* path)
 		const cJSON* item;
 		cJSON_ArrayForEach(item, arr(it, "items"))
 			o.items.emplace_back((int)cJSON_GetArrayItem(item, 0)->valuedouble, cJSON_GetArrayItem(item, 1)->valuestring);
-		g.objects[Atom(it->string)] = o;
+		g.objects[Atom(it->string)] = std::move(o);
 	});
 
 	// (each tree to the card as soon as it is built: mwscript/scriptstore.cpp)
