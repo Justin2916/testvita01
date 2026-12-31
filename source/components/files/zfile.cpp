@@ -61,7 +61,11 @@ char* zreadAll(const char* path, size_t* sizeOut)
 static std::map<FILE*, char*> s_buffers;
 static SysLock s_lock = {};         // (zeroed: ready and unlocked)
 
-#ifdef __vita__
+// (ZFILE_STREAMS: the console's way, also in the PC build's check of it, tools/test/zstreamcheck.py)
+#if defined(__vita__) || defined(ZFILE_STREAMS_TEST)
+#define ZFILE_STREAMS 1
+#endif
+#ifdef ZFILE_STREAMS
 // On the console a compressed file is inflated as it is read: a stream holds zlib's state and a small input buffer
 // (~60 KB) instead of the whole inflated file. A 3 MB cell file inflated whole needed 3 MB in one block next to the
 // compressed copy at the busiest moment (a cell arriving), which a fragmented Old 3DS heap couldn't give
@@ -81,13 +85,20 @@ struct ZStream
 	u32 size, pos;            // inflated size, bytes handed out
 	bool end;
 	unsigned char in[16 * 1024];
+	// (#42) Inflated ahead of the reader: the stream is unbuffered for stdio (its buffer would read ahead, and its
+	// fseek ask this stream to go back), so every fread came here, each a call to inflate: a number read was 4 bytes
+	// inflated, a skeleton's rotation key 20. Its people took 1.4 s of a Balmora cell's load, its skeletons and
+	// libraries read a few bytes at a time. Now small reads come out of this, inflated 16 KB at once
+	unsigned char out[16 * 1024];
+	u32 outAt, outLen;
 };
 
 volatile int s_streams = 0;
+unsigned long s_inflates = 0;       // (calls to inflate: the check's measure)
 
-ssize_t zstreamRead(void* cookie, char* buf, size_t n)
+// Inflates up to n bytes into buf, as many as the file has
+size_t zstreamInflate(ZStream* s, unsigned char* buf, size_t n)
 {
-	ZStream* s = (ZStream*)cookie;
 	if (s->end || n == 0)
 		return 0;
 	s->z.next_out = (Bytef*)buf;
@@ -107,6 +118,7 @@ ssize_t zstreamRead(void* cookie, char* buf, size_t n)
 			s->z.next_in = s->in;
 			s->z.avail_in = got;
 		}
+		s_inflates++;
 		int rc = inflate(&s->z, Z_NO_FLUSH);
 		if (rc == Z_STREAM_END)
 		{
@@ -122,7 +134,37 @@ ssize_t zstreamRead(void* cookie, char* buf, size_t n)
 			break;
 		}
 	}
-	size_t done = n - s->z.avail_out;
+	return n - s->z.avail_out;
+}
+
+ssize_t zstreamRead(void* cookie, char* buf, size_t n)
+{
+	ZStream* s = (ZStream*)cookie;
+	size_t done = 0;
+	while (done < n)
+	{
+		if (s->outAt < s->outLen)
+		{
+			const size_t k = n - done < s->outLen - s->outAt ? n - done : s->outLen - s->outAt;
+			memcpy(buf + done, s->out + s->outAt, k);
+			s->outAt += k;
+			done += k;
+			continue;
+		}
+		// (a big read straight into the caller's memory, as before: a mesh's vertices, a picture)
+		if (n - done >= sizeof(s->out))
+		{
+			const size_t got = zstreamInflate(s, (unsigned char*)buf + done, n - done);
+			if (got == 0)
+				break;
+			done += got;
+			continue;
+		}
+		s->outAt = 0;
+		s->outLen = (u32)zstreamInflate(s, s->out, sizeof(s->out));
+		if (s->outLen == 0)
+			break;
+	}
 	s->pos += done;
 	return done;
 }
@@ -160,7 +202,7 @@ int zstreamClose(void* cookie)
 
 FILE* zopen(const char* path)
 {
-#ifdef __vita__
+#ifdef ZFILE_STREAMS
 	{
 		IoCost cost;
 		const bool overlapped = ioBegin();
@@ -182,6 +224,7 @@ FILE* zopen(const char* path)
 				return nullptr;
 			}
 			memset(&s->z, 0, sizeof(s->z));
+			s->outAt = s->outLen = 0;
 			s->raw = raw;
 			memcpy(&s->size, head + 4, 4);
 			s->pos = 0;
@@ -249,9 +292,16 @@ int zOpenCount()
 {
 	sysLock(&s_lock);
 	int n = (int)s_buffers.size();
-#ifdef __vita__
+#ifdef ZFILE_STREAMS
 	n += s_streams;
 #endif
 	sysUnlock(&s_lock);
 	return n;
 }
+
+#ifdef ZFILE_STREAMS
+unsigned long zInflateCalls()
+{
+	return s_inflates;
+}
+#endif
