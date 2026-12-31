@@ -6,9 +6,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
+#include <string>
+#include <unordered_map>
 
 #include "extern/cjson/cJSON.h"
 #include "components/debug/debuglog.hpp"
+#include "platform/sys.hpp"
 #include "components/files/zfile.hpp"
 #include "components/misc/jsonarena.hpp"
 #include "mwworld/containerstore.hpp"
@@ -1069,12 +1072,27 @@ bool gameLoad(GameData& g, const char* path)
 			l.entries.emplace_back(cJSON_GetArrayItem(e, 0)->valueint, cJSON_GetArrayItem(e, 1)->valuestring);
 	});
 	// Autocalc NPCs: the spells the engine picks for them (to cast in a fight, and to sell)
-	int autoNpcs = 0;
+	int autoNpcs = 0, autoWorked = 0;
+	const u64 autoAt = sysTimeMs();
+	// (#42) The pick depends only on the attributes, the skills and the race (and the game's settings and spells, the
+	// same for all): NPCs alike in those share one working out. Autocalc NPCs' stats come from their class, race and
+	// level, so many are alike; the picks are the same as working each out
+	std::unordered_map<std::string, std::vector<std::string>> autoPicks;
 	for (auto& a : g.actors)
 	{
 		if (!a.autocalc || a.creature)
 			continue;
-		for (auto& id : g.autoCalcSpells(a.attributes, a.skills, false, g.raceOf(a.race.c_str())))
+		const RaceDef* race = g.raceOf(a.race.c_str());
+		std::string key((const char*)a.attributes, sizeof(a.attributes));
+		key.append((const char*)a.skills, sizeof(a.skills));
+		key.append((const char*)&race, sizeof(race));
+		auto known = autoPicks.find(key);
+		if (known == autoPicks.end())
+		{
+			known = autoPicks.emplace(std::move(key), g.autoCalcSpells(a.attributes, a.skills, false, race)).first;
+			autoWorked++;
+		}
+		for (auto& id : known->second)
 		{
 			std::string l = lower(id);
 			if (std::find(a.spells.begin(), a.spells.end(), l) == a.spells.end())
@@ -1094,7 +1112,8 @@ bool gameLoad(GameData& g, const char* path)
 		}
 		autoNpcs++;
 	}
-	logf("game: autocalc spells for %d NPCs", autoNpcs);
+	logf("game: autocalc spells for %d NPCs (%d worked out, the rest alike) in %llu ms", autoNpcs, autoWorked,
+		(unsigned long long)(sysTimeMs() - autoAt));
 	for (auto& t : g.topics)
 		for (auto& info : t.infos)
 			if (!info.whoId.empty())

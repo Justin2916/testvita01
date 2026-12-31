@@ -145,12 +145,14 @@ std::vector<std::string> GameData::autoCalcSpells(const int* attributes, const i
 	for (const CalcSpell& cs : calcSpells(*this, player))
 	{
 		const SpellDef* sp = cs.sp;
+		// (#42: the magicka test first, the school's after it: each only passes a spell over, and most spells cost
+		// more than an NPC can cast three times. Same picks, and launch worked these out for 1906 NPCs)
+		if (magicka < (player ? 1 : timesCanCast) * sp->cost)
+			continue;
 		float skillTerm;
 		int school = weakestSchool(cs, skills, &skillTerm);
 		Cap& cap = player ? pc : caps[school >= 0 ? school : 0];
 		if (cap.full && sp->cost <= cap.minCost)
-			continue;
-		if (magicka < (player ? 1 : timesCanCast) * sp->cost)
 			continue;
 		if (racesOwn(sp->id))
 			continue;
