@@ -96,8 +96,9 @@ shows "-" (the parsers read #29's and #30's logs as before).
   shimmer laid on by the sword's own texture layout; OpenMW lays it by the angle you see each part from (a sphere map),
   so it moves evenly over the blade. Doing that here needs the direction each point of a carried item faces, which the
   converted bodies and weapons don't carry (their light is worked out at conversion). The wide beige see-through planes
-  can't be explained without the sword's own model file: from #41 the converter's log describes that model's parts
-  (`model report:` lines in `converter-log.txt`), to be read when it comes.
+  can't be explained without the sword's own model file: the converter's log describes that model's parts (`model
+  report:` lines in `converter-log.txt`). #41's were wiped when the converter window put its summary in the log's
+  place; from #42 the summary keeps them.
 - **Your own swing's release** (found while matching #7): OpenMW plays a let-go blow on from its "max attack" mark, a
   weaker one from further on, toward "min hit". Your first-person swing always goes on from "min hit", so a full-strength
   swing of yours lands about a tenth of a second sooner than in OpenMW. Not changed in #41, so your own swings feel as
@@ -133,7 +134,52 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #41 (prepared, not yet built)
+## Build #42 (prepared, not yet built)
+
+The first build after the handover (HANDOVER.md): if it isn't liked, go back to #41. Every change follows OpenMW. The
+converter changes (its log only), so convert again only to get Hopesfire's report.
+
+### Changes
+1. **Light patches on Seyda Neen's beach** (#41's notes 4 and 5). The sun and sky's shine on the water (the "sun road")
+   was drawn at the water level, but the converter draws the open sea 4 units under it. On shore ground between the
+   two, where no water shows, the shine still lay over the ground, brighter or fainter as the view turned. It now lies
+   on the sea as drawn (`source/engine.cpp`, `kSeaDrawnUnder`).
+2. **Seeing through cave roofs while levitating** (#41's note 1). The view now starts 1 unit ahead of the eye, as
+   OpenMW's (`near clip = 1`), not 5: its corners reach 1.54 from the eye, and the head's own sphere keeps every roof
+   and wall the body stops at at least 4 away. #41's extra rule (the eye kept 10 under a roof) isn't OpenMW's and isn't
+   needed now, so it's gone. A spot where the rock you see hangs lower than the rock you bump into can still be seen
+   through, as in OpenMW.
+3. **The converter's log keeps its report lines.** The window put its short summary in the log's place at the end and
+   wiped #41's Hopesfire report with the rest; the summary now ends with the `model report:` lines, and the line naming
+   any sounds or voice lines your install doesn't have (build 41 found no voice file for 15 different lines, mostly greetings: whether
+   they are absent from the install, that line says).
+
+Left as it is: the sea floor's straight edge where a cell with land meets one without (#41's notes 2 and 3). OpenMW
+draws a cell without land the same way (its default texture, plain colour, at -2048), so the edge is there too.
+
+### Checked on the PC
+- `tools/test/sunroad_check.py` (new): the sun road's depth is the converter's, outside only.
+- `tools/test/ceilingcheck.py`: against the near plane read from the source; the eye's least room is 4.0 (jumping under
+  a roof), 5.1 flying along under a slope, 6.0 under a flat roof, all past 1.54; passages and walking as before.
+- `tools/test/converterlog_check.py` (new): the window's own conversion step with a made-up converter; the summary keeps
+  the report and the missing-sounds line and nothing else.
+- All of #41's checks again: gravitycheck, seafloor_check, windup_check, modelreport_check, combatcheck, posecheck,
+  swimcheck, picturecheck, actordata_check, canfight_check, fightterm_check, maplabels_check, report_check, omwfogcheck,
+  loosecheck.
+
+### Only the Vita can show
+- Seyda Neen's beach without the patches; the sea's shine as before out on the water.
+- Cave roofs while levitating; nothing new flickering far off (the depth test's precision with the nearer start).
+
+## Build #41 (tested on the Vita)
+
+Benchmark (save_001, settings as #40): 39.1 fps at the 40 limit (1% low 28), 29.9 at 30, reload 39.8, load elsewhere
+39.9; the whole route walked, nothing held up or skipped: the same as #40. Notes: cave roofs better but still seen
+through in places (#42 2); the sea floor's edge (left, as OpenMW); light patches on Seyda Neen's beach (#42 1). Only rats
+were fought, so the wind-up wasn't seen; the guar and the Vivec ordinator weren't visited. The Hopesfire report was
+wiped from the converter's log (#42 3). `tools/perf/history/build41.json`.
+
+### As prepared
 
 Four fixes from #40's play notes and a report for a fifth, each its own commit. The converter changes, so this build is
 converted again.
