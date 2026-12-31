@@ -840,7 +840,10 @@ bool Engine::frame()
 		session->w.sunLook(sunDir, sunRgb, glare);
 		rendererSetSunLook(sunDir, sunRgb, glare);
 		rendererSetWaterBlack(session->w.game.waterBlack, session->w.game.waterGain);
-		rendererSetWaterPlane(here.hasWater() && !underwater, here.waterZ);
+		// (#42) The surface as drawn: the converter lays the open sea kSeaDrawnUnder under the water level outside
+		// (convert_cell.py SEA_DRAWN_UNDER; an interior's water at it). The sun road lay at the level itself, over shore
+		// ground between the two where no water shows: light patches on Seyda Neen's beach that changed with the view
+		rendererSetWaterPlane(here.hasWater() && !underwater, here.waterZ - (here.flags & CELL_INTERIOR ? 0.0f : kSeaDrawnUnder));
 		if (outdoors)
 			clear = ((u32)(dayFog[0] * 255) << 24) | ((u32)(dayFog[1] * 255) << 16) | ((u32)(dayFog[2] * 255) << 8) | 0xFF;
 		u32 curved = 0xFF;
