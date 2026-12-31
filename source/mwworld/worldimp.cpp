@@ -747,10 +747,10 @@ int World::findRef(const std::string& id, int near) const
 	const char* key = low.empty() ? nullptr : Atom::existing(low.data(), low.size());
 	if (!key)
 		return -1;
-	// The index, sorted: built again only once many slots were filled since (refsChanged), or a change nobody reported
-	// was met. Until then the slots filled since are looked through, and an entry whose slot holds something else now
-	// is passed over
-	if (refIndexStale || refIndexAddedSlots > 6000 || refIndexAdded.size() > 64)
+	// The index, sorted: built again only once many slots were filled or let go of since (refsChanged, refsFreed), or a
+	// change nobody reported was met. Until then the slots filled since are in a table, and an entry whose slot holds
+	// something else now (or nothing) is passed over
+	if (refIndexStale || refIndexDead + (int)refIndexExtra.size() + refIndexAddedSlots > 4096 + (int)refIndex.size() / 2)
 	{
 		const u64 at = sysTick();
 		refIndex.clear();
@@ -761,7 +761,9 @@ int World::findRef(const std::string& id, int near) const
 		std::sort(refIndex.begin(), refIndex.end());
 		refIndexStale = false;
 		refIndexAdded.clear();
+		refIndexExtra.clear();
 		refIndexAddedSlots = 0;
+		refIndexDead = 0;
 		const float ms = (float)(sysTick() - at) * 1000.0f / kSysTickHz;
 		if (ms > 3.0f)
 			logf("world: the reference index (%d) built in %.1f ms", (int)refIndex.size(), ms);
@@ -772,11 +774,21 @@ int World::findRef(const std::string& id, int near) const
 	for (; it != refIndex.end() && it->first == key; ++it)
 		if (it->second < (int)refs.size() && refs[it->second].idLower.c_str() == key)
 			found.push_back(it->second);
-	bool added = false;
+	// The slots filled since, into the table (their ids are set by now: a cell reports its slots, then fills them)
 	for (auto& a : refIndexAdded)
 		for (int i = a.first; i < a.first + a.second && i < (int)refs.size(); i++)
-			if (refs[i].idLower.c_str() == key && std::find(found.begin(), found.end(), i) == found.end())
-				found.push_back(i), added = true;
+			if (!refs[i].idLower.empty())
+				refIndexExtra.emplace(refs[i].idLower.c_str(), i);
+	refIndexAdded.clear();
+	refIndexAddedSlots = 0;
+	bool added = false;
+	auto range = refIndexExtra.equal_range(key);
+	for (auto e = range.first; e != range.second; ++e)
+	{
+		const int i = e->second;
+		if (i < (int)refs.size() && refs[i].idLower.c_str() == key && std::find(found.begin(), found.end(), i) == found.end())
+			found.push_back(i), added = true;
+	}
 	if (added)
 		std::sort(found.begin(), found.end());     // (slot order, as the index gives them)
 	int other = -1, activeOther = -1, otherSame = -1, otherOutside = -1;

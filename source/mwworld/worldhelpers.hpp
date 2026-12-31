@@ -63,7 +63,7 @@ static inline std::string cellFileName(const std::string& cellName)
 // 3DS profile crash on arriving at the Skaal Village, the foe fighting a follower when its cell was let go)
 static inline void freeRefSlots(World& w, int first, int n)
 {
-	w.refsChanged();
+	w.refsFreed(n);
 	if (w.playerHitAttempt >= first && w.playerHitAttempt < first + n)
 		w.playerHitAttempt = -1;
 	freeSlots(w.freeRefs, first, n);

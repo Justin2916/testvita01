@@ -370,6 +370,15 @@ struct World
 	// they add up
 	mutable std::vector<std::pair<int, int>> refIndexAdded;
 	mutable int refIndexAddedSlots = 0;
+	// (#42) ... taken into this table at the next lookup, once each: they were looked through one by one at every lookup,
+	// up to 6000 slots, 0.13 ms for each object a script named (ScrollSales asked two of them every frame; boneScript's
+	// frames reached 26 ms)
+	mutable std::unordered_multimap<const char*, int> refIndexExtra;
+	// (#42) Slots let go of since it was built: their entries are passed over (a freed slot's id is empty, and one filled
+	// again is in the table above), so a cell going no longer sorts all 10,000-20,000 again (9-20 ms, every 30-40 s in
+	// #41's Mournhold); built again once these and the table add up to half of it
+	mutable int refIndexDead = 0;
+	void refsFreed(int count) { refIndexDead += count; }
 	void refsChanged(int first = -1, int count = 0)
 	{
 		if (first < 0)

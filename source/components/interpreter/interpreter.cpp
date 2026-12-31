@@ -601,10 +601,18 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 		logf("scripts: %.1f ms this frame (%d running); slowest: %s", all * 1000.0f / kSysTickHz, (int)w.scripts.size(), what.c_str());
 		if (s_profOn < 0)
 			s_profOn = 1;                // (#38: always; #37 with ux0:data/vitawind/scriptprofile)
-		if (s_profOn && s_profName.empty() && slow[0].inst >= 0 && slow[0].inst < (int)w.scripts.size() && w.scripts[slow[0].inst].script)
+		// (#42) ... and the slowest of a later record frame once the one looked into has had a minute: #41's looked into
+		// ScrollSales, the first, for the whole launch, while boneScript set every record after it (11 ms to 26)
+		const ScriptInstance* top = slow[0].inst >= 0 && slow[0].inst < (int)w.scripts.size() ? &w.scripts[slow[0].inst] : nullptr;
+		const bool other = top && top->script && top->script->name != s_profName;
+		if (s_profOn && other && (s_profName.empty() || now - s_profSince > 60ull * kSysTickHz))
 		{
-			s_profName = w.scripts[slow[0].inst].script->name;
+			profTell();
+			s_profName = top->script->name;
 			s_profSince = now;
+			s_profCmds.clear();
+			s_profRunTicks = 0;
+			s_profRuns = 0;
 			logf("scripts: scriptprofile: looking into %s from now on", s_profName.c_str());
 		}
 		else
