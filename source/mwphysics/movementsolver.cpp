@@ -727,6 +727,7 @@ static const float kFlySpeed = 300.0f;
 static const float kSwimDepth = 95.0f;      // feet below the surface while swimming: the head stays out
 static const float kSneakDrop = 28.0f;      // eye lowered while sneaking
 static const float kKnockDrop = 90.0f;      // ... and while knocked down
+static const float kEyeClear = 10.0f;       // (#41) room kept round the eye off the ground: the view's near plane, 7.7 to its corners
 
 // Body spheres (height of center above the feet); the lowest one sits above step height
 // so low ledges are climbed instead of blocking.
@@ -1272,6 +1273,22 @@ void playerUpdate(Player& p, Scene& scene, const PlayerInput& inRaw, float dt)
 	{
 		p.feet[2] -= fminf(before - head[2], kRadius);
 		p.vz = fminf(p.vz, 0.0f);
+	}
+	// (#41) ... and the eye kept clear of it: the head's sphere lets a ceiling come within 4 of the eye (its top is the top of
+	// the head, 128, the eye at 124), and the view's near plane reaches past that (5 ahead, its corners 7.7 away: 60
+	// degrees high, 960 x 544), so a levitating player pressed up to a cave's roof saw through it (Ebonheart, Underground
+	// Caves). A small sphere round the eye stops them 10 under it, or under a slope over it. Off the ground only, as
+	// above: walking under a low ceiling is as it was, and sideways the head's sphere already keeps walls 12 from the eye
+	if (!p.onGround)
+	{
+		float eye[3] = { p.feet[0], p.feet[1], p.feet[2] + PLAYER_EYE_HEIGHT - p.eyeDrop };
+		const float eyeBefore = eye[2];
+		pushSphere(scene, eye, kEyeClear, false);
+		if (eye[2] < eyeBefore - 0.01f)
+		{
+			p.feet[2] -= fminf(eyeBefore - eye[2], kEyeClear);
+			p.vz = fminf(p.vz, 0.0f);
+		}
 	}
 
 	// Never through a surface: the chest and the head go straight from where they were (a push out of
