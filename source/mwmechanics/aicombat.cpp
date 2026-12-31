@@ -190,6 +190,74 @@ float Session::blowTiming(int ri, Actor* a, const Object* wpn, float& windup, fl
 	return length + ((float)reactions + frand()) * kAiReactionTime;
 }
 
+// (#41, #7) A blow just begun, its group playing from its start: OpenMW's AI wind-up. AiCombat rolls the blow's strength
+// as it starts (0..1) and holds the attack while the wind-up, how far the group has got from its "min attack" mark to its
+// "max attack" mark, is short of it (AiCombatStorage::updateAttack). Let go, the character controller plays on from the
+// "max attack" mark toward the hit, a weaker blow skipping that share (1 - strength) of the way to the "min hit" mark,
+// and the blow's strength is the wind-up it was let go at (CharacterController::prepareHit). So a harder blow is held
+// longer and lands later; ours landed every blow after the same wind-up. The marks come with the group as its "W" group
+// (tools/convert/actors.py: start = min attack, loop start = max attack, loop stop = min hit, stop = hit). Without them
+// (a creature's own attacks, which OpenMW plays through; data converted before #41) there is no wind-up and OpenMW's
+// strength, rolled as the blow lands, is 0.1 + a roll, at most 1. A blow that misses, or meets nobody, follows through
+// as the weakest (OpenMW's prepareHit: strength 0 when evaluateHit fails). windup, length: the group's at speed 1, to the hit and to its end, both
+// shortened by the skip; releaseIn: the time to the letting go at speed 1 (-1: none). (OpenMW lets go on the first frame
+// the wind-up reaches the strength: a frame later at most)
+void Session::blowWindup(int ri, const ActorSet& set, const Actor& a, float& windup, float& length, float& releaseIn)
+{
+	Ref& r = w.refs[ri];
+	r.releaseAt = -1.0f;
+	r.releaseGroup = -1;
+	releaseIn = -1.0f;
+	const Skeleton& sk = actorSkeleton(set, a.skeleton);
+	int k = -1;
+	if (a.group >= 0 && a.group < (int)sk.groups.size())
+	{
+		char name[24];
+		snprintf(name, sizeof(name), "%.15sW", sk.groups[a.group].name);
+		k = actorFindGroup(sk, name);
+	}
+	const AnimGroup* g = k >= 0 ? &sk.groups[a.group] : nullptr;
+	const AnimGroup* m = k >= 0 ? &sk.groups[k] : nullptr;
+	r.blowStrength = -1.0f;            // (none: blowStrengthNow rolls it as the blow lands, as OpenMW's prepareHit)
+	if (!m || !(m->start < m->loopStart && m->loopStart <= m->stop && m->start >= g->start && m->stop <= g->stop))
+		return;
+	const float minAttack = m->start, maxAttack = m->loopStart, minHit = m->loopStop, hit = m->stop;
+	const float strength = frand();
+	const float hold = minAttack + strength * (maxAttack - minAttack);
+	const float span = maxAttack <= minHit && minHit < hit ? minHit - maxAttack : hit - maxAttack;
+	const float from = maxAttack + (1.0f - strength) * span;
+	r.blowStrength = strength;
+	r.releaseTo = from;
+	r.releaseGroup = a.group;
+	releaseIn = hold - g->start;
+	windup = releaseIn + (hit - from);
+	length -= from - hold;
+}
+
+// (#41, #7) The held wind-up let go now: its group on from where the strength says (blowWindup)
+void Session::blowRelease(int ri)
+{
+	Ref& r = w.refs[ri];
+	if (r.hitAt < 0.0f)
+		r.releaseAt = -1.0f;           // (the blow called off: fleeing, a spell)
+	if (r.releaseAt < 0.0f || w.time < r.releaseAt)
+		return;
+	r.releaseAt = -1.0f;
+	Actor* a = w.actorOf(ri);
+	if (a && a->group == r.releaseGroup && a->mode == ANIM_ONCE && a->time < r.releaseTo)
+		a->time = r.releaseTo;
+}
+
+// (#41, #7) The strength of the blow landing now: the one its wind-up was let go at, or (none drawn) OpenMW's for a blow
+// with no wind-up, 0.1 + a roll, at most 1
+float Session::blowStrengthNow(int ri)
+{
+	Ref& r = w.refs[ri];
+	const float s = r.blowStrength >= 0.0f ? r.blowStrength : fminf(1.0f, 0.1f + frand());
+	r.blowStrength = -1.0f;
+	return s;
+}
+
 void Session::npcCombat(int ri, float dt)
 {
 	Ref& r = w.refs[ri];
@@ -495,19 +563,28 @@ void Session::npcCombat(int ri, float dt)
 			if (!def.creature && rand() % 100 < (int)w.game.gmstf("ivoiceattackodds", 10.0f))
 				npcSayTopic(ri, "Attack");
 			const bool played = a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE);
+			float releaseIn = -1.0f;
 			if (played)
 			{
 				const AnimGroup& g = actorSkeleton(*set, a->skeleton).groups[a->group];
 				windup = g.loopStart - g.start;
 				length = g.stop - g.start;
 			}
+			// (#41, #7: the wind-up held by the blow's strength, OpenMW's; a bow, a crossbow, a throw as before)
+			if (played && !ranged)
+				blowWindup(ri, *set, *a, windup, length, releaseIn);
+			else
+				r.blowStrength = -1.0f;
 			r.attackTimer = blowTiming(ri, played ? a : nullptr, wpn, windup, length);
 			r.hitAt = w.time + windup;
+			if (releaseIn >= 0.0f)
+				r.releaseAt = w.time + releaseIn / a->playRate;
 			r.swungAtPlayer = true;
 			r.shooting = ranged;
 			r.castSpell = -1;
 		}
 	}
+	blowRelease(ri);
 	if (r.hitAt >= 0.0f && w.time >= r.hitAt)
 	{
 		r.hitAt = -1.0f;
@@ -601,7 +678,12 @@ void Session::npcCombat(int ri, float dt)
 			if (facing)
 				npcStrike(ri);
 			else if (a)
-				attackFollowThrough(*set, *a, frand());      // a blow at nothing: a strength all the same
+			{
+				// (#41, #7) a blow at nothing: OpenMW's evaluateHit finds nobody, the strength 0, the weakest follow-
+				// through (it was a strength rolled 0..1; still rolled, and set aside, where it has no wind-up)
+				blowStrengthNow(ri);
+				attackFollowThrough(*set, *a, 0.0f);
+			}
 			blowNote(w, ri, wpn, facing ? (lastStrikeLanded ? 0 : 1) : !inReach ? 2 : !level ? 3 : 4, dist, reach, dz, meleeAt,
 				facing ? lastStrikeChance : -1.0f);
 		}

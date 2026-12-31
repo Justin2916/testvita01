@@ -488,23 +488,31 @@ void Session::npcDuel(int ri, float dt)
 		{
 			float windup = 0.35f, length = 1.0f;
 			const bool played = a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE);
+			float releaseIn = -1.0f;
 			if (played)
 			{
 				const AnimGroup& g = actorSkeleton(*set, a->skeleton).groups[a->group];
 				windup = g.loopStart - g.start;
 				length = g.stop - g.start;
+				// (#41, #7: the wind-up held by the blow's strength, OpenMW's: Session::blowWindup)
+				blowWindup(ri, *set, *a, windup, length, releaseIn);
 			}
+			else
+				r.blowStrength = -1.0f;
 			// (#40: at its weapon's speed, and OpenMW's pause: Session::blowTiming)
 			r.attackTimer = blowTiming(ri, played ? a : nullptr, wpn, windup, length);
 			r.hitAt = w.time + windup;
+			if (releaseIn >= 0.0f)
+				r.releaseAt = w.time + releaseIn / a->playRate;
 		}
 	}
+	blowRelease(ri);
 	if (r.hitAt >= 0.0f && w.time >= r.hitAt)
 	{
 		r.hitAt = -1.0f;
 		if (dist < reach && fabsf(f.pos[2] - r.pos[2]) < meleeAt && fabsf(angleDiff(atan2f(dx, dy), r.rot[2])) < hitAngle(w))
 		{
-			float charge = frand();
+			float charge = blowStrengthNow(ri);         // (#41: the strength its wind-up was let go at)
 			r.fatigue -= w.game.gmstf("ffatigueattackbase", 2.0f) + (wpn ? wpn->weight : 0.0f) * charge * w.game.gmstf("fweaponfatiguemult", 0.25f);
 			float chance = roundf(attackTermOf(attackSkill(w, ri, wpn), w.actorAttribute(ri, ATTR_AGILITY), w.actorAttribute(ri, ATTR_LUCK),
 				r.fatigue, r.fatigueMax, w.actorEffect(ri, 117), w.actorEffect(ri, 47))
@@ -555,7 +563,10 @@ void Session::npcDuel(int ri, float dt)
 			}
 		}
 		else if (a)
-			attackFollowThrough(*set, *a, frand());
+		{
+			blowStrengthNow(ri);                   // (#41: a blow at nothing follows through as the weakest, OpenMW's)
+			attackFollowThrough(*set, *a, 0.0f);
+		}
 		if (f.dead)
 		{
 			r.duelFoe = -1;

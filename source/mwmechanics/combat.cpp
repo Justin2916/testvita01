@@ -536,7 +536,8 @@ void Session::npcStrike(int ri)
 	const Object* wpn = w.game.object(r.weapon);
 	if (wpn && (wpn->recType != REC_WEAP || isRanged(wpn)))
 		wpn = nullptr;
-	float charge = frand();                    // the swing's strength (OpenMW's AI: uniform 0..1)
+	// the swing's strength: (#41, #7) the wind-up it was let go at (Session::blowWindup; OpenMW's AI rolls it 0..1)
+	float charge = blowStrengthNow(ri);
 	// The swing tires them: fFatigueAttackBase + fWeaponFatigueMult x weapon weight x swing (OpenMW's applyFatigueLoss)
 	r.fatigue -= w.game.gmstf("ffatigueattackbase", 2.0f) + (wpn ? wpn->weight : 0.0f) * charge * w.game.gmstf("fweaponfatiguemult", 0.25f);
 	// OpenMW's getHitChance: the attack term less the player's evasion (none while down or paralyzed), rounded

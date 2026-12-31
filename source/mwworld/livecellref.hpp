@@ -153,6 +153,10 @@ struct Ref
 	bool facing = false;          // Face x y: turning to look at that point, then back to what it did (OpenMW's AiFace)
 	float faceAt[2] = {};
 	float attackTimer = 0.0f, hitAt = -1.0f;
+	// (#41, #7) Not saved: a blow's held wind-up (Session::blowWindup): when it's let go, where its group goes on from
+	// then (the hit nearer for a weaker blow), the group, and the blow's strength (0..1; -1 none drawn yet)
+	float releaseAt = -1.0f, releaseTo = 0.0f, blowStrength = -1.0f;
+	int releaseGroup = -1;
 	float home[3] = {};           // where the level placed them (wandering stays near it)
 	float wanderTo[2] = {}, wanderTimer = 0.0f;
 	float wanderFrom[2] = {}, wanderCheck = 0.0f;   // stuck detection: where they were a second ago

@@ -4,7 +4,8 @@ shore, 31 actors (fish, dreugh, land creatures, fliers, a biped, people, a guard
 through it for 72 seconds: on land, wading, swimming, levitating over the sea and the land, walking on the water, up on a
 ledge and behind a wall. Two bandits swing a fast dagger and a slow hammer (#40: the weapon's speed). A second run adds
 two archers, one out of arrows (#40: a levitating player out of reach of all but the one with arrows); in a run of
-their own, since more actors throw everyone's dice differently.
+their own, since more actors throw everyone's dice differently. A third (#41, #7) gives the bandits' blows their wind-up
+marks: OpenMW's AI holds each wind-up by the blow's strength and lets it go toward the hit from a point the strength sets.
     python tools/test/combatcheck.py                    # the rules below
     python tools/test/combatcheck.py --write T.txt      # ... and the whole trace written to T.txt
     python tools/test/combatcheck.py --against T.txt    # ... and the trace compared with T.txt, line by line
@@ -54,6 +55,10 @@ def build_and_run(*args):
 
 
 BLOW = re.compile(r"blow (\d+) (\S+) windup (\S+) rate (\S+) next (\S+)")
+STRENGTH = re.compile(r"blow (\d+) (\S+) windup (\S+) rate (\S+) next (\S+) strength (\S+) release (\S+)")
+RELEASE = re.compile(r"release (\d+) (\S+) late (\S+) at (\S+) in (\S+)")
+# (the "windup" run's marks into the 1.5 s blow: combatcheck_main.cpp's kMinAttack, kMaxAttack, kMinHit; the hit 0.5)
+MIN_ATTACK, MAX_ATTACK, MIN_HIT = 0.1, 0.4, 0.45
 # (the bandits' made-up skeleton: Attack1h, Attack1hSl, Attack1hTh, 1.5 s long, the blow landing at 0.5; combatcheck_main.cpp)
 BANDITS = {"bandit_dagger": 2.5, "bandit_hammer": 0.9}
 ATTACK_GROUPS, ATTACK_LEN, ATTACK_HIT = tuple(range(5, 14)), 1.5, 0.5   # (with their follow-throughs, M and S)
@@ -146,6 +151,46 @@ def rules(got, blown):
     return out
 
 
+def windup_rules(stdout):
+    """(#41, #7) The bandits' blows with their wind-up marks, against OpenMW's own rules worked out here: AiCombat rolls the
+    strength s (0..1) and holds the attack till the wind-up, (time - min attack) / (max attack - min attack), reaches it;
+    the character controller plays on from max attack + (1 - s) x (min hit - max attack) to the hit; all at the weapon's
+    speed. A blow at full strength is let go at max attack and lands at the hit, a blow at 0 at min attack, landing a
+    little after, the min hit's way to the hit"""
+    out = []
+    blown = [(int(m[1]), m[2], float(m[3]), float(m[4]), float(m[5]), float(m[6]), float(m[7]))
+             for m in STRENGTH.finditer(stdout) if m[2] in BANDITS]
+    released = [(int(m[1]), m[2], float(m[3]), float(m[4]), float(m[5])) for m in RELEASE.finditer(stdout)]
+    bad = []
+    for f, who, windup, rate, nxt, s, release in blown:
+        speed = BANDITS[who]
+        hold = MIN_ATTACK + s * (MAX_ATTACK - MIN_ATTACK)
+        start = MAX_ATTACK + (1.0 - s) * (MIN_HIT - MAX_ATTACK)
+        want = ((hold + ATTACK_HIT - start) / speed, hold / speed, (ATTACK_LEN - (start - hold)) / speed)
+        if not (0.0 <= s <= 1.0 and abs(windup - want[0]) < 0.002 and abs(release - want[1]) < 0.002
+                and abs(rate - speed) < 0.001 and want[2] + 0.25 - 0.002 <= nxt <= want[2] + 1.25 + 0.002):
+            bad.append((f, who, s, windup, want[0], release, want[1]))
+    out.append((len(blown) >= 6 and not bad,
+                f"{len(blown)} blows held by their strength as OpenMW's: let go at (0.1 + 0.3 x s) / speed, landing at "
+                f"(that + 0.5 - (0.4 + 0.05 x (1 - s))) / speed, the swing short by the part skipped"
+                + (f"; {len(bad)} not, the first {bad[0]}" if bad else "")))
+    ss = [b[5] for b in blown]
+    out.append((len(ss) >= 6 and min(ss) < 0.4 and max(ss) > 0.6 and 0.25 < sum(ss) / len(ss) < 0.75,
+                f"their strengths spread over 0..1 (OpenMW's roll): {min(ss or [0]):.2f} to {max(ss or [0]):.2f}, "
+                f"{sum(ss) / max(1, len(ss)):.2f} on average"))
+    # (let go on the frame the wind-up reaches the strength, the group on from the point the strength sets)
+    late = [r for r in released if r[1] in BANDITS]
+    by = {(b[1], b[0]): b for b in blown}
+    ok = len(late) >= len(blown) - 2 and len(late) >= 6
+    for f, who, lag, at, into in late:
+        b = max((v for (w2, f0), v in by.items() if w2 == who and f0 <= f), key=lambda v: v[0], default=None)
+        start = MAX_ATTACK + (1.0 - b[5]) * (MIN_HIT - MAX_ATTACK) if b else -1
+        ok = ok and b is not None and -0.001 <= lag < 1 / FPS + 0.001 and start - 0.001 <= into <= start + BANDITS[who] / FPS + 0.002
+    out.append((ok, f"{len(late)} wind-ups let go within a frame of their time, the animation on from the point its "
+                    f"strength sets"))
+    return out
+
+
 ARROWS = re.compile(r"(\d+) arrows (\S+) (-?\d+)")
 
 
@@ -176,6 +221,12 @@ def main():
     for ok, text in rules(got, blows(p.stdout)):
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {text}")
+    # (#41: with no wind-up marks, data converted before #41, no blow is held: build 40's timing)
+    held = [m for m in STRENGTH.finditer(p.stdout) if float(m[7]) >= 0.0]
+    ok = not held and len(blows(p.stdout)) >= 20
+    bad += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} with no wind-up marks (data converted before #41) no blow is held: "
+          f"{len(held)} of {len(blows(p.stdout))}")
     m = re.search(r"rays (\d+)", p.stdout)
     print(f"     sight-line ray tests over the run: {m.group(1) if m else '?'}")
     trace = "\n".join(ln for ln in p.stdout.splitlines() if not ln.startswith(("rays ", "blow ")))
@@ -212,6 +263,24 @@ def main():
           + (f"{int(m.group(1)) + int(m.group(3)) + int(m.group(5))} worked out both ways, "
              f"{int(m.group(2)) + int(m.group(4)) + int(m.group(6))} disagreed; the run "
              + ("the same" if keep(rf.stdout) == keep(r.stdout) else "DIFFERENT") if m else "no counts"))
+    # (#41, #7) The bandits' blows with their wind-up marks, in a run of their own (and the same with fightcheck)
+    v = build_and_run("windup")
+    vf = build_and_run("windup", "fightcheck")
+    if v is None or vf is None:
+        return 1
+    for ok, text in windup_rules(v.stdout):
+        bad += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {text}")
+    vg = states(v.stdout)
+    ok = all(fleeing(vg, w, 30, 42) == 1.0 for w in BANDITS) and all(fighting(vg, w, 48, 72) == 1.0 for w in BANDITS)
+    bad += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} with the wind-up the bandits still back off from the levitating player and come back")
+    m = re.search(r"fightcheck sides (\d+) disagreed (\d+) shortcuts (\d+) disagreed (\d+) rays (\d+) disagreed (\d+)", vf.stdout)
+    ok = bool(m) and m.group(2) == m.group(4) == m.group(6) == "0" and keep(vf.stdout) == keep(v.stdout)
+    bad += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} the wind-up run with fightcheck: "
+          + (f"{int(m.group(2)) + int(m.group(4)) + int(m.group(6))} disagreed; the run "
+             + ("the same" if keep(vf.stdout) == keep(v.stdout) else "DIFFERENT") if m else "no counts"))
     if "--write" in args:
         Path(args[args.index("--write") + 1]).write_text(trace + "\n")
     if "--against" in args:

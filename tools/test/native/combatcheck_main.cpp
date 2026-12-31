@@ -119,6 +119,11 @@ struct Shore
 };
 
 static bool g_archers = false;   // ("archers": the scene with two archers, below)
+// ("windup": the bandits' blows carry their wind-up marks, as tools/convert/actors.py writes them for people from #41 on:
+// "Attack1hW" and so on, min attack 0.1, max attack 0.4, min hit 0.45 and the hit 0.5 into the 1.5 s blow. Without it
+// the blows have none, as data converted before #41, and the run is build 40's)
+static bool g_windup = false;
+static const float kMinAttack = 0.1f, kMaxAttack = 0.4f, kMinHit = 0.45f;
 
 static int addActor(World& w, const char* id, bool creature, unsigned flags, int fight, float x, float y, int cellOf)
 {
@@ -262,6 +267,17 @@ static Shore scene()
 			group((std::string(n) + "M").c_str(), 0.6f, 0.0f, 0.0f);
 			group((std::string(n) + "S").c_str(), 0.3f, 0.0f, 0.0f);
 		}
+		if (g_windup)
+			for (const char* n : { "Attack1h", "Attack1hSl", "Attack1hTh" })
+			{
+				const AnimGroup& b = sk.groups[actorFindGroup(sk, n)];
+				AnimGroup g = {};
+				snprintf(g.name, sizeof(g.name), "%sW", n);
+				g.start = b.start + kMinAttack, g.loopStart = b.start + kMaxAttack, g.loopStop = b.start + kMinHit;
+				g.stop = b.loopStart;
+				sk.groups.push_back(g);
+				sk.groupSpeed.push_back(0.0f);
+			}
 		set.skeletons.push_back(sk);
 		const char* ids[2] = { "bandit_dagger", "bandit_hammer" };
 		const char* weapons[2] = { "test_dagger", "test_hammer" };
@@ -373,12 +389,13 @@ int main(int argc, char** argv)
 	{
 		g_fightCheck |= strcmp(argv[k], "fightcheck") == 0;
 		g_archers |= strcmp(argv[k], "archers") == 0;
+		g_windup |= strcmp(argv[k], "windup") == 0;
 	}
 	unsigned sides = 0, sidesBad = 0, shortcuts = 0, shortcutsBad = 0, rays = 0, raysBad = 0;
 	Shore sc = scene();
 	Session& s = *sc.s;
 	World& w = s.w;
-	std::vector<float> wasHit(w.refs.size(), -1.0f);
+	std::vector<float> wasHit(w.refs.size(), -1.0f), wasRelease(w.refs.size(), -1.0f);
 	PlayerInput in{};
 	const float dt = 1.0f / 30.0f;
 	const int frames = 72 * 30;
@@ -405,10 +422,19 @@ int main(int argc, char** argv)
 			if (r.hitAt >= 0.0f && wasHit[i] < 0.0f)
 			{
 				const Actor* a = w.actorOf(i);
-				printf("blow %d %s windup %.3f rate %.3f next %.3f\n", f, r.id.c_str(), r.hitAt - w.time,
-					a ? a->playRate : -1.0f, r.attackTimer);
+				printf("blow %d %s windup %.3f rate %.3f next %.3f strength %.3f release %.3f\n", f, r.id.c_str(),
+					r.hitAt - w.time, a ? a->playRate : -1.0f, r.attackTimer, r.blowStrength,
+					r.releaseAt >= 0.0f ? r.releaseAt - w.time : -1.0f);
+			}
+			// (#41: a held wind-up let go this frame, and where its group went on from)
+			if (wasRelease[i] >= 0.0f && r.releaseAt < 0.0f)
+			{
+				const Actor* a = w.actorOf(i);
+				printf("release %d %s late %.3f at %.3f in %.3f\n", f, r.id.c_str(), w.time - wasRelease[i],
+					a ? a->time : -1.0f, a ? a->time - actorSkeleton(*w.actorsOf(i), a->skeleton).groups[a->group].start : -1.0f);
 			}
 			wasHit[i] = r.hitAt;
+			wasRelease[i] = r.releaseAt;
 		}
 		s.actorGravity(dt);
 		// (the counts as the AI's ten-second line takes them, before they are cleared)
