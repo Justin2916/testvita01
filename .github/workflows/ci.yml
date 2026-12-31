@@ -81,6 +81,14 @@ jobs:
       - run: python tools/test/actordata_check.py
       - run: python tools/test/picturecheck.py
       - run: python tools/test/report_check.py
+      # (#42's: made-up data only, each against the way before it)
+      - run: python tools/test/notestamp_check.py
+      - run: python tools/test/findrefcheck.py
+      - run: python tools/test/gameloadcheck.py
+      - run: python tools/test/zstreamcheck.py
+      - run: python tools/test/skelcountcheck.py
+      - run: python tools/test/skelreadcheck.py
+      - run: python tools/test/autocalccheck.py
       - run: python tools/test/uipreview.py
 
   vita-build:

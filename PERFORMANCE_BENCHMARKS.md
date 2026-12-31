@@ -134,7 +134,46 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #42 (prepared, not yet built)
+## Build #43 (prepared, not yet built)
+
+Known-good baseline: **build #41** (6037e10, the last one tested in full). Each change below is its own commit, so any one
+can be undone alone. Nothing changes the game's rules, saves or converted data: the same picks, bytes and values,
+found or read faster. No new conversion needed.
+
+### Changes
+1. **Your notes on the picture.** The text typed with "Note this moment" is now written across the top of its
+   picture, as the file's second line, and first in the report tool's output (`components/debug/notestamp.cpp`).
+2. **Script hitches.** Scripts that look up a named object (GetDisabled, OnDeath, ...) went through every slot added
+   since the last index rebuild, up to 6000: 0.13 to 0.18 ms a lookup, and 11 to 26 ms script frames. New slots now go
+   into a table once; the choice of which object a name means is unchanged (`World::findRef`). Index rebuilds, 9 to 20 ms
+   every 30 to 40 s in #41, now happen only when a lot has changed.
+3. **Launch, about 3 to 4 s shorter** (game data took 14.4 s in #41):
+   - the people's data parts were read twice (once only to count them): now once (about 1.4 s);
+   - the game data's JSON is parsed into large blocks, freed at once (22% faster on the PC, `components/misc/jsonarena.cpp`);
+   - the 93 skeleton files were counted with a look at the card each (about 12 ms a look, 1.2 s): now about 15 looks;
+   - the card's read method was measured at every launch (0.5 s): now on each build's first launch, kept in
+     `ux0:data/vitawind/card.txt`;
+   - autocalc NPCs' spells: NPCs with the same stats and race share one working out.
+4. **Cell loads.** Packed files (cells, people, skeletons) were inflated a few bytes per read; the stream now inflates
+   16 KB ahead and hands small reads out of that, and skeleton keys are read 64 at a time. A Balmora cell's people took
+   1.4 s of its 2.1 s load in #41.
+5. **Measurements, for the next logs:** the sound update's parts each second (`profile sound:`); the graphics setup's
+   parts at launch (1.8 s unexplained in #41); the autocalc time; the script profiler moves on to the next slowest
+   script after a minute.
+
+### Checked on the PC
+New checks, each against the way before it, now also run by GitHub on every push: `notestamp_check`, `findrefcheck`
+(80,000 lookups against a plain search: 0 differ; 0.33 against 3.6 us), `gameloadcheck` (the same data read with and
+without the blocks), `zstreamcheck` (the Vita's stream code: 34,000 reads, every byte right), `skelcountcheck` (0 to 300
+files counted right), `skelreadcheck` (24,467 skeleton values as written, through the Vita's stream), `autocalccheck`
+(1569 NPCs' and 3000 player picks the same as before). All earlier checks pass. Vita-only files checked against the
+Vita's headers.
+
+### Only the Vita can show
+- Launch time (the `game data in` line), cell loads (`people` in the `cell: ... read in` lines), script hitches.
+- Nothing else should look or play differently.
+
+## Build #42 (built: run 49)
 
 The first build after the handover (HANDOVER.md): if it isn't liked, go back to #41. Every change follows OpenMW. The
 converter changes (its log only), so convert again only to get Hopesfire's report.
