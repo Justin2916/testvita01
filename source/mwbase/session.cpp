@@ -21,6 +21,8 @@
 #include <malloc.h>
 #include "mwbase/sessionhelpers.hpp"
 
+u64 g_soundPartTicks[SOUND_PART_COUNT] = {};     // (#42, measurement: sessiontypes.hpp)
+
 
 void Session::shutdown()
 {
@@ -298,13 +300,24 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	}
 	profAdd(PROF_GREET, t);
 
+	// (#42, measurement: the sounds' parts, "profile sound:" each second; #41's sound was 1.4 ms a frame, its parts unknown)
+	u64 soundAt = sysTick();
+	auto soundPart = [&](int k) {
+		const u64 now = sysTick();
+		g_soundPartTicks[k] += now - soundAt;
+		soundAt = now;
+	};
 	settleVoices();
 	updateMouths(dt);
+	soundPart(SOUND_PART_VOICES);
 
 	updateFootsteps(in, menu, dt);
+	soundPart(SOUND_PART_STEPS);
 	updateAnimationSounds();
+	soundPart(SOUND_PART_ANIM);
 	updateObjectSoundKeys();
 	updateIdleSounds();
+	soundPart(SOUND_PART_IDLE);
 	if (w.werewolfJustChanged)
 	{
 		w.werewolfJustChanged = false;
@@ -314,11 +327,15 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	// (the loops' mixes every third frame: a lookup by name and trig per loop, and the ear can't tell)
 	if (w.frame % 3 == 0 || !cadenceOn(CAD_LOOPS))
 	{
+		soundAt = sysTick();
 		updateAmbience();
 		updateLoopSounds();
+		soundPart(SOUND_PART_LOOPS);
 	}
+	soundAt = sysTick();
 	updateWeatherEffects(dt);
 	updateMusic(dt);
+	soundPart(SOUND_PART_WEATHER);
 	profAdd(PROF_SOUND, t);
 	// (the tail's parts, told when they add up to a long frame: 588 ms of one as the player came out into Vivec)
 	u64 tailAt = sysTick();
@@ -333,7 +350,9 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	updateDress(dt);
 	tailPart(1);
 	profAdd(PROF_TAIL, t);
+	soundAt = sysTick();
 	updateRegionSounds(dt);
+	soundPart(SOUND_PART_REGION);
 	profAdd(PROF_SOUND, t);
 	tailAt = sysTick();
 	burnHeldLight(dt);
@@ -349,6 +368,8 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	if (tailMs[0] + tailMs[1] + tailMs[2] + tailMs[3] + tailMs[4] > 50.0f)
 		logf("slow tail: sky %.1f dress %.1f lights %.1f vfx %.1f fade and notes %.1f ms", tailMs[0], tailMs[1], tailMs[2],
 			tailMs[3], tailMs[4]);
+	soundAt = sysTick();
 	audioUpdate();
+	soundPart(SOUND_PART_MIXER);
 	profAdd(PROF_SOUND, t);
 }

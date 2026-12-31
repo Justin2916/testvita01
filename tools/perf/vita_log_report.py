@@ -79,6 +79,7 @@ def report(path):
     # (#33's: the world update's parts and the main thread's fixed check; the icon pages' wait; the creatures placed by
     # scripts. #32's far water and #33's hill test: their lines went in #34)
     world_parts, cpu_check, icons_line, placed_lines = defaultdict(list), [], None, []
+    sound_parts = defaultdict(list)       # (#42: "profile sound:" each second)
     # (#34's: the attack on sight's looks and the fightcheck; the first frame after a load and the arms read ahead; the
     # world map picture's hand-over; who the posing is for)
     fight, fight_check, fight_disagree, fight_check_on = [0, 0, 0, 0], [0, 0], [], False
@@ -297,6 +298,9 @@ def report(path):
             mm = re.search(r"threads: (\d+) made.*?, (\d+) given", s)
             if mm:
                 threads_made, libc_retries = int(mm[1]), int(mm[2])
+        if s.startswith("profile sound: "):
+            for name, ms in re.findall(r"([a-z][a-z ]*?) ([\d.]+)(?= |$)", s[len("profile sound: "):].replace(" ms a frame", "")):
+                sound_parts[name.strip()].append(float(ms))
         if s.startswith("profile world: "):
             for name, key in (("weather", "weather"), ("choosing", "choosing"), ("actors", "actors"), ("posing", "posing"),
                               ("doors", "doors"), ("the rest", "rest")):
@@ -574,6 +578,8 @@ def report(path):
         for k in ("poses a frame", "us a pose", "actors near"):
             if world_parts[k]:
                 out.append(f"  {k}: {summary(world_parts[k], '', 1)}")
+    if sound_parts:
+        out.append("sounds per frame (ms, mean): " + ", ".join(f"{k} {st.mean(v):.2f}" for k, v in sound_parts.items() if v))
     if cpu_check:
         out.append(f"cpu check on the main thread (fixed work, us): {summary(cpu_check, '', 0)}")
     # (#34's)

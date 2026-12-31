@@ -28,6 +28,10 @@
 // sky, dress, lights and visuals. PROF_OTHER's own parts are counted again after it (the "profile other" line): the
 // screens' upkeep, the controls and the point of view, the scene put together for the player's move, what is aimed
 // at, the view model, gravity on people, the active effects, recharge and casts
+// (#42, measurement) The sounds' parts (Session::update): their ticks summed, "profile sound:" each second (engine.cpp)
+enum { SOUND_PART_VOICES, SOUND_PART_STEPS, SOUND_PART_ANIM, SOUND_PART_IDLE, SOUND_PART_LOOPS, SOUND_PART_WEATHER,
+	SOUND_PART_REGION, SOUND_PART_MIXER, SOUND_PART_COUNT };
+extern u64 g_soundPartTicks[SOUND_PART_COUNT];
 enum { PROF_WORLD, PROF_PLAYER, PROF_STREAM, PROF_AI, PROF_SCRIPTS, PROF_OTHER, PROF_DETECT, PROF_FX, PROF_GREET, PROF_SOUND,
 	PROF_TAIL, PROF_O_SCREENS, PROF_O_CONTROLS, PROF_O_SCENE, PROF_O_AIM, PROF_O_VIEWMODEL, PROF_O_GRAVITY, PROF_O_EFFECTS,
 	PROF_COUNT };

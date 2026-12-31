@@ -1112,6 +1112,16 @@ bool Engine::frame()
 				g_worldPartUs[WORLD_PART_REST] / 1000.0f / f, g_worldPosedActors / f, (unsigned long long)checkUs);
 			for (auto& u : g_worldPartUs)
 				u = 0;
+			{
+				const u64* sp = g_soundPartTicks;
+				auto ms = [&](int k) { return (float)sp[k] * 1000.0f / kSysTickHz / f; };
+				logf("profile sound: voices and mouths %.2f steps %.2f animation keys %.2f idle %.2f water and loops %.2f "
+					"weather and music %.2f region %.2f mixer %.2f ms a frame", ms(SOUND_PART_VOICES), ms(SOUND_PART_STEPS),
+					ms(SOUND_PART_ANIM), ms(SOUND_PART_IDLE), ms(SOUND_PART_LOOPS), ms(SOUND_PART_WEATHER), ms(SOUND_PART_REGION),
+					ms(SOUND_PART_MIXER));
+				for (auto& u : g_soundPartTicks)
+					u = 0;
+			}
 			g_worldPoses = g_worldPosedActors = 0;
 			// (#34, measurement only: the posing's people and creatures, drawn on screen the frame before or out of view;
 			// near: those near enough to be posed, a frame)
