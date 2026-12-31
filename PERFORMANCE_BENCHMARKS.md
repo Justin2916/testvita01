@@ -90,6 +90,19 @@ shows "-" (the parsers read #29's and #30's logs as before).
 - **The sight re-check in a fight** (#40's 8th suggestion, on hold): OpenMW looks again twice a second, ours every frame.
   To be weighed once #40's speed-ups are measured on the Vita (its `ai combat parts` line gives the lines of sight' share).
 
+## Still to look into (looks and feel, from #41)
+
+- **Hopesfire's glow** (#40's note 7, the picture in Sotha Sil): the blue streaks along the blade are the enchantment's
+  shimmer laid on by the sword's own texture layout; OpenMW lays it by the angle you see each part from (a sphere map),
+  so it moves evenly over the blade. Doing that here needs the direction each point of a carried item faces, which the
+  converted bodies and weapons don't carry (their light is worked out at conversion). The wide beige see-through planes
+  can't be explained without the sword's own model file: from #41 the converter's log describes that model's parts
+  (`model report:` lines in `converter-log.txt`), to be read when it comes.
+- **Your own swing's release** (found while matching #7): OpenMW plays a let-go blow on from its "max attack" mark, a
+  weaker one from further on, toward "min hit". Your first-person swing always goes on from "min hit", so a full-strength
+  swing of yours lands about a tenth of a second sooner than in OpenMW. Not changed in #41, so your own swings feel as
+  they did.
+
 ## Optional testing files (off unless the file is there)
 
 **From #38 these are switches on Options > Testing (TESTING.md)**: set there, a switch is on for the next start only and
@@ -120,10 +133,102 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #40 (prepared, not yet built)
+## Build #41 (prepared, not yet built)
+
+Four fixes from #40's play notes and a report for a fifth, each its own commit. The converter changes, so this build is
+converted again.
+
+### Changes
+
+1. **No creature left hanging in the air** (`mwphysics/movementsolver.cpp`; #40's guar by the Vivec cantons). A creature
+   whose ground hadn't loaded yet is held where it is until it has (since #36, so it doesn't fall through the world). The
+   guar was held for about a minute: it waited for cells to the west that were never going to load, since you weren't
+   heading there. Now it waits only for a cell next to you, so one that is really coming in, and for at most 15 s; after
+   that it falls as anything else. Once it has stood on the ground it isn't held again.
+   - **The ordinator on the Vivec bridge** (his fall at 308.8 s in #40's log): he stood in the cell east of the one he
+     was listed in. When you walked away that cell was put away, his walkway with it, and he fell. Now someone whose own
+     ground cell is put away stays where he is, as OpenMW stops everyone in a cell that isn't loaded, and he is on his
+     walkway again when it comes back. The log says `held ... the cell it stands in isn't loaded` once for each.
+2. **No seeing through a cave ceiling while levitating** (`movementsolver.cpp`; #40's note in Ebonheart's Underground
+   Caves). Your head was kept out of the ceiling, but the eye's view starts a little in front of it, and the corners of
+   that view reached through a low or sloping roof. Now, while you're off the ground, the eye keeps 10 units from any
+   surface, by moving you down a little. On the ground, walking and running in low passages is as before.
+3. **A sea floor where the game has no land** (`tools/convert/terrain.py`, `convert_cell.py`; #40's note 6). Out at sea,
+   cells without land data had no ground at all: you could swim down forever, and the world map's tiles for them looked
+   different. OpenMW gives such a cell a flat floor at depth 2048, drawn, walked on and on the maps. The converter now
+   does the same, with the default ground picture, and draws it cheaply (512 triangles a cell, against 8,192 for land).
+   Cells with land keep their own heights exactly: the converter had also been letting a cell without land flatten the
+   shared edge of its neighbour, which is fixed.
+4. **Enemies wind up by how hard they mean to hit** (`mwmechanics/aicombat.cpp`, `tools/convert/actors.py`; #40's 7th
+   suggestion), as OpenMW. Each blow gets a strength from 0 to 1. The enemy draws back between its animation's "min
+   attack" and "max attack" marks until it reaches that strength, and lets go; a weaker blow skips part of the swing
+   before the hit. So a hard blow comes a little later and a weak one sooner (by how much is set by the game's own
+   animation marks, a few tenths of a second, at the weapon's speed). The strength also sets the damage, the fatigue spent and the follow-through, as before.
+   A blow that misses, or swings at nobody, follows through as the weakest, as in OpenMW (it was a random one). A
+   creature's own attacks (bites, claws) have no wind-up, as in OpenMW, and their strength is OpenMW's for that case:
+   0.1 more than a roll, at most 1. #40's weapon speed and pauses, the levitation rule and every exception are unchanged.
+   The converter now keeps those marks (as an extra group beside each blow); with data converted before #41, enemies
+   fight exactly as in #40.
+5. **Hopesfire's model described in the converter's log** (`tools/convert/modelreport.py`; #40's note 7), informational
+   only: nothing converted changes. Near the start of `converter-log.txt`, lines beginning `model report:` give the sword's
+   record, whether its model came from the game or a mod laid over it, and each of its parts: its size, picture, colours,
+   how it is blended, whether it is drawn on both sides, what moves it, the nodes it hangs from. That says where the
+   wide beige planes come from. It can't stop a conversion: a model it can't read is only said so.
+
+### Checked on the PC
+
+- `tools/test/gravitycheck.py`: 9 new cases with made-up cells loading and unloading around a guar and an ordinator: the
+  guar isn't held for a cell that isn't coming; is held while one next to you comes in, and falls once it has; is never
+  held over 15 s; the ordinator stays on his walkway while his cell is out and is there when it's back; one stepping off
+  a ledge still falls. All earlier cases as before.
+- `tools/test/ceilingcheck.py` (new): a made-up cave with a flat roof, a 45° sloping roof, passages 150 and 130 high
+  (levitating) and 132 high (walking), and a jump under a low roof. The eye keeps its 10 units everywhere (it came within
+  4 to 6 units without the fix: 3 checks fail on #40's code), and you get just as far along every passage as before.
+- `tools/test/seafloor_check.py` (new): made-up land and sea cells through the converter: land kept exactly (shared edges
+  too); the sea cells' floor drawn flat at 2048 to the edges, near and on the horizon; the game's own collision finds it
+  at all four corners and a swim straight down stops on it; the world map shows it as deep sea.
+- `tools/test/combatcheck.py`: with old data (no marks) the whole 72-second fight is #40's frame for frame except the
+  dagger bandit's follow-through after swings at nothing (196 of 22,392 lines, its animation only). A new run with the
+  marks: every blow let go and landing when OpenMW's rules say, within a frame; strengths spread over 0 to 1; the bandits
+  still back off from a levitating player and come back. Breaking the release or the skip on purpose fails these rules.
+- `tools/test/windup_check.py` (new): the converter keeps the marks from made-up text keys in the form of the game's, a
+  blow without them is kept as before, and marks out of order are left out.
+- `tools/test/modelreport_check.py` (new): a made-up sword (a blade, and a see-through plane that adds its light, turned
+  to the eye and scrolled): every part's lines as above; an item with no model, a missing or unreadable model, or no item
+  of that name is only said, never stops the conversion.
+- All other checks as before: posecheck, swimcheck, picturecheck, actordata_check, canfight_check, fightterm_check,
+  maplabels_check, report_check, omwfogcheck, loosecheck. (instancecheck needs the game's own files.)
+- No screen changes. Only the Vita shows the real Vivec bridge, the cave, the sea floor and how the fights feel.
+
+### Expected, not measured (estimates)
+
+- Frame rates as #40's. Out at sea the new floor adds a few hundred triangles a cell; on the benchmark's route, none.
+
+### Before installing
+
+**Convert again** (the sea floor and the wind-up marks are in the converted data). On the Vita, replace
+`ux0:data/vitawind/data` with the new one. Saves and settings are elsewhere and stay; #40's saves load as they are. If
+you install the VPK before converting, fixes 1 and 2 work at once; the sea floor and the wind-up wait for the new data
+(until then enemies fight as in #40).
+
+### Test (TESTING.md)
+
+1. The benchmark once, as for #40, to compare.
+2. If you can: the guar's spot by the Vivec cantons, and the ordinator's bridge, walking away and back; levitating in
+   Ebonheart's Underground Caves against the roof; swimming down out at sea past where the ground stopped, and the map
+   there; a fight with a few people with weapons.
+3. Options > Testing > Pack logs; send `vitawind-logs.zip`, and the converter's `converter-log.txt` (in the folder it
+   made) for Hopesfire's report.
+
+## Build #40 (tested on the Vita)
 
 Fights compared with OpenMW's source (the findings shown and agreed first): the slowdown at Ebonheart, the weapon's speed,
 and a levitating player. Nothing about the drawing, the loading or the saves changes.
+
+Tested (logs b40-0001 to 0003, `tools/perf/history/build40.json`): the benchmark at 40 fps 39.2 fps, 1% low 29 (#39: 39.0
+and 28), no pauses, the route walked whole; 30 fps 30.0. Ebonheart's shore: about 27 to 38 fps against about 20 to 25 in
+#39, the AI about 4 ms a frame against 10 to 13. Your notes led to #41: a guar held in the air, the ordinator's fall when
+you walked off, seeing through a cave ceiling while levitating, no sea floor where the game has no land.
 
 ### Changes
 
