@@ -42,6 +42,7 @@ from distant import build_distant
 from creature import resolve_leveled
 from firstperson import FirstPerson
 from particles import build_pieces
+from modelreport import report_items
 from mwfiles import CODEC, DATA_FILES, Archives, bloodmoon, cell_refs, game_path, load_db, load_order, read_game, safe_name, text, tribunal
 from npcstats import EQ_LEFT, npc_stats, worn_items
 from npclooks import looks_entry
@@ -556,6 +557,7 @@ def main():
     arch = Archives()
     ini = read_ini()
     print(f"ESM loaded in {time.time() - t0:.1f}s")
+    report_items(db, arch)       # (#41: Hopesfire's model described in the log, for #40's note 7; nothing changes)
     global START_CELL, OFFICE_CELL, TOWN
     START_CELL, OFFICE_CELL, TOWN = chargen_cells(db)
 
