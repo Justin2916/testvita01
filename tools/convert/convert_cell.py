@@ -670,12 +670,15 @@ def terrain_shapes(db, arch, terrain, gx, gy, full, sun, ambient, textures, ligh
     shapes = []
     per_cell = int(CELL_SIZE // EXTERIOR_CHUNK)
     tx, ty = gx - terrain.x0, gy - terrain.y0
-    if not terrain.has_land[ty, tx]:
-        return shapes
+    # (#41) A cell without land: OpenMW's flat sea floor (terrain.flat_chunk), not nothing. Flat and lit alike all over,
+    # it needs no more than a vertex every 512 units (every 1024 on the horizon): 512 triangles a cell, not the land's 8192
+    flat = not terrain.has_land[ty, tx]
+    make = terrain.flat_chunk if flat else terrain.chunk
+    step = (4 if full else 8) if flat else (1 if full else 2)
     for cy in range(ty * per_cell, (ty + 1) * per_cell):
         for cx in range(tx * per_cell, (tx + 1) * per_cell):
-            layers = terrain.chunk(cx, cy, 1 if full else 2, EXTERIOR_SUN_DIR, sun, ambient, skirt=not full,
-                                   lamp=(lambda p, n: point_light(p, n, lights)) if lights else None)
+            layers = make(cx, cy, step, EXTERIOR_SUN_DIR, sun, ambient, skirt=not full,
+                          lamp=(lambda p, n: point_light(p, n, lights)) if lights else None)
             for k, (value, pos, uv, color, tris) in enumerate(layers):
                 path = ltex_path(db, arch, value)
                 textures.request(path, texels_needed(TILE_SIZE), False)
@@ -1329,8 +1332,10 @@ class Converter:
                 groups.setdefault((s["tex"], s["flags"], s["alpha_ref"], s["chunk"]), []).append(s)
             for s in water_shapes(self.arch, terrain, gx, gy, info["water_z"], sun, ambient, textures):
                 groups.setdefault((s["tex"], s["flags"], s["alpha_ref"], s["chunk"]), []).append(s)
-            if walkable and terrain.has_land[gy - terrain.y0, gx - terrain.x0]:
-                tp, tt = terrain.collision(gx, gy, gx, gy)
+            if walkable:
+                # (#41) a cell without land stands on OpenMW's flat floor too (its default height field)
+                tp, tt = terrain.collision(gx, gy, gx, gy) if terrain.has_land[gy - terrain.y0, gx - terrain.x0] \
+                    else terrain.flat_collision(gx, gy)
                 col_pos.append(tp)
                 col_tris.append(tt + col_count)
                 col_count += len(tp)
