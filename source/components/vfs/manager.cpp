@@ -10,6 +10,7 @@
 
 #include "components/debug/debuglog.hpp"
 #include "components/vfs/iostats.hpp"
+#include "version.hpp"
 
 #ifdef __vita__
 #include <psp2/io/fcntl.h>
@@ -692,11 +693,35 @@ std::vector<std::string> list(const std::string& prefix, const std::string& suff
 // and, on the Vita, by sceIoPread, the two taking turns so that neither has the other's places; then the opening of
 // loose files. What it says decides the way archives are read this session: sceIoPread when it was clearly faster.
 // About 3 MB in all (a second or two on a slow card; it stops after 5 s)
+#ifdef __vita__
+// (#42) The way this build's first launch measured kept on the card, and taken from it on the next launches: the
+// measuring was half a second of every launch, and every launch of #38 to #41 (34) came to the same (sceIoPread). A new
+// build, a missing or unreadable file: measured again
+static const char* const kCardChoice = "ux0:data/vitawind/card.txt";
+#endif
+
 void probeCard()
 {
 	if (s_archives.empty())
 		return;
 	Archive& a = *s_archives[0];
+#ifdef __vita__
+	if (a.fd >= 0)
+		if (FILE* f = fopen(kCardChoice, "r"))
+		{
+			char line[64] = {}, way[16] = {};
+			int build = 0;
+			const bool read = fgets(line, sizeof(line), f) && sscanf(line, "%d %15s", &build, way) == 2;
+			fclose(f);
+			if (read && build == kVitaWindBuild && (strcmp(way, "pread") == 0 || strcmp(way, "stdio") == 0))
+			{
+				s_pread = strcmp(way, "pread") == 0;
+				logf("vfs: archives read %s this session (as this build's first launch measured the card: card.txt)",
+					s_pread ? "by sceIoPread" : "through stdio (seek and read)");
+				return;
+			}
+		}
+#endif
 	if (!a.f || fseek(a.f, 0, SEEK_END) != 0)
 		return;
 	const long end = ftell(a.f);
@@ -764,6 +789,14 @@ void probeCard()
 	s_pread = canPread && count[1] > 0 && count[0] > 0 && spread[1] * count[0] * 4 < spread[0] * count[1] * 3
 		&& run[1] <= run[0] * 11 / 10;
 	logf("vfs: archives read %s this session", s_pread ? "by sceIoPread" : "through stdio (seek and read)");
+#ifdef __vita__
+	if (canPread)
+		if (FILE* f = fopen(kCardChoice, "w"))
+		{
+			fprintf(f, "%d %s\n", kVitaWindBuild, s_pread ? "pread" : "stdio");
+			fclose(f);
+		}
+#endif
 }
 
 size_t fileCount()
