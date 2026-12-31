@@ -871,6 +871,29 @@ def from_zip(path, workdir):
     return out, extra
 
 
+def your_notes(logs, extra):
+    """(#42) The player's own notes first, whole: for each "Note this moment", when and where, its picture, and what they
+    typed. What they typed stood at the end of a note's file, under the log's last 64 lines, and the note was printed cut
+    at 6000 characters below the launches: it was missed, build after build. From the notes' files when there are any
+    (the line can be anywhere in an older note), else from the logs' "mark: note" lines."""
+    out = []
+    notes = [(n, d) for n, d in extra if n.startswith("notes/") and n.endswith(".txt")]
+    for name, data in notes:
+        get = lambda key: next((ln[len(key):].strip() for ln in data.splitlines() if ln.startswith(key)), "")
+        said = get("you said:") or "(nothing typed)"
+        out.append(f"- {os.path.basename(name)[:-4]}: \"{said}\"\n    where: {get('where:')}; {get('time:')}"
+                   f"\n    picture: {os.path.basename(get('picture:')) or 'none'}")
+    if not notes:
+        for f in logs:
+            for ln in open(f, encoding="utf-8", errors="replace"):
+                if "mark: note says:" in ln:
+                    out.append(f"- {os.path.basename(f)[:-4]} at {ln.split(']')[0].strip('[ ')} ms: \""
+                               f"{ln.split('mark: note says:', 1)[1].strip()}\"")
+    if not out:
+        return ""
+    return "# YOUR NOTES (what the player typed: read these first)\n" + "\n".join(out) + "\n"
+
+
 def main(argv):
     history = None
     if argv[:1] == ["--history"]:
@@ -879,6 +902,17 @@ def main(argv):
         print(compare(argv[1:]))
         return 0
     seen = {}
+    every_log, every_extra = [], []
+    for p in argv:
+        if p.endswith(".zip"):
+            logs, extra = from_zip(p, os.path.join(os.path.dirname(os.path.abspath(p)), os.path.basename(p)[:-4] + "-logs"))
+            every_log += logs
+            every_extra += extra
+        else:
+            every_log.append(p)
+    first = your_notes(every_log, every_extra)
+    if first:
+        print(first)
     for p in argv:
         if p.endswith(".zip"):
             logs, extra = from_zip(p, os.path.join(os.path.dirname(os.path.abspath(p)), os.path.basename(p)[:-4] + "-logs"))

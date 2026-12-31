@@ -2,6 +2,7 @@
 #include "components/debug/debuglog.hpp"
 #include "components/debug/logkeep.hpp"
 #include "components/debug/measure.hpp"
+#include "components/debug/notestamp.hpp"
 #include "components/debug/testswitch.hpp"
 #include "mwbase/session.hpp"
 #include "mwrender/screenshotmanager.hpp"
@@ -49,18 +50,19 @@ static unsigned long long notesBytes(int* count)
 	return n;
 }
 
-static void takeNote(Session& s)
+// The note's file and picture (base: where, without .txt / .bmp). -1: the file couldn't be written; else whether the
+// picture was saved. Measured as the note's cost: the time the player then takes to type isn't
+static int writeNote(Session& s, char* base, size_t baseSize)
 {
 	MeasureScope cost(MEASURE_NOTE);
 	World& w = s.w;
 	mkdir(kNotes, 0777);
 	int had = 0;
 	const unsigned long long bytes = notesBytes(&had);
-	char base[160];
 	int num = had + 1;
 	struct stat st;
 	do
-		snprintf(base, sizeof(base), "%s/%s_note-%02d", kNotes, logLaunchName(), num++);
+		snprintf(base, baseSize, "%s/%s_note-%02d", kNotes, logLaunchName(), num++);
 	while (stat((std::string(base) + ".txt").c_str(), &st) == 0 && num < 1000);
 	const u64 t0 = sysTimeMs();
 	const bool roomForPicture = bytes < 50ull * 1024 * 1024;
@@ -71,7 +73,7 @@ static void takeNote(Session& s)
 	{
 		logf("note: FAILED, %s.txt couldn't be written", base);
 		s.notify("The note couldn't be written to the memory card.");
-		return;
+		return -1;
 	}
 	const Player& p = w.player;
 	fprintf(f, "Note this moment: build %d, launch %s, switches: %s\n", kVitaWindBuild, logLaunchName(), testSwitchSummary());
@@ -129,15 +131,26 @@ static void takeNote(Session& s)
 	fclose(f);
 	logf("mark: note %s (picture %s, %llu ms; %d near you)", base, picture ? "saved" : "none", (unsigned long long)pictureMs,
 		(int)near.size());
-	// what was noticed, in the player's words (optional: Cancel leaves the note as it is)
+	return picture ? 1 : 0;
+}
+
+static void takeNote(Session& s)
+{
+	char base[160];
+	const int picture = writeNote(s, base, sizeof(base));
+	if (picture < 0)
+		return;
+	// What was noticed, in the player's words (optional). (#42) Seen first: the file's second line and across the top of
+	// the picture. At the end of the file, under the log's 64 lines, it was missed. (The watchdog's lines name the wait)
+	MARK("note: the keyboard, waiting for your words");
 	char said[256] = "";
-	if (textInput(said, sizeof(said), "What did you notice? (optional)", "", TEXT_INPUT_NORMAL, 200, false) && said[0])
+	const bool typed = textInput(said, sizeof(said), "What did you notice? (optional)", "", TEXT_INPUT_NORMAL, 200, false) && said[0];
+	MARK("note: written");
+	noteFileSaid((std::string(base) + ".txt").c_str(), typed ? said : "");
+	if (typed)
 	{
-		if (FILE* g = fopen((std::string(base) + ".txt").c_str(), "a"))
-		{
-			fprintf(g, "you said: %s\n", said);
-			fclose(g);
-		}
+		if (picture > 0 && !noteStampPicture((std::string(base) + ".bmp").c_str(), said))
+			logf("note: your words couldn't be written on the picture");
 		logf("mark: note says: %s", said);
 	}
 	s.notify("Noted. Options > Testing > Pack logs puts it in the file to send.");
