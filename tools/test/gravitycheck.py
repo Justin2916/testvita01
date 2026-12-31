@@ -24,6 +24,16 @@ WANT = {
     "behind-a-counter": (1994, 0, "a counter over a merchant's feet: not put on it (placed below it)"),
     "settled-then-the-floor-goes": (None, 1, "falls as ever once he has stood on a floor"),
     "interior-no-floor": (None, 1, "an interior: falls as ever"),
+    # (#41) cells not coming in, and the cell an actor stands in
+    "guar-far-side-not-coming": (826, 0, "a cell past its far side that isn't coming in: not held, falls onto its floor"),
+    "guar-held-while-a-cell-comes": (1139, 0, "a cell round it on its way in: held"),
+    "guar-falls-when-it-came": (826, 0, "... and onto its floor once it came"),
+    "held-no-longer-than-15s": (1139, 0, "a cell on its way in that never comes: still held at 14 s"),
+    "falls-after-15s": (826, 0, "... and falls after 15 s"),
+    "stands-on-the-walkway": (2047, 0, "the ordinator on the walkway of the cell he stands in"),
+    "held-while-his-cell-is-out": (2047, 0, "the cell he stands in goes: held still, as OpenMW leaves him out of the scene"),
+    "on-the-walkway-when-it-is-back": (2047, 0, "... and on the walkway when it's back"),
+    "off-a-ledge-falls": (None, 1, "off a ledge in the middle of the loaded cells: falls at once"),
 }
 # (#39) creatures and the water, one step each: moved wanted, a word on why
 STEPS = {

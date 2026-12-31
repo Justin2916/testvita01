@@ -445,24 +445,45 @@ static bool actorFloorMaybeUnloaded(World& w, const Ref& r)
 	return false;
 }
 
-// (#39) Outdoors: one of the 8 cells round the actor's that exists but isn't loaded, however far the actor is from it.
-// A Vivec bridge's deck can be another cell's: an ordinator standing on it when his own cell came in first found no
-// floor under him but the sea bed, fell, and was caught by the floor inside the deck as the bridge's cell came, 53 units
-// under the walkway (logged: "falls from 2048 (floor -95)"); another fell into the water
-static bool actorNeighbourMissing(World& w, const Ref& r)
+// (#39) Outdoors: one of the 8 cells round the actor's that exists, isn't loaded and is on its way in, however far the
+// actor is from it. A Vivec bridge's deck can be another cell's: an ordinator standing on it when his own cell came in
+// first found no floor under him but the sea bed, fell, and was caught by the floor inside the deck as the bridge's cell
+// came, 53 units under the walkway (logged: "falls from 2048 (floor -95)"); another fell into the water.
+// (#41) On its way in: one of the 3 x 3 round the player's cell, the ones the scene loads (Scene's "wanted"). Any cell
+// not loaded held a guar at the edge of the loaded ones in the air for a minute ("guar_feral held at 16293 -94958 1139"):
+// the cells past its far side weren't coming while the player stayed where they were
+static bool actorNeighbourComing(World& w, const Ref& r)
 {
 	if (w.current < 0 || w.cells[w.current].interior)
 		return false;
+	const LevelCell& here = w.cells[w.current];
 	const int gx = (int)floorf(r.pos[0] / 8192.0f), gy = (int)floorf(r.pos[1] / 8192.0f);
 	for (int dx = -1; dx <= 1; dx++)
 		for (int dy = -1; dy <= 1; dy++)
 		{
 			const int g = w.gridCell(gx + dx, gy + dy);
-			if (g >= 0 && !w.cells[g].live)
+			if (g >= 0 && !w.cells[g].live && abs(gx + dx - here.gx) <= 1 && abs(gy + dy - here.gy) <= 1)
 				return true;
 		}
 	return false;
 }
+
+// (#41) Outdoors: the cell the actor stands in, by where it is (not the cell it was listed in), exists and isn't loaded.
+// OpenMW moves an actor into the cell it walks into, and one in a cell that isn't loaded is out of the scene, still
+// (World::moveObject). Ours stays listed in its first cell: an ordinator listed in Vivec, Redoran (3, -11) but standing
+// 70 units into (4, -11) fell from the bridge's walkway as the player went west and (4, -11) went ("falls from 2048
+// (floor -95) at 32838 -87942"): the cell his own was, his floor's, was never looked at
+static bool actorCellUnloaded(World& w, const Ref& r)
+{
+	if (w.current < 0 || w.cells[w.current].interior)
+		return false;
+	const int g = w.gridCell((int)floorf(r.pos[0] / 8192.0f), (int)floorf(r.pos[1] / 8192.0f));
+	return g >= 0 && !w.cells[g].live;
+}
+
+// (#41) The longest an actor is held for a cell on its way in: past it, it falls as ever (the slowest "around you" in the
+// logs is about 6 s)
+static const float kHoldForCellMax = 15.0f;
 
 // (#39) A walkable surface through the body (from a little over the feet to about the middle, as the clipping check
 // measures it) at the height the level placed the actor, with room to stand on it: the actor is put back on it, as
@@ -504,6 +525,7 @@ static bool liftToPlacedLevel(World& w, int i)
 
 void Session::actorGravity(float dt)
 {
+	gravityClock += dt;
 	for (int i : w.loadedActors)
 	{
 		Ref& r = w.refs[i];
@@ -616,16 +638,37 @@ void Session::actorGravity(float dt)
 			// neighbours within reach of the actor is missing
 			if (r.pos[2] - best > 400.0f && actorFloorMaybeUnloaded(w, r))
 				continue;
-			// (#39) Not on a floor yet since its cell came in, and a cell round it still to come: held where it is, as OpenMW
-			// keeps an actor still while what's under it isn't loaded (more than OpenMW's step down, 62: a step down is a step)
-			if (!r.settled && r.pos[2] - best > 62.0f && actorNeighbourMissing(w, r))
+			// (#41) Standing in a cell that isn't loaded: still, as OpenMW leaves an actor out of the scene there, till the
+			// player comes back and the cell with it (more than a step down, 62: a step down is a step)
+			if (r.pos[2] - best > 62.0f && actorCellUnloaded(w, r))
 			{
-				static std::unordered_set<int> s_told;      // (once an actor, 20 in all)
-				if (s_told.size() < 20 && s_told.insert(i).second)
-					logf("world: %s held at %.0f %.0f %.0f till the cells round it are in (no floor under it nearer than %.0f)",
-						r.id.c_str(), r.pos[0], r.pos[1], r.pos[2], r.pos[2] - best);
+				static std::unordered_set<int> s_toldOut;   // (once an actor, 20 in all)
+				if (s_toldOut.size() < 20 && s_toldOut.insert(i).second)
+					logf("world: %s held at %.0f %.0f %.0f: the cell it stands in isn't loaded (no floor under it nearer than "
+						"%.0f)", r.id.c_str(), r.pos[0], r.pos[1], r.pos[2], r.pos[2] - best);
 				continue;
 			}
+			// (#39) Not on a floor yet since its cell came in, and a cell round it on its way in: held where it is, as
+			// OpenMW keeps an actor still while what's under it isn't loaded (more than OpenMW's step down, 62). (#41) Not
+			// for longer than kHoldForCellMax: a cell slower than that, and it falls as ever
+			if (!r.settled && r.pos[2] - best > 62.0f && actorNeighbourComing(w, r))
+			{
+				auto h = gravityHold.find(i);
+				if (h == gravityHold.end() || gravityClock - h->second.second > 1.0f)    // (not held a moment ago: anew)
+					h = gravityHold.insert_or_assign(i, std::make_pair(gravityClock, gravityClock)).first;
+				h->second.second = gravityClock;
+				static std::unordered_set<int> s_told;      // (once an actor, 20 in all)
+				if (gravityClock - h->second.first <= kHoldForCellMax)
+				{
+					if (s_told.size() < 20 && s_told.insert(i).second)
+						logf("world: %s held at %.0f %.0f %.0f till the cells round it are in (no floor under it nearer than "
+							"%.0f)", r.id.c_str(), r.pos[0], r.pos[1], r.pos[2], r.pos[2] - best);
+					continue;
+				}
+				logf("world: %s waited %.0f s for the cells round it; falls", r.id.c_str(), kHoldForCellMax);
+				r.settled = true;           // (once: it isn't held again till its cell comes in anew)
+			}
+			gravityHold.erase(i);
 			r.falling = true;
 			r.fallVz = 0.0f;
 			r.fallTop = r.pos[2];

@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <tuple>
 #include <vector>
+#include <memory>
 
 #include "mwbase/session.hpp"
 
@@ -161,6 +163,114 @@ int main()
 		c.s->w.cells[0].interior = true;
 		run(c, 0.2f);
 		report("interior-no-floor", c);
+	}
+	// (#41) Cells the scene isn't bringing in, and the cell an actor stands in. A made-up row of cells along x at y -12
+	// (and the ordinator's two at -11), each with its own floor; the player's cell decides which are on their way in
+	{
+		struct Grid
+		{
+			std::unique_ptr<Session> s;
+			LoadedCell lc[4];
+		};
+		// cells: (gx, gy, loaded, floor quads); the player's cell: index `here`; one actor at x y z, placed at z0
+		auto grid = [](std::vector<std::tuple<int, int, bool, std::vector<std::array<float, 5>>>> cells, int here,
+						const char* id, int listedIn, float x, float y, float z, float z0) {
+			auto g = std::make_unique<Grid>();
+			g->s = std::make_unique<Session>();
+			World& w = g->s->w;
+			w.game.actors.resize(1);
+			w.cells.resize(cells.size());
+			for (size_t k = 0; k < cells.size(); k++)
+			{
+				auto& [gx, gy, loaded, quads] = cells[k];
+				w.cells[k].interior = false;
+				w.cells[k].gx = gx, w.cells[k].gy = gy;
+				w.gridIndex[((long long)gx << 32) ^ (unsigned)gy] = (int)k;
+				g->lc[k].index = (int)k;
+				mesh(g->lc[k].cell.collision, quads);
+				if (loaded)
+				{
+					w.cells[k].live = &g->lc[k];
+					w.loaded.push_back(&g->lc[k]);
+				}
+			}
+			w.current = here;
+			Ref r;
+			r.id = id;
+			r.recType = REC_CREA;
+			r.actor = 0;
+			r.cell = listedIn;
+			r.cellActor = -1;
+			r.pos[0] = r.start[0] = x;
+			r.pos[1] = r.start[1] = y;
+			r.pos[2] = z;
+			r.start[2] = z0;
+			w.refs.push_back(r);
+			w.loadedActors = { 0 };
+			return g;
+		};
+		auto load = [](Grid& g, int k, bool in) {
+			World& w = g.s->w;
+			w.cells[k].live = in ? &g.lc[k] : nullptr;
+			w.loaded.clear();
+			for (size_t j = 0; j < w.cells.size(); j++)
+				if (w.cells[j].live)
+					w.loaded.push_back(w.cells[j].live);
+		};
+		auto say = [](const char* name, Grid& g, float seconds) {
+			for (float t = 0.0f; t < seconds; t += 1.0f / 30.0f)
+				g.s->actorGravity(1.0f / 30.0f);
+			const Ref& r = g.s->w.refs[0];
+			printf("%s %.0f %d\n", name, r.pos[2], r.falling ? 1 : 0);
+		};
+		const std::vector<std::array<float, 5>> ground = { { -10000, -100000, 40000, -90112, 826 } };
+		// The guar of #40's logs: the player in (2, -12), the guar in (1, -12) at the edge of the loaded cells with its
+		// floor 313 under it; (0, -12) past its far side not loaded, and not coming while the player stays
+		{
+			auto g = grid({ { 0, -12, false, ground }, { 1, -12, true, ground }, { 2, -12, true, ground } }, 2,
+				"guar_feral", 1, 16293, -94958, 1139, 807);
+			say("guar-far-side-not-coming", *g, 3.0f);
+		}
+		// The same with the player in (1, -12): (0, -12) is on its way in, so the guar is held, then it comes and the guar
+		// falls onto its floor
+		{
+			auto g = grid({ { 0, -12, false, ground }, { 1, -12, true, ground }, { 2, -12, true, ground } }, 1,
+				"guar_feral", 1, 16293, -94958, 1139, 807);
+			say("guar-held-while-a-cell-comes", *g, 2.0f);
+			load(*g, 0, true);
+			say("guar-falls-when-it-came", *g, 3.0f);
+		}
+		// A cell on its way in that never comes (a slow card, a cell that fails): held 15 s at the most, then it falls
+		{
+			auto g = grid({ { 0, -12, false, ground }, { 1, -12, true, ground }, { 2, -12, true, ground } }, 1,
+				"guar_feral", 1, 16293, -94958, 1139, 807);
+			say("held-no-longer-than-15s", *g, 14.0f);
+			say("falls-after-15s", *g, 3.0f);
+		}
+		// The ordinator of #40's logs: listed in (3, -11), standing 70 into (4, -11) on its bridge's walkway (2047 over the
+		// sea bed, -95); the player in (3, -12). He stands there; then the player goes west to (2, -12) and (4, -11) goes:
+		// held still, as OpenMW leaves him out of the scene; the player back, the cell back, on the walkway
+		{
+			const std::vector<std::array<float, 5>> bed = { { 0, -100000, 50000, -80000, -95 } };
+			const std::vector<std::array<float, 5>> walkway = { { 32768, -89000, 34000, -86000, 2047 } };
+			auto g = grid({ { 3, -11, true, bed }, { 4, -11, true, walkway }, { 3, -12, true, bed }, { 2, -12, true, bed } },
+				2, "ordinator wander", 0, 32838, -87942, 2047, 2048);
+			g->s->w.refs[0].recType = REC_NPC_;
+			say("stands-on-the-walkway", *g, 1.0f);
+			g->s->w.current = 3;
+			load(*g, 1, false);
+			say("held-while-his-cell-is-out", *g, 3.0f);
+			g->s->w.current = 2;
+			load(*g, 1, true);
+			say("on-the-walkway-when-it-is-back", *g, 1.0f);
+		}
+		// Walking off a ledge in the middle of the loaded cells: falls at once, nothing held
+		{
+			auto g = grid({ { 0, -12, true, ground }, { 1, -12, true, ground }, { 2, -12, true, ground } }, 1,
+				"guar_feral", 1, 12000, -94958, 1139, 1139);
+			g->s->w.refs[0].settled = true;
+			say("off-a-ledge-falls", *g, 0.3f);
+		}
 	}
 	// 7. (#39) Creatures and the water: a made-up shore, deep water to dry land in strips 100 wide along x (the sea at 0):
 	// -200, -130, -100, -70, -30, then land at 10. One step of 100 along x from where each stands; "moved" when it went

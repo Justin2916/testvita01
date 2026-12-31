@@ -74,6 +74,9 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	int hudEyes = 1;                  // passes this frame (2 in 3D)           // this eye's offset of the crosshair / target label (main.cpp, 3D)
 	float aimDepth();                 // how far away what the crosshair points at is
 	std::unordered_map<int, float> sayUntil;
+	// (#41) actorGravity's clock, and each actor held waiting for a cell still to come in: (since, last seen held) on it
+	float gravityClock = 0.0f;
+	std::unordered_map<int, std::pair<float, float>> gravityHold;
 	float fps = 0.0f, cpuMs = 0.0f, gpuMs = 0.0f;
 
 	// savePath: continue from that save when it exists (and no startCell is given)
