@@ -211,6 +211,10 @@ def plugin_order(found, ticked, have):
 # are made meanwhile, in MOVIES seconds: the step WAIT is what is left of them then
 WORLD_RATE = 0.0016
 MOVIES = 60
+# Lines of the conversion's own output kept in the log's summary when it ends well (the rest goes): the model report,
+# and the sounds and voice lines its records name that the install hasn't (level.py vita_sounds)
+KEPT_LINES = ("model report:", "not found in your Morrowind install")
+
 STEPS = [("  placed 0/", "Putting the world together", 20), ("placeable at", "Reading the characters", 6),
          ("skeletons:", "Reading the conversations", 10), ("  travel:", "Preparing the effects", 21),
          ("particle pieces", "Drawing the map", 16), ("distant land:", "Converting the movies", 0),
@@ -372,7 +376,7 @@ class Conversion:
         if self.plugins:
             env["VITAWIND_PLUGINS"] = ";".join(self.plugins)
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
-        last = []
+        last, kept = [], []
         self.how = Estimate(time.time())
         # Morrowind's own files are copied meanwhile: the conversion keeps the processors busy, the copy the disk (it was
         # the last step, minutes on a first conversion to a slow drive)
@@ -387,6 +391,10 @@ class Conversion:
                 last = (last + [line.rstrip()])[-12:]
                 if line.startswith("  plugin "):
                     self.report.append(line.strip())
+                # (#42) What the conversion reports for a later look stays in the summary below (modelreport.py: #41's
+                # were wiped with the rest of what it said)
+                if any(k in line for k in KEPT_LINES) and len(kept) < 400:
+                    kept.append(line.rstrip())
                 self.how.line(line, time.time())
                 step(self.how)
             code = self.proc.wait()
@@ -419,7 +427,8 @@ class Conversion:
                 f"Converted in {took(now - how.began)}.\n{platform.platform()}, {crew.most_jobs()} cores, {self.jobs} used at the end, "
                 f"{crew.free_mb() or 0} MB of memory free now\n\nThe world: {how.worked:.0f} s x processes (this computer / the "
                 f"Mac: {how.slow:.2f})\n" + "".join(f"{name}: {a:.0f} s ({b} s on the Mac)\n" for a, b, name in steps)
-                + folder_summary(self.out.parent), encoding="utf-8")
+                + folder_summary(self.out.parent)
+                + ("\nKept from what it said:\n" + "\n".join(kept) + "\n" if kept else ""), encoding="utf-8")
         return not self.error
 
     copy_done, copy_whole, copy_error, stopped_copy = 0, 1, None, False
