@@ -28,6 +28,11 @@ struct MechanicsState
 	bool combatTimed = false;
 	float attackCharge = -1.0f;       // 0..1 while X is held, -1 idle
 
+	// (#45) How fast the player really moves, units a second (combatUpdate: from where the feet were the frame before; a
+	// teleport is no movement), for the spells aimed at them (movingtarget.hpp)
+	float playerVel[3] = {}, playerWasAt[3] = {};
+	bool playerWasKnown = false;
+
 	int swingCount = 0, castCount = 0;   // blows let go and spells cast (the tests count them)
 
 	bool castPending = false;         // a spell's animation is playing: it lands at the animation's release mark

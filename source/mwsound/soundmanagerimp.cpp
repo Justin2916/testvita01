@@ -23,6 +23,7 @@
 #include <tex3ds.h>
 #include <citro2d.h>
 #include "mwbase/session.hpp"
+#include "mwmechanics/magiceffects.hpp"
 #include "mwphysics/physicssystem.hpp"
 #include <cstdlib>
 #include <malloc.h>
@@ -1209,6 +1210,39 @@ void Session::updateLoopSounds()
 		else
 			audioSetMix(l.channel, vols[k], pans[k]);
 	}
+}
+
+// (#45) The Sound effect on the player is heard: "magic sound" looping, as loud as its magnitude out of 100, until it ends
+// (OpenMW's spelleffects.cpp; not for what a script's ModCastPenalty sets). Looked at from the effects themselves, so a save
+// loaded with the effect still on has it again (OpenMW's #9082)
+void Session::updateMagicSound()
+{
+	float magnitude = 0.0f;
+	if (!playerDead)
+	{
+		for (auto& e : w.effects)
+			if (e.effect == EFF_SOUND)
+				magnitude += e.magnitude;
+		for (auto& e : w.abilities)
+			if (e.effect == EFF_SOUND)
+				magnitude += e.magnitude;
+	}
+	magicSoundVolume = fmaxf(0.0f, fminf(1.0f, magnitude / 100.0f));
+	if (magicSoundVolume <= 0.0f && magicSoundChannel < 0)
+		return;
+	auto it = w.game.sounds.find("magic sound");
+	if (magicSoundVolume <= 0.0f || it == w.game.sounds.end())
+	{
+		if (magicSoundChannel >= 0)
+			audioStop(magicSoundChannel);
+		magicSoundChannel = -1;
+		return;
+	}
+	const float volume = it->second.volume * magicSoundVolume;
+	if (magicSoundChannel < 0 || !audioPlaying(magicSoundChannel))
+		magicSoundChannel = audioPlay(it->second.file, volume, 0.0f, true);
+	else
+		audioSetMix(magicSoundChannel, volume, 0.0f);
 }
 
 // Data Files' music folders, as Morrowind plays them: every track in Music/Explore, or in Music/Battle (a replacer's own

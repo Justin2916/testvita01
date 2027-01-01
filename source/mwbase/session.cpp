@@ -32,6 +32,9 @@ void Session::shutdown()
 	if (waterChannel >= 0)
 		audioStop(waterChannel);
 	waterChannel = -1;
+	if (magicSoundChannel >= 0)
+		audioStop(magicSoundChannel);
+	magicSoundChannel = -1;
 	for (auto& r : w.refs)
 		if (r.voiceChannel >= 0)
 			audioStop(r.voiceChannel);
@@ -331,6 +334,7 @@ void Session::update(const PlayerInput& inRaw, float dt)
 		soundAt = sysTick();
 		updateAmbience();
 		updateLoopSounds();
+		updateMagicSound();
 		soundPart(SOUND_PART_LOOPS);
 	}
 	soundAt = sysTick();

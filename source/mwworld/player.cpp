@@ -287,6 +287,10 @@ void Session::playerControls(PlayerInput& in, bool menu)
 	{
 		in.moveX = in.moveY = 0.0f;
 		in.jump = in.attack = in.cast = false;
+		// (#45) nor do they crouch or stand up, or ready or put away a weapon or magic (OpenMW's #9101: no controls are
+		// heard while paralyzed; its menus still open)
+		in.sneak = w.player.sneaking;
+		in.sheathe = in.readyToggle = in.magicToggle = false;
 	}
 	if (w.forceSneak || testSneak)
 		in.sneak = true;

@@ -134,6 +134,40 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
+## Build #45 (built by GitHub from this branch)
+
+Known-good baseline: **build #41** (6037e10), the last build played; #42 to #44 haven't been played yet, and this build
+holds them too. The rest of the OpenMW 0.52 and 0.53 list in HANDOVER.md, each read in OpenMW's own commits. No save or
+conversion changes: no re-conversion needed beyond #42's (its converter log only).
+
+### Changes
+1. **Spells aimed ahead of you** (#9345): a spell thrown at you from more than 512 units is aimed where you will be, as
+   Morrowind does (1.25 times your speed, level with the ground). They were aimed where you stood, so a sidestep always
+   dodged them. Arrows are not led, as in OpenMW. Our spells' own flying speed is unchanged. (`mwmechanics/movingtarget.hpp`)
+2. **The Sound effect is heard** (#9082): its noise loops as loud as its magnitude while it is on you, a loaded save
+   included. It was never played here at all.
+3. **Creatures with no casting animation** (#8257; the centurion spider's heal) move as in their first attack and cast at
+   once. They stood still and cast after 0.6 s.
+4. **Paralyzed** (#9101): you no longer crouch, stand up, or ready or put away a weapon or magic. Menus still open.
+
+### Looked at, nothing changed
+- Already so here: guards go only for hostile creatures (#9023), GetCastPenalty's sign (#9083), the crossbow's release and
+  follow-through in one (#9321), a knockdown while readying (#9258: the weapon or hands count as out from the press).
+- Nothing here it applies to: eating from a dragged stack (#9342), a magnitude of 0 shown for a spell cast in a pause
+  (#9382: rolled as it lands here).
+- Not taken: ToggleAI kept over a load (#9137), a console command for testing; a load turns the AI back on here.
+- **Left for later: #6117**, fighters picking the nearest of several foes again each frame. Here each keeps its foe till
+  that fight ends, and the quest fights were tuned on that; they need game data to re-check, which isn't here.
+
+### Checked on the PC
+New `castcheck` (the aim standing, moving, near and after a teleport; the cast's animation and timing; the noise; the
+buttons while paralyzed), also run by GitHub. `combatcheck`'s 72 s fight is the same line for line as before (no spells in
+it). All 26 earlier checks pass.
+
+### Only the Vita can show
+- The Sound effect's noise: whether it is too loud, and that it stops when the effect ends.
+- How much harder casters are to dodge at a distance.
+
 ## Build #44 (prepared, not yet built)
 
 Known-good baseline: **build #41** (6037e10). Fixes taken from OpenMW's 0.52 and 0.53 change lists, each checked against

@@ -94,6 +94,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void giveItems(const std::vector<std::pair<int, std::string>>& items);
 	void updateAmbience();
 	void updateLoopSounds();
+	void updateMagicSound();
 	void dropDeadLoops();
 	void stopLoopSounds();
 	void updateWeatherEffects(float dt);

@@ -762,6 +762,20 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	hurtFlash = fmaxf(0.0f, hurtFlash - dt * 2.0f);
 	if (playerDead)
 		return;
+	if (!menu && dt > 0.0f)
+	{
+		float d2 = 0.0f;
+		for (int k = 0; k < 3; k++)
+		{
+			playerVel[k] = playerWasKnown ? (w.player.feet[k] - playerWasAt[k]) / dt : 0.0f;
+			playerWasAt[k] = w.player.feet[k];
+			d2 += playerVel[k] * playerVel[k];
+		}
+		playerWasKnown = true;
+		// (faster than the fastest fall: put there, by a door, a script or a spell)
+		if (d2 > 4500.0f * 4500.0f)
+			playerVel[0] = playerVel[1] = playerVel[2] = 0.0f;
+	}
 	// the player's hit attempt foe is forgotten once it is dead, out of the fight or gone (OpenMW's Actors::update)
 	if (w.playerHitAttempt >= 0)
 	{

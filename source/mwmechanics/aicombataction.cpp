@@ -120,6 +120,10 @@ void Session::npcCastSpell(int ri)
 			const AnimGroup& g = actorSkeleton(set, a->skeleton).groups[a->group];
 			windup = g.loopStart - g.start;
 		}
+		// (#45) a creature with no such cast of its own (the centurion spider's heal) moves as its first attack does, the
+		// spell leaving it at once: there is no mark in it to wait for (OpenMW's #8257). It stood still and cast after 0.6 s
+		else if (def.creature && actorPlay(set, *a, "Attack1", ANIM_ONCE))
+			windup = 0.0f;
 	}
 	r.hitAt = w.time + windup;
 	r.attackTimer = windup + 1.0f;

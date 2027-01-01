@@ -14,6 +14,9 @@ struct SoundState
 	// Lines said whose sound was still on its way from the card (Session::settleVoices)
 	struct LateLine { int ref; std::string file, text; float at; };
 	std::vector<LateLine> lateLines;
+	// (#45) The Sound effect on the player: its noise, looping (updateMagicSound), and how loud (0: none on them)
+	int magicSoundChannel = -1;
+	float magicSoundVolume = 0.0f;
 	// Where each actor's animation was last frame, for its sound keys (updateAnimationSounds): ref -> group, time, frame
 	struct AnimSoundAt { int group; float time; u32 frame; };
 	std::unordered_map<int, AnimSoundAt> animSoundAt;

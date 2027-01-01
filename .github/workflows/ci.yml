@@ -91,6 +91,7 @@ jobs:
       - run: python tools/test/autocalccheck.py
       - run: python tools/test/jailcheck.py
       - run: python tools/test/gravitycheck.py
+      - run: python tools/test/castcheck.py
       - run: python tools/test/uipreview.py
 
   vita-build:

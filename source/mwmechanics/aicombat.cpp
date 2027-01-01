@@ -11,6 +11,7 @@
 #include "components/debug/debuglog.hpp"
 #include "platform/sys.hpp"
 #include "mwmechanics/canfight.hpp"
+#include "mwmechanics/movingtarget.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/combathelpers.hpp"
 
@@ -652,11 +653,16 @@ void Session::npcCombat(int ri, float dt)
 				if (target)
 				{
 					float from[3] = { r.pos[0] + sinf(r.rot[2]) * 40.0f, r.pos[1] + cosf(r.rot[2]) * 40.0f, r.pos[2] + 110.0f };
-					float d[3] = { eyeB[0] - from[0], eyeB[1] - from[1], eyeB[2] - 30.0f - from[2] };
+					// (#45: ahead of a player on the move, as Morrowind and OpenMW aim it)
+					const float kSpellSpeed = 1200.0f;
+					const float at[3] = { eyeB[0], eyeB[1], eyeB[2] - 30.0f };
+					float aim[3];
+					leadTarget(r.pos, from, at, playerVel, kSpellSpeed, aim);
+					float d[3] = { aim[0] - from[0], aim[1] - from[1], aim[2] - from[2] };
 					float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 					for (int k = 0; k < 3; k++)
 						d[k] /= len;
-					fireProjectile(ri, from, d, 1200.0f, "", "", 1.0f, sp.id);
+					fireProjectile(ri, from, d, kSpellSpeed, "", "", 1.0f, sp.id);
 				}
 			}
 			if (a)
