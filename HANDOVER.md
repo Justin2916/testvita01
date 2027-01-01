@@ -40,6 +40,15 @@ OpenMW's own behaviour before anything changes, and weighed for its cost on the 
   read: Andiweli/OpenMW-Android, MatheoV9/OpenMW-port-PS4, mshivam019/morrowind-ps5, andrewoconnor/openmw-nx2, roxas458/
   OpenMW-Mobile. The port that mentioned better custom spell names hasn't been found (Killbow/bunnyfall, which turned
   up, is another game). Made spell names here are 31 letters at most; OpenMW sets no limit.
+- **TheLostPantheon/openmw** (their earlier OpenMW Vita port; releases V2.0 to v2.4.1, the owner's lead): the "custom
+  names" fix of V2.0 (commit range v1.4.0..V2.0: mwgui/textinput.cpp, vita/VitaIme.cpp) opens the Vita keyboard as soon
+  as a naming box opens, starts it with the current text and draws a cleared frame under it; their names may be 64
+  long. Ours already opens the keyboard from the name button or from Buy with no name, starts with the current name
+  and draws a cleared frame, so nothing there to take; the 31 limit is kept (Morrowind's own, as far as known: to
+  confirm). From their later commits, worth comparing here: a cell change's destination and cells a script lookup just
+  used kept from eviction; teleports as fresh loads; a script failing every frame no longer halving the frame rate
+  (what ours logs per failure); movie playback and a faster intro at New Game; Vita font sizes applied; keeping custom
+  controls across restarts. gamebrew.org's changelog could not be read from a session (the host is not reachable).
 - **Vita-Wind's issues, from time to time** (github.com/TheLostPantheon/vita-wind/issues, the owner's request): some may
   be fixed here already, others may show bugs or missing features not met yet. A few at a time into later builds, not
   all at once.
