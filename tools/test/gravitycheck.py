@@ -35,6 +35,11 @@ WANT = {
     "on-the-walkway-when-it-is-back": (2047, 0, "... and on the walkway when it's back"),
     "off-a-ledge-falls": (None, 1, "off a ledge in the middle of the loaded cells: falls at once"),
 }
+# (#44) the fall speed: wanted (units a second, within 20), a word on why
+FALLS = {
+    "fallspeed-after-3s": (1902.0, "still gathering speed after 3 s (627 a second each second; 91 thirtieths run)"),
+    "fallspeed-after-10s": (4005.5, "no faster than Morrowind's 4005.5 (OpenMW's MaxFallSpeed; it was 3000)"),
+}
 # (#39) creatures and the water, one step each: moved wanted, a word on why
 STEPS = {
     "fish-along-deep-water": (1, "a fish swims on through deep water"),
@@ -86,6 +91,8 @@ def main():
             got[parts[0]] = (float(parts[1]), int(parts[2]))
         if len(parts) == 3 and parts[0] in STEPS:
             moved[parts[0]] = int(parts[1])
+        if len(parts) == 3 and parts[0] in FALLS:
+            moved[parts[0]] = float(parts[1])
         if len(parts) == 3 and parts[0] == "pace":
             moved[parts[1]] = float(parts[2])
     bad = 0
@@ -98,6 +105,10 @@ def main():
         ok = moved.get(name) == want
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}: {why}" + ("" if ok else f" (moved: {moved.get(name)})"))
+    for name, (want, why) in FALLS.items():
+        ok = moved.get(name) is not None and abs(moved[name] - want) < 20.0
+        bad += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: {why}" + ("" if ok else f" (speed {moved.get(name)})"))
     for name, (want, why) in PACES.items():
         ok = moved.get(name) is not None and abs(moved[name] - want) < 0.06
         bad += not ok

@@ -164,6 +164,25 @@ int main()
 		run(c, 0.2f);
 		report("interior-no-floor", c);
 	}
+	// (#44) A long fall: Morrowind's fastest fall, 4005.5 units a second (OpenMW 0.52's #9409, MaxFallSpeed; it was 3000
+	// here), reached after 6.4 s at 627 a second each second. Its floor is kept 5000 under it (the floor is looked for
+	// 6000 down), so it falls the whole 10 s
+	{
+		Case c = world(false, 60000, 60000, {});
+		c.s->w.cells[0].interior = true;
+		Ref& r = c.s->w.refs[0];
+		auto fall = [&](float seconds) {
+			for (float t = 0.0f; t < seconds; t += 1.0f / 30.0f)
+			{
+				mesh(c.own.cell.collision, { { 20000, -100000, 40000, -80000, r.pos[2] - 5000.0f } });
+				c.s->actorGravity(1.0f / 30.0f);
+			}
+		};
+		fall(3.0f);
+		printf("fallspeed-after-3s %.1f %d\n", -r.fallVz, r.falling ? 1 : 0);
+		fall(7.0f);
+		printf("fallspeed-after-10s %.1f %d\n", -r.fallVz, r.falling ? 1 : 0);
+	}
 	// (#41) Cells the scene isn't bringing in, and the cell an actor stands in. A made-up row of cells along x at y -12
 	// (and the ordinator's two at -11), each with its own floor; the player's cell decides which are on their way in
 	{

@@ -420,6 +420,9 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 // ---- Gravity for people and creatures
 
 static const float kActorGravity = 627.0f;      // as the player's (mwworld/player.cpp)
+// Morrowind's fastest fall (OpenMW 0.52's #9409, Constants::MaxFallSpeed): it was 3000 here. Fall damage goes by the
+// height fallen (fallTop), so only how soon a long fall lands changes
+static const float kMaxFallSpeed = 4005.5f;
 
 // Outdoors: a neighbouring exterior cell (of the 8 round the actor's) that exists but isn't loaded, with the actor
 // within 2048 units of the edge it shares. Nothing is known about the ground there, so nobody starts to fall
@@ -681,7 +684,7 @@ void Session::actorGravity(float dt)
 					+ std::to_string(c->gy) + ")").c_str() : "");
 			}
 		}
-		r.fallVz = fmaxf(r.fallVz - kActorGravity * dt, -3000.0f);
+		r.fallVz = fmaxf(r.fallVz - kActorGravity * dt, -kMaxFallSpeed);
 		float z = r.pos[2] + r.fallVz * dt;
 		bool landed = z <= best;
 		if (landed)
@@ -1128,7 +1131,7 @@ void playerUpdate(Player& p, Scene& scene, const PlayerInput& inRaw, float dt)
 			p.jumpedNow = true;
 			p.jumpFlight = true;
 		}
-		p.vz = p.slowFall ? fmaxf(p.vz - kGravity * 0.25f * dt, -200.0f) : fmaxf(p.vz - kGravity * dt, -3000.0f);
+		p.vz = p.slowFall ? fmaxf(p.vz - kGravity * 0.25f * dt, -200.0f) : fmaxf(p.vz - kGravity * dt, -kMaxFallSpeed);
 		float newZ = p.feet[2] + p.vz * dt;
 		// (on the ground, the feet follow it down a step's height a frame, or as much as a walkable slope drops over this
 		// frame's move if that is more: a fast runner, 50 units a frame, went airborne off every dip and over the edge)
