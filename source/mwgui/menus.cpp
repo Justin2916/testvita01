@@ -30,7 +30,7 @@ bool Session::wideScreen() const
 	case SCR_BARTER: case SCR_SPELLS: case SCR_TRAINING: case SCR_TRAVEL: case SCR_REPAIR: case SCR_RECHARGE: case SCR_REST: case SCR_SAVES:
 	case SCR_BOOK: case SCR_ARREST: case SCR_LEVELUP: case SCR_ALCHEMY: case SCR_RACE: case SCR_BIRTH: case SCR_REVIEW:
 	case SCR_CLASS_METHOD: case SCR_CLASS_LIST: case SCR_CLASS_QUIZ: case SCR_CLASS_RESULT: case SCR_CLASS_CREATE: case SCR_END:
-	case SCR_DEATH: case SCR_CONSOLE: case SCR_SPELLMAKE: case SCR_ENCHANT:
+	case SCR_DEATH: case SCR_CONSOLE: case SCR_SPELLMAKE: case SCR_ENCHANT: case SCR_JAIL:
 		return true;
 	default:
 		return false;

@@ -683,6 +683,10 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void cycleWeapon(int dir);                    // Next / Previous Weapon: -1 the previous, 1 the next (mwgui/inventorywindow.cpp)
 	void cycleSpell(int dir);                     // Next / Previous Spell (mwgui/spellwindow.cpp)
 	void drawRest();
+	void drawJail();
+	void serveJailDay();
+	void finishJail();
+	void startJailIfReady();
 	void restHour();
 	void finishRest();
 	void drawLevelUp();

@@ -104,6 +104,7 @@ enum Screen
 	SCR_CLASS_CREATE,
 	SCR_AUDIO,
 	SCR_TESTING,          // (#38) Options > Testing
+	SCR_JAIL,             // (#44) the days of a jail term passing (OpenMW's JailScreen)
 };
 
 struct MessageState

@@ -11,7 +11,7 @@ static const char* screenName(int s)
 		"class method", "class list", "class quiz", "class result", "birthsign", "review", "rest", "end", "barter", "death",
 		"travel", "map", "magic", "spells", "arrest", "training", "saves", "repair", "game menu", "level up", "persuade",
 		"alchemy", "spellmaking", "enchanting", "recharge", "options", "controls", "display", "look", "console", "class create",
-		"audio", "testing" };
+		"audio", "testing", "jail" };
 	return s >= 0 && s < (int)(sizeof(kNames) / sizeof(kNames[0])) ? kNames[s] : "other";
 }
 

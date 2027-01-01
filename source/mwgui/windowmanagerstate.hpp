@@ -269,6 +269,11 @@ struct WindowManagerState
 	bool restSleep = false;           // asleep (health and magicka come back) rather than waiting
 	bool restBed = false;             // opened by a bed
 	int restDone = -1, restTotal = 0; // hours passed so far while resting (-1: still choosing)
+	// (#44) A jail term (OpenMW 0.53's JailScreen): the screen fades out, the player is taken to the prison marker, then a
+	// day passes each frame, the bar running at least 100 sixtieths of a second
+	int jailDays = 0, jailServed = 0;
+	float jailFadeOut = 0.0f, jailBar = 0.0f;
+	bool jailMoved = false, jailPending = false;
 	int restFrames = 0;
 	std::vector<int> levelPicks;      // attributes chosen on the level-up screen
 	int levelCursor = 0;              // 0..7 attributes, 8 OK

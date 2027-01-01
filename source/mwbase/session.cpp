@@ -168,6 +168,7 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	}
 
 	openPendingMenu();
+	startJailIfReady();
 	profAddOther(PROF_O_SCREENS, t);
 
 	bool menu = menuOpen() || wantName;

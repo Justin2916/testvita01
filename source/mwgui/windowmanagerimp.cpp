@@ -163,6 +163,7 @@ void Session::drawBottom()
 	case SCR_MAGIC: drawMagic(); break;
 	case SCR_SPELLS: drawSpells(); break;
 	case SCR_ARREST: drawArrest(); break;
+	case SCR_JAIL: drawJail(); break;
 	case SCR_TRAINING: drawTraining(); break;
 	case SCR_PERSUADE: drawPersuade(); break;
 	case SCR_ALCHEMY: drawAlchemy(); break;

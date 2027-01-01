@@ -1,6 +1,6 @@
 # A jail term: each day one skill at random loses a point, but Security and Sneak gain one (UESP's Crime: "For
 # Security or Sneak, however, you actually gain one skill point instead"). The days are rested (OpenMW's JailScreen
-# calls rest for the whole term), so a hurt player comes out healed (that part passed before too). Ours gave Security
+# rests each day of the term), so a hurt player comes out healed. Ours gave Security
 # and Sneak their point only half the time and took one the other half. 99 days pick Security or Sneak about seven
 # times: a fall in either shows the old rule.
 3 0 0 0 0 MSG
@@ -11,7 +11,8 @@
 0.3 0 0 0 0 SNAP:health
 0.3 0 0 0 0 SETBOUNTY:9900
 0.3 0 0 0 0 JAIL
-4 0 0 0
+# (#44: the days pass one a frame, as OpenMW 0.53: 99 frames, after the half-second fade and the bar)
+8 0 0 0
 0.3 0 0 0 0 EXPECT:bounty:eq:0
 0.3 0 0 0 0 EXPECT:skill:security:ge:@+EXPECT:skill:sneak:ge:@
 0.3 0 0 0 0 EXPECT:health:gt:@20
