@@ -46,6 +46,7 @@ void plate(float x, float y, float w, float h, float a)
 	uiRect(x, y, w, h, fade(kNight, a));
 }
 
+
 bool choice(float x, float y, float w, float h, const std::string& label, const std::string& note, bool focused, bool enabled)
 {
 	if (focused)
@@ -62,8 +63,10 @@ bool choice(float x, float y, float w, float h, const std::string& label, const 
 	const float lh = uiLineHeight(scale), nh = note.empty() ? 0.0f : uiLineHeight(0.58f);
 	const float top = y + (h - lh - nh) / 2;
 	text(x + 20, top, scale, !enabled ? fade(kAsh, 0.55f) : focused ? kBone : kGold, label);
+	// (#37: cut to the choice's width with "..." after it. The title's Continue told the newest save's place in full, under
+	// New game and Load game beside it when the place's name was long: the interface preview's first catch, UI_QUALITY.md)
 	if (!note.empty())
-		text(x + 20, top + lh - 2, 0.58f, enabled ? kAsh : fade(kAsh, 0.55f), note);
+		text(x + 20, top + lh - 2, 0.58f, enabled ? kAsh : fade(kAsh, 0.55f), fitted(note, 0.58f, w - 28));
 	return enabled && uiHit(x, y, w, h);
 }
 
@@ -99,12 +102,14 @@ void button(Button b, float cx, float cy, float r)
 	}
 }
 
+static float s_hintScale = 0.66f, s_hintGap = 24.0f;   // (hints() narrows them when a row's too long for the screen)
+
 float hint(Button b, float x, float y, const std::string& what)
 {
-	const float scale = 0.66f, lh = uiLineHeight(scale);
+	const float scale = s_hintScale, lh = uiLineHeight(scale);
 	button(b, x + 11, y + lh / 2, 11);
 	text(x + 28, y, scale, kBone, what);
-	return x + 28 + uiTextWidth(what, scale) + 24;
+	return x + 28 + uiTextWidth(what, scale) + s_hintGap;
 }
 
 int tabs(const std::vector<std::string>& names, int at)
@@ -176,16 +181,48 @@ int filters(const std::vector<std::string>& names, int at, float x, float y, flo
 	return at;
 }
 
+static float s_hintsEnd = kMargin;      // (where the last hints ended: selectHint goes on from there)
+
 void hints(const std::vector<Hint>& list, const std::string& right)
 {
 	uiRect(0, kH - 46, kW, 46, fade(kNight, 0.97f));       // (a window's over another's: the one under it doesn't show)
 	uiRect(0, kH - 46, kW, 1, fade(kBronze, 0.8f));
+	// Too long for the row (with the right-hand text and room for a Select hint): smaller text, closer together
+	float words = 0.0f, fixed = 0.0f;
+	for (auto& h : list)
+		if (!h.what.empty())
+			words += uiTextWidth(h.what, 0.66f), fixed += 28.0f + 24.0f;
+	const float room = kW - 2 * kMargin - (right.empty() ? 0.0f : uiTextWidth(right, 0.62f) + 24.0f) - 140.0f;
+	s_hintScale = 0.66f, s_hintGap = 24.0f;
+	if (words + fixed > room && words > 0.0f)
+	{
+		s_hintGap = 14.0f;
+		const float fixedTight = fixed - list.size() * 10.0f;
+		s_hintScale = std::max(0.46f, 0.66f * std::min(1.0f, (room - fixedTight) / words));
+	}
 	float x = kMargin;
 	for (auto& h : list)
 		if (!h.what.empty())
-			x = hint(h.b, x, kH - 23 - uiLineHeight(0.66f) / 2, h.what);
+			x = hint(h.b, x, kH - 23 - uiLineHeight(s_hintScale) / 2, h.what);
+	s_hintsEnd = x;
+	s_hintScale = 0.66f, s_hintGap = 24.0f;
 	if (!right.empty())
 		text(kW - kMargin, kH - 23 - uiLineHeight(0.62f) / 2, 0.62f, kAsh, right, 1);
+}
+
+bool selectHint(const std::string& what)
+{
+	if (what.empty())
+		return false;
+	const float x = s_hintsEnd, tagScale = 0.46f, scale = 0.66f;
+	const std::string tag = "SELECT";
+	const float tw = uiTextWidth(tag, tagScale) + 12;
+	uiRect(x, kH - 23 - 10, tw, 20, fade(kAsh, 0.30f));
+	text(x + 6, kH - 23 - uiLineHeight(tagScale) / 2, tagScale, kBone, tag);
+	text(x + tw + 8, kH - 23 - uiLineHeight(scale) / 2, scale, kBone, what);
+	const float whole = tw + 8 + uiTextWidth(what, scale);
+	s_hintsEnd = x + whole + 24;
+	return uiHit(x - 4, kH - 46, whole + 8, 46);
 }
 
 void scrollbar(float x, float y, float h, float scroll, float content)
@@ -194,6 +231,27 @@ void scrollbar(float x, float y, float h, float scroll, float content)
 		return;
 	uiRect(x, y, 4, h, fade(kAsh, 0.20f));
 	uiRect(x, y + h * scroll / content, 4, std::max(18.0f, h * h / content), kBronze);
+}
+
+// Text cut to fit a width with "..." after it: the longest start that fits, found by halves (cut a letter at a time,
+// each try measured whole, a quest's first journal entry under its title took 100 ms a frame of the journal)
+std::string fitted(const std::string& s, float scale, float room)
+{
+	if (uiTextWidth(s, scale) <= room)
+		return s;
+	std::string t = s.substr(0, std::min<size_t>(s.size(), 240));
+	size_t lo = 1, hi = t.size();
+	while (lo < hi)
+	{
+		const size_t mid = (lo + hi + 1) / 2;
+		if (uiTextWidth(t.substr(0, mid) + "...", scale) <= room)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	while (lo > 1 && (t[lo - 1] & 0xC0) == 0x80)
+		lo--;                              // (not inside a letter of two bytes or more)
+	return t.substr(0, lo) + "...";
 }
 
 int rows(UiList& list, float x, float y, float w, float h, float rowH, const std::vector<Row>& items, bool keys, bool* above)
@@ -259,10 +317,17 @@ int rows(UiList& list, float x, float y, float w, float h, float rowH, const std
 			tx += 18;
 		}
 		const float ns = scale * 0.82f, nw = r.note.empty() ? 0.0f : uiTextWidth(r.note, ns) + 14;
-		std::string t = r.text;
-		while (t.size() > 4 && uiTextWidth(t, scale) > x + w - 14 - nw - tx)
-			t = t.substr(0, t.size() - 4) + "...";
-		text(tx, ry + (rowH - 2 - lh) / 2, scale, r.dim ? fade(kAsh, 0.6f) : on ? kBone : kGold, t);
+		const std::string t = fitted(r.text, scale, x + w - 14 - nw - tx);
+		if (r.sub.empty())
+			text(tx, ry + (rowH - 2 - lh) / 2, scale, r.dim ? fade(kAsh, 0.6f) : on ? kBone : kGold, t);
+		else
+		{
+			// two lines: the text, and under it the sub, smaller and dim (a quest's title and how it began)
+			const float ss = scale * 0.78f, sl = uiLineHeight(ss), top = ry + (rowH - 2 - lh - sl) / 2;
+			text(tx, top, scale, r.dim ? fade(kAsh, 0.6f) : on ? kBone : kGold, t);
+			const std::string u = fitted(r.sub, ss, x + w - 14 - tx);
+			text(tx, top + lh, ss, fade(kAsh, r.dim ? 0.5f : 0.85f), u);
+		}
 		if (!r.note.empty())
 			text(x + w - 14, ry + (rowH - 2 - uiLineHeight(ns)) / 2, ns, on ? kBone : kAsh, r.note, 1);
 		if (uiHit(x, std::max(ry, y), w, std::min(ry + rowH, y + h) - std::max(ry, y)))

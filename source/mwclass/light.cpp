@@ -8,5 +8,6 @@ void MWClass::Light::activate(Session& s, int ref)
 	Ref& r = s.w.refs[ref];
 	if (r.obj && !(r.obj->flags & 2))
 		return;
+	s.grabAfterPickUp(ref);
 	s.pickUp(ref);
 }

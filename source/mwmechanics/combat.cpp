@@ -23,32 +23,108 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "components/vfs/iostats.hpp"
 #include "components/debug/debuglog.hpp"
 #include "components/debug/profile.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/combathelpers.hpp"
+#include "mwmechanics/canfight.hpp"
+#include "mwmechanics/fightterm.hpp"
 #include "mwmechanics/magiceffects.hpp"
+#include "mwphysics/physicssystem.hpp"
 
 static const float kHeldLightShare = 0.5f;           // a held torch's colour on its holder (Actor::heldLight), against OpenMW
 
-// OpenMW's canFight for a creature that only swims (isPureWaterCreature: it swims, and neither walks, flies nor goes
-// on two legs): it can fight the player only when they wade, a quarter of their height under the surface
-// (World::isWading; the swim depth is 0.9 of it, fSwimHeightScale), or stand in reach and in sight. One that can't
-// doesn't start a fight (Actors::engageCombat), and gives up the one it's in (AiCombat::attack)
-bool waterCreatureCanFight(World& w, int ri)
+// (#40) How far its attack reaches, as OpenMW's getMaxAttackDistance has it for canFight: a melee weapon's reach (1
+// at least) x fCombatDistance, fists and a creature's own attacks fCombatDistance; a bow, crossbow or thrown weapon
+// fProjectileMaxSpeed x its ammunition's speed (out of it: fists, as it fights then); a spell ready, a spell's speed x
+// fTargetSpellMaxSpeed (1000 at least). This engine keeps no spell ready between casts: one with a spell that reaches
+// (on target) among its combat spells counts as having one ready, so a caster fights on as before
+static float maxAttackDistance(World& w, int ri)
 {
 	const Ref& r = w.refs[ri];
-	if (r.recType != REC_CREA || (w.game.actors[r.actor].afloat & 0x71) != 0x10)
+	if (r.actor >= 0)
+		for (const Atom& id : w.game.actors[r.actor].combatSpells)
+		{
+			auto it = w.game.spells.find(id.str());
+			if (it != w.game.spells.end())
+				for (const SpellEffect& e : it->second.effects)
+					if (e.range == 2)
+						return fmaxf(1000.0f, w.game.gmstf("ftargetspellmaxspeed", 1000.0f));
+		}
+	const Object* wpn = w.game.object(r.weapon);
+	// (a bow or thrown weapon with nothing left to shoot or throw: it fights with its fists, npcCombat)
+	if (wpn && wpn->recType == REC_WEAP && isRanged(wpn) && r.ammo <= 0)
+		wpn = nullptr;
+	float dist = 1.0f;
+	if (wpn && wpn->recType == REC_WEAP && isRanged(wpn))
+	{
+		dist = w.game.gmstf("fprojectilemaxspeed", 3000.0f);
+		const Object* ammo = r.ammo > 0 ? w.game.object(r.ammoId) : nullptr;
+		if (ammo && ammo->recType == REC_WEAP)
+			dist *= ammo->speed;
+	}
+	else if (wpn && wpn->recType == REC_WEAP && wpn->reach > 1.0f)
+		dist = wpn->reach;
+	if (dist <= 0.0f)
+		dist = 1.0f;
+	return dist < kCombatDistance ? dist * kCombatDistance : dist;
+}
+
+// (#40) OpenMW's levitation rule in canFight: the player levitating (any magnitude), outdoors, higher over its feet than
+// its attack reaches, and as high over the land under the player (the land alone, not what stands on it: OpenMW's
+// getTerrainHeightAt; a sea's cell with no land of its own counts at -2048, OpenMW's default height). It had no such
+// rule: fish and land creatures under a player levitating off Ebonheart's docks kept the fight, or came back to it
+bool playerLevitatesOutOfReach(World& w, int ri)
+{
+	const Player& p = w.player;
+	if (p.levitate <= 0.0f || w.current < 0 || w.current >= (int)w.cells.size() || w.cells[w.current].interior)
+		return false;
+	const float reach = maxAttackDistance(w, ri);
+	if (reach + w.refs[ri].pos[2] >= p.feet[2])
+		return false;
+	float land = -2048.0f;
+	bool found = false;
+	for (Cell* c : w.scene().cells)
+	{
+		float z;
+		if (c && collisionLandFloor(c->collision, p.feet[0], p.feet[1], 1e6f, -1e6f, &z) && (!found || z > land))
+			land = z, found = true;
+	}
+	return reach < p.feet[2] - land;
+}
+
+// Whether a creature can fight the player where the player is (#36: mwmechanics/canfight.hpp, OpenMW's canFight for the
+// water). Before #36 only one that only swims was held back: a cliff racer dived after a swimming player. One that can't
+// doesn't start a fight (Actors::engageCombat), and in one it backs off if it and the player have swung at each other,
+// else gives the fight up (AiCombat::attack, npcCombat). (#40) A person too, by OpenMW's levitation rule alone: a person
+// can fight the player anywhere else, as before
+bool creatureCanFight(World& w, int ri)
+{
+	const Ref& r = w.refs[ri];
+	const bool person = r.recType != REC_CREA;
+	const unsigned flags = person ? kPersonMoveFlags : creatureMoveFlags(w.game.actors[r.actor].afloat);
+	const bool levitatingAway = levitationRuleHolds(flags) && playerLevitatesOutOfReach(w, ri);
+	// (a person: only the levitation rule can say no, so the rest is worked out only then. The same answer)
+	if (person && !levitatingAway)
 		return true;
 	const Player& p = w.player;
-	if (w.underWater(p.feet[2] + 95.0f * 0.25f / 0.9f))
-		return true;
-	float reach = kCombatDistance * 0.9f + 40.0f;
-	float dx = p.feet[0] - r.pos[0], dy = p.feet[1] - r.pos[1];
-	if (dx * dx + dy * dy > reach * reach || fabsf(p.feet[2] - r.pos[2]) > reach)
-		return false;
-	float eyeA[3] = { r.pos[0], r.pos[1], r.pos[2] + 100.0f }, eyeB[3] = { p.feet[0], p.feet[1], playerEyeZ(p) };
-	return w.lineOfSight(eyeA, eyeB);
+	CanFightIn in;
+	in.flags = flags;
+	in.playerLevitatingOutOfReach = levitatingAway;
+	// (World::isWading and isSwimming: a quarter and nine tenths of the player's height under the surface; this engine's
+	// swim depth, 95, is the nine tenths, fSwimHeightScale)
+	in.playerWading = w.underWater(p.feet[2] + 95.0f * 0.25f / 0.9f);
+	in.playerSwimming = p.swimming || w.underWater(p.feet[2] + 95.0f);
+	in.playerOnWater = p.waterWalk && !in.playerSwimming && w.underWater(p.feet[2] + 2.0f) && !w.underWater(p.feet[2] - 2.0f);
+	const float reach = kCombatDistance * 0.9f + 40.0f;
+	const float dx = p.feet[0] - r.pos[0], dy = p.feet[1] - r.pos[1];
+	if (dx * dx + dy * dy <= reach * reach && fabsf(p.feet[2] - r.pos[2]) <= reach)
+	{
+		float eyeA[3] = { r.pos[0], r.pos[1], r.pos[2] + 100.0f }, eyeB[3] = { p.feet[0], p.feet[1], playerEyeZ(p) };
+		in.inReachAndSight = w.lineOfSight(eyeA, eyeB);
+	}
+	return canFightHere(in);
 }
 
 // The weapon's own "up" sound, drawing it, by its type (OpenMW's weapon type table)
@@ -58,6 +134,17 @@ static std::string weaponUpSound(const Object* wpn)
 		"Bow", "Crossbow", "Blunt" };
 	int t = wpn->subtype;
 	return std::string("Item Weapon ") + up[t >= 0 && t <= 11 ? t : 3] + " Up";
+}
+
+// (#40) The attack on sight's question whether it could fight the player there (creatureCanFight), counted for the AI's
+// line: how many were sure they couldn't before a line of sight was traced
+bool Session::wouldAttackOnSight(int ri)
+{
+	g_fightCounts.wouldAttack++;
+	if (creatureCanFight(w, ri))
+		return true;
+	g_fightCounts.noSightNeeded++;
+	return false;
 }
 
 void Session::warmWeapon(bool now)
@@ -449,7 +536,8 @@ void Session::npcStrike(int ri)
 	const Object* wpn = w.game.object(r.weapon);
 	if (wpn && (wpn->recType != REC_WEAP || isRanged(wpn)))
 		wpn = nullptr;
-	float charge = frand();                    // the swing's strength (OpenMW's AI: uniform 0..1)
+	// the swing's strength: (#41, #7) the wind-up it was let go at (Session::blowWindup; OpenMW's AI rolls it 0..1)
+	float charge = blowStrengthNow(ri);
 	// The swing tires them: fFatigueAttackBase + fWeaponFatigueMult x weapon weight x swing (OpenMW's applyFatigueLoss)
 	r.fatigue -= w.game.gmstf("ffatigueattackbase", 2.0f) + (wpn ? wpn->weight : 0.0f) * charge * w.game.gmstf("fweaponfatiguemult", 0.25f);
 	// OpenMW's getHitChance: the attack term less the player's evasion (none while down or paralyzed), rounded
@@ -457,6 +545,7 @@ void Session::npcStrike(int ri)
 	float chance = roundf(attackTermOf(attackSkill(w, ri, wpn), w.actorAttribute(ri, ATTR_AGILITY), w.actorAttribute(ri, ATTR_LUCK),
 		r.fatigue, r.fatigueMax, w.actorEffect(ri, 117), w.actorEffect(ri, 47)) - playerDefense(helpless));
 	BlowRoll roll = rollBlow(chance, false, false);
+	lastStrikeChance = chance, lastStrikeLanded = roll.lands;
 	// (a missed blow follows through as the weakest)
 	if (Actor* a = w.actorOf(ri))
 		attackFollowThrough(*w.actorsOf(ri), *a, roll.lands ? charge : 0.0f);
@@ -706,7 +795,6 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	bool tool = playerToolItem() != nullptr;
 	// a lockpick or probe has its own draw, use and put away (OpenMW's PickProbe; the "1h" stance otherwise)
 	bool pickProbe = tool && !wpn && vm.groupLength("PickProbe") > 0.0f;
-	sheatheTimer += dt;
 	auto ready = [&]() {
 		weaponDrawn = true;
 		std::string g = pickProbe ? "PickProbe" : vmGroup(wpn, tool);
@@ -843,8 +931,10 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	}
 	else if (attackCharge < -0.5f && !attack)
 		attackCharge = -1.0f;
-	// Put the weapon away after a while without fighting, or when a menu opens
-	if (weaponDrawn && !casting && (putAway || sheatheTimer > 20.0f || (menu && screen != SCR_NONE)) && attackCharge < 0.0f)
+	// Put the weapon away when asked: the button, or a script's PayFine (sheathe()). (#38: no longer by itself after 20 s
+	// without fighting, nor when a menu opens: the 3DS's rule, not Morrowind's or OpenMW's, where it stays out until put
+	// away. The user's weapon went away "randomly")
+	if (weaponDrawn && !casting && (putAway || sheatheTimer >= 99.0f) && attackCharge < 0.0f)
 	{
 		weaponDrawn = false;
 		pickQueued = false;
@@ -861,10 +951,55 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 	// (and the first-person arms the same: OpenMW sets the player's whole animation, both views)
 	if (!vm.set.actors.empty())
 		vm.set.actors[0].alpha = actorSeeThrough(true, w.effectTotal(39), w.effectTotal(40));
+	// (what the people's loop takes, told every ten seconds: the wandering, the packages, the rest, and how many)
+	static u64 aiLoopTicks = 0, aiWanderTicks = 0, aiPackageTicks = 0, aiToldAt = 0;
+	static u32 aiFrames = 0, aiPeople = 0;
+	// Where "the rest" goes, in parts, timed one frame in eight (the timing itself costs: a clock read a part a person);
+	// told with the loop's line as a frame's share. #29: the rest was 4.0 of 4.5 ms, ~70 us a person, not yet known where
+	enum { AIP_UPKEEP, AIP_EFFECTS, AIP_FATIGUE, AIP_HEADS, AIP_RATING, AIP_CHOICES, AIP_VOICE, AIP_COMBAT, AIP_COUNT };
+	static u64 aiPartTicks[AIP_COUNT] = {};
+	static u32 aiFineFrames = 0, aiFighting = 0;
+	const bool fine = (w.frame & 7) == 0;
+	aiFineFrames += fine;
+	combatTimed = fine;
+	u64 partAt = 0;
+	auto aiMark = [&](int part) {
+		if (!fine)
+			return;
+		const u64 now = sysTick();
+		aiPartTicks[part] += now - partAt;
+		partAt = now;
+	};
+	// (the main thread's own slot, looked up once: each person's slow-turn check reads its card time, and two lookups a
+	// person were a kernel call each)
+	const ThreadSlot& mainSlot = sysThreadSlot();
+	const u64 aiLoopFrom = sysTick();
 	w.forLoadedActors([&](int i) {
 		Ref& r = w.refs[i];
 		if (r.actor < 0 || r.dead || !r.visible())
 			return;
+		aiPeople++;
+		if (fine)
+			partAt = sysTick();
+		// (one person whose turn took 10 ms or more says so, a few times a second at most: frames of 50-100 ms of AI
+		// just after an arrival, not yet known whose or what)
+		struct SlowOne
+		{
+			const Ref& r;
+			const ThreadSlot& slot;
+			const u64 from = sysTick(), cardFrom = slot.ioTicks;
+			~SlowOne()
+			{
+				static u64 saidAt = 0;
+				const u64 now = sysTick();
+				if (now - from >= 10 * kSysTickHz / 1000 && now - saidAt > kSysTickHz / 4)
+				{
+					saidAt = now;
+					logf("ai: %s took %.1f ms (ai %d, package %d, step %d; the card %.1f ms of it)", r.id.c_str(),
+						sysTicksToMs(now - from), (int)r.ai, r.aiPackage, (int)r.aiStep, sysTicksToMs(slot.ioTicks - cardFrom));
+				}
+			}
+		} slowOne{ r, mainSlot };
 		// A torch is held out when it's time for torches, in place of the shield; in a fight the shield comes back
 		// (OpenMW's updateEquippedLight). Only by someone who carries one: OpenMW equips a light from the inventory,
 		// and without one nothing changes (the arm was raised round an empty hand, and the shield put away for nothing)
@@ -906,8 +1041,10 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				else if (c.first == EFF_RESTORE_FATIGUE) r.fatigue = fminf(r.fatigueMax, r.fatigue + c.second * dt);
 				else if (c.first == EFF_RESTORE_MAGICKA) r.magicka = fminf(r.magickaMax, r.magicka + c.second * dt);
 			}
+		aiMark(AIP_UPKEEP);
 		if (!r.effects.empty() && !menu)
 			updateActorEffects(i, dt);
+		aiMark(AIP_EFFECTS);
 		if (r.dead)
 			return;
 		if (w.bounty <= 0)
@@ -929,9 +1066,11 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			if (r.knockTimer > 0.0f)
 			{
 				npcKnockUpdate(i, dt);
+				aiMark(AIP_FATIGUE);
 				return;
 			}
 		}
+		aiMark(AIP_FATIGUE);
 		// People near the player turn their heads to them (OpenMW's updateHeadTracking): within fMaxHeadTrackDistance
 		// (x fInteriorHeadTrackMult indoors), only when the player is in front of them; the head turns at most 30 degrees
 		// and tilts at most 40 up or down to the player's eyes, easing there at 5 a second. Only someone who noticed
@@ -974,6 +1113,7 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 						ac->headPitch = 0.0f;
 				}
 			}
+		aiMark(AIP_HEADS);
 		// ToggleAI off (the console): they stand where they are, their packages and fights held
 		if (!w.aiEnabled)
 		{
@@ -996,10 +1136,12 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			// (OpenMW's getFightTerm: fight + int(the distance and disposition terms); creatures count disposition 50;
 			// then line of sight and the awareness check)
 			// (the rating four times a second each, spread over the frames: its disposition walks the factions by name,
-			// too much for every person every frame on an Old 3DS; a sighting waits at most three frames)
-			float rating = (w.frame + i) % 4 == 0 || !cadenceOn(CAD_FIGHT) ? fightTermOf(i, w.distanceToPlayer(i)) : 0.0f;    // (mwmechanics/formulas.cpp)
+			// too much for every person every frame on an Old 3DS; a sighting waits at most three frames. #34: the
+			// disposition only when the answer hangs on it, fightReaches100)
+			const bool aggressive = ((w.frame + i) % 4 == 0 || !cadenceOn(CAD_FIGHT)) && fightReaches100(i, w.distanceToPlayer(i));    // (mwmechanics/formulas.cpp)
 			bool calm = r.calmUntil > w.time || w.actorEffect(i, w.game.actors[r.actor].creature ? 50 : 49) > 0.0f;
 			float head[3] = { r.pos[0], r.pos[1], r.pos[2] + 110.0f }, eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
+			aiMark(AIP_RATING);
 			// (no foe at hand and others it was set on: the nearest, a few times a second)
 			if (r.duelFoe < 0 && !r.duelWith.empty() && !menu && !calm && (w.frame + i) % 8 == 0)
 				r.duelFoe = duelNext(i);
@@ -1007,7 +1149,12 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				npcDuel(i, dt);
 			// (never one on the player's side: a summon or a companion with a high Fight follows instead; OpenMW keeps the
 			// player's followers out of picking a fight with them)
-			else if (rating >= 100.0f && !r.ally && !menu && !calm && npcAware(i) && w.lineOfSight(head, eye) && waterCreatureCanFight(w, i))
+			// (#40) Whether it could fight the player there at all is asked before its line of sight is traced: both only look
+			// (neither changes anything), so the answer is the same. A fish that has given up on a player out of the water
+			// asks it again each frame, and traced a line through the land first: 40 fish under a player levitating off
+			// Ebonheart took about 8 ms a frame on the Vita (#39's logs: 460 ray tests a frame). OpenMW's engageCombat asks
+			// canFight first too
+			else if (aggressive && !r.ally && !menu && !calm && npcAware(i) && wouldAttackOnSight(i) && w.lineOfSight(head, eye))
 			{
 				r.aggressor = true;
 				makeHostile(i);
@@ -1029,7 +1176,10 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 				w.duelAdd(r, w.refs[r.duelFoe].idLower.str());
 				npcDuel(i, dt);
 			}
-			else if (!menu && r.recType == REC_NPC_ && (r.duelFoe = guardFoe(i)) >= 0)
+			// (a guard looks for a creature to stop four times a second, as the rating: a walk over everyone loaded for
+			// every guard every frame, and Vivec and Mournhold have dozens of them)
+			else if (!menu && r.recType == REC_NPC_ && ((w.frame + i) % 4 == 0 || !cadenceOn(CAD_FIGHT))
+				&& (r.duelFoe = guardFoe(i)) >= 0)
 				npcDuel(i, dt);
 			// one following the player takes on the player's hit attempt foe (OpenMW's engageCombat: an ally's hit attempt
 			// actor): Bloodmoon's Ingmar kills the Valbrandr draugr while the player only draws it off
@@ -1045,9 +1195,17 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 			else if (r.ally && !menu)
 				allyFight(i, dt);
 			else if (r.aiPackage > AIPKG_WANDER)
+			{
+				const u64 from = sysTick();
 				npcPackage(i, dt);
+				aiPackageTicks += sysTick() - from;
+			}
 			else if (w.distanceToPlayer(i) < (g_profile.actorViewLimit > 0.0f ? g_profile.actorViewLimit : kActorViewDistance) + 500.0f)
+			{
+				const u64 from = sysTick();
 				npcWander(i, dt);         // as far as they're drawn: a far one left mid-walk would walk in place
+				aiWanderTicks += sysTick() - from;
+			}
 			else if (Actor* fa = w.actorOf(i))
 			{
 				if (fa->mode == ANIM_LOOP)
@@ -1056,14 +1214,76 @@ void Session::combatUpdate(const PlayerInput& in, float dt, bool menu)
 					r.wandering = false;
 				}
 			}
+			aiMark(AIP_CHOICES);
 			if (!menu && (rand() % 10000) < w.game.gmstf("fvoiceidleodds", 10.0f) * dt
 				&& w.distanceToPlayer(i) < 1200.0f && idleVoiceOk(i))
 				npcSayTopic(i, "Idle");
+			aiMark(AIP_VOICE);
 			return;
 		}
+		aiFighting++;
 		if (!menu)
 			npcCombat(i, dt);
+		aiMark(AIP_COMBAT);
 	});
+	aiLoopTicks += sysTick() - aiLoopFrom;
+	aiFrames++;
+	if (sysTimeMs() - aiToldAt >= 10000)
+	{
+		auto ms = [&](u64 t) { return (float)t * 1000.0f / kSysTickHz / fmaxf(1.0f, (float)aiFrames); };
+		if (aiToldAt)
+		{
+			logf("ai: the people's loop %.2f ms a frame (wandering %.2f, packages %.2f, the rest %.2f), %.1f people", ms(aiLoopTicks),
+				ms(aiWanderTicks), ms(aiPackageTicks), ms(aiLoopTicks - aiWanderTicks - aiPackageTicks),
+				(float)aiPeople / fmaxf(1.0f, (float)aiFrames));
+			// (a timed frame's share: choices hold the wandering and the packages, as the line above counts them)
+			auto fms = [&](int p) { return (float)aiPartTicks[p] * 1000.0f / kSysTickHz / fmaxf(1.0f, (float)aiFineFrames); };
+			logf("ai parts a frame (timed 1 frame in 8, %u frames): upkeep %.2f, effects %.2f, fatigue and knockdown %.2f, "
+				"heads %.2f, fight rating %.2f, choices %.2f, voice %.2f, combat %.2f; %.1f people in a fight", aiFineFrames,
+				fms(AIP_UPKEEP), fms(AIP_EFFECTS), fms(AIP_FATIGUE), fms(AIP_HEADS), fms(AIP_RATING), fms(AIP_CHOICES),
+				fms(AIP_VOICE), fms(AIP_COMBAT), (float)aiFighting / fmaxf(1.0f, (float)aiFrames));
+			// (#40: the combat part's own parts, the same frames' share)
+			{
+				const u64* c = combatPartTicks;
+				const u64 inParts = c[CPART_CANFIGHT] + c[CPART_FLEE] + c[CPART_SIGHT] + c[CPART_CHASE] + c[CPART_MOVES];
+				auto cms = [&](u64 t) { return (float)t * 1000.0f / kSysTickHz / fmaxf(1.0f, (float)aiFineFrames); };
+				logf("ai combat parts a frame (the same frames): can it fight there %.2f, fleeing %.2f, lines of sight %.2f, "
+					"chasing %.2f, combat moves %.2f, the rest %.2f", cms(c[CPART_CANFIGHT]), cms(c[CPART_FLEE]),
+					cms(c[CPART_SIGHT]), cms(c[CPART_CHASE]), cms(c[CPART_MOVES]),
+					cms(aiPartTicks[AIP_COMBAT] > inParts ? aiPartTicks[AIP_COMBAT] - inParts : 0));
+			}
+			// (#34: the attack on sight's looks, and how many people's needed no disposition)
+			const FightCheckCounts& fc = g_fightCounts;
+			if (fc.looked)
+				logf("ai: attack on sight looked at %u times (%u people, %u creatures); %u of the people's answered without "
+					"the disposition (%.0f%%)%s", fc.looked, fc.people, fc.looked - fc.people, fc.skipped,
+					fc.people ? 100.0f * fc.skipped / fc.people : 0.0f,
+					g_fightCheck ? (fc.disagreed ? "; fightcheck: DISAGREEMENTS, see the fightcheck lines" : "; fightcheck: all agreed")
+						: "");
+			if (g_fightCheck && fc.looked)
+				logf("fightcheck: %u shortcuts worked out in full as well, %u disagreed", fc.compared, fc.disagreed);
+			if (g_fightCheck && fc.sidesCompared)
+				logf("fightcheck: %u side checks made from every loaded actor as well, %u disagreed", fc.sidesCompared,
+					fc.sidesDisagreed);
+			if (g_fightCheck && fc.raysCompared)
+				logf("fightcheck: %u rays that passed a cell by walked through it as well, %u disagreed", fc.raysCompared,
+					fc.raysDisagreed);
+			// (#40: those that would attack on sight once aware, and how many of them were sure they couldn't fight the player
+			// where the player is before tracing a line of sight)
+			if (fc.wouldAttack)
+				logf("ai: %u would attack on sight; %u of them couldn't fight the player there, no line of sight traced (%.0f%%)",
+					fc.wouldAttack, fc.noSightNeeded, 100.0f * fc.noSightNeeded / fc.wouldAttack);
+		}
+		g_fightCounts = FightCheckCounts();
+		aiToldAt = sysTimeMs();
+		aiLoopTicks = aiWanderTicks = aiPackageTicks = 0;
+		aiFrames = aiPeople = 0;
+		for (auto& t : aiPartTicks)
+			t = 0;
+		for (auto& t : combatPartTicks)
+			t = 0;
+		aiFineFrames = aiFighting = 0;
+	}
 	if (!menu)
 	{
 		profSince = sysTick();

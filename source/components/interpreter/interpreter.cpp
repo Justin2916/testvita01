@@ -1,3 +1,4 @@
+#include "components/debug/measure.hpp"
 #include "mwscript/scriptstore.hpp"
 #include "components/interpreter/interpreter.hpp"
 
@@ -7,11 +8,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <unordered_set>
+#include <unordered_map>
+#include <string>
+#include <vector>
+#include <sys/stat.h>
 
 #include "components/debug/debuglog.hpp"
 #include "mwworld/worldimp.hpp"
 #include "components/interpreter/interpreterhelpers.hpp"
+
+static float timedCall(Ctx& c, const Node& n);     // (#37: scriptprofile, below)
 
 int scriptFunctionId(const std::string& name)
 {
@@ -237,7 +245,7 @@ static int targetRef(Ctx& c, const Node& n, bool* isPlayer)
 		*isPlayer = true;
 		return -1;
 	}
-	return c.w.findRefAnywhere(n.a);
+	return c.w.findRefAnywhere(n.a, c.self);
 }
 
 // Stat functions, by name: Get / Set / Mod + an attribute or skill (Strength, LongBlade...), and Get /
@@ -340,7 +348,13 @@ float call(Ctx& c, const Node& n)
 	int ref = targetRef(c, n, &onPlayer);
 	// A call on a named object that isn't in this cell does nothing
 	if (!n.a.empty() && !onPlayer && ref < 0)
+	{
+		// (the prison ship's things a script names and can't find: the crate left floating off Seyda Neen's dock)
+		static std::unordered_set<std::string> told;
+		if (strncasecmp(n.a.c_str(), "chargen", 7) == 0 && told.insert(n.a + "->" + n.b).second)
+			logf("chargen: a script's %s->%s found nothing", n.a.c_str(), n.b.c_str());
 		return 0.0f;
+	}
 	Ref* r = ref >= 0 ? &w.refs[ref] : nullptr;
 
 	for (auto part : { aiExtensions, animationExtensions, cellExtensions, containerExtensions, controlExtensions, dialogueExtensions, guiExtensions, skyExtensions, soundExtensions, statsExtensions, transformationExtensions, miscExtensions })
@@ -379,7 +393,7 @@ float eval(Ctx& c, const Node& n)
 		float* v = remoteVar(c, n.a, n.b);
 		return v ? *v : 0.0f;
 	}
-	case N_CALL: return call(c, n);
+	case N_CALL: return timedCall(c, n);
 	case N_NEG: return -eval(c, n.kids[0]);
 	case N_OP:
 	{
@@ -437,6 +451,51 @@ void assign(Ctx& c, const Node& target, float value)
 	}
 }
 
+// (#37) scriptprofile (always from #38; #37 with ux0:data/vitawind/scriptprofile present; the scripts run as ever): the script that
+// was slowest the first time a frame's scripts took over 8 ms is looked into from then on, each command it runs timed
+// (with the commands in its arguments), "scripts: inside <name>" with each slow-frame line. Only that script's commands
+// are timed: the others cost nothing more
+static int s_profOn = -1;
+static std::string s_profName;
+static bool s_profThis = false;          // (the script running now is that one)
+struct ProfCmd { u64 ticks = 0; u32 n = 0; };
+static std::unordered_map<const char*, ProfCmd> s_profCmds;
+static u64 s_profRunTicks = 0, s_profSince = 0;
+static u32 s_profRuns = 0;
+
+static float timedCall(Ctx& c, const Node& n)
+{
+	if (!s_profThis)
+		return call(c, n);
+	const u64 at = sysTick();
+	const float v = call(c, n);
+	const u64 done = sysTick();
+	ProfCmd& p = s_profCmds[n.b.c_str()];
+	p.ticks += done - at;
+	p.n++;
+	measureAdd(MEASURE_SCRIPTS, sysTick() - done);         // (#38: what the timing itself costs)
+	return v;
+}
+
+static void profTell()
+{
+	if (s_profName.empty() || !s_profRuns)
+		return;
+	std::vector<std::pair<const char*, ProfCmd>> top(s_profCmds.begin(), s_profCmds.end());
+	std::sort(top.begin(), top.end(), [](const auto& x, const auto& y) { return x.second.ticks > y.second.ticks; });
+	std::string what;
+	for (size_t k = 0; k < top.size() && k < 6; k++)
+	{
+		char part[160];
+		snprintf(part, sizeof(part), "%s%s %.0f%% (%.1f a run, %.2f ms each)", k ? ", " : "", top[k].first ? top[k].first : "?",
+			s_profRunTicks ? top[k].second.ticks * 100.0f / s_profRunTicks : 0.0f, (float)top[k].second.n / s_profRuns,
+			top[k].second.ticks * 1000.0f / kSysTickHz / top[k].second.n);
+		what += part;
+	}
+	logf("scripts: inside %s, %u runs over %.0f s, %.2f ms a run: %s", s_profName.c_str(), s_profRuns,
+		(sysTick() - s_profSince) / (float)kSysTickHz, s_profRunTicks * 1000.0f / kSysTickHz / s_profRuns, what.c_str());
+}
+
 static void exec(Ctx& c, const Node& block)
 {
 	for (const Node& s : block.kids)
@@ -446,7 +505,7 @@ static void exec(Ctx& c, const Node& block)
 		switch (s.kind)
 		{
 		case N_SET: assign(c, s.kids[0], eval(c, s.kids[1])); break;
-		case N_CALL: call(c, s); break;
+		case N_CALL: timedCall(c, s); break;
 		case N_RET: c.returned = true; return;
 		case N_IF:
 		{
@@ -479,6 +538,10 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 {
 	// Index loop: StartScript / AddItem can append instances while we run. The local scripts run first,
 	// then the global ones (OpenMW's frame)
+	// (the slowest scripts of a frame they took over 8 ms, told once a second at most: Vivec's once-a-second 12-14 ms)
+	struct Slow { u64 ticks; int inst; };
+	Slow slow[3] = { { 0, -1 }, { 0, -1 }, { 0, -1 } };
+	const u64 runStart = sysTick();
 	for (int pass = globalOnly ? 1 : 0; pass < 2; pass++)
 	{
 		for (size_t i = 0; i < w.scripts.size(); i++)
@@ -501,12 +564,60 @@ void scriptsRun(World& w, ScriptHost& host, float dt, bool globalOnly)
 				w.scripts[i].targetCell.clear();
 			}
 			Ctx c{ w, host, (int)i, ref >= 0 || !w.scripts[i].item.empty() ? ref : w.scripts[i].target, dt };
+			const u64 at = sysTick();
+			extern bool g_scriptRunning;
+			g_scriptRunning = true;
+			s_profThis = !g_measureQuiet && !s_profName.empty() && w.scripts[i].script && w.scripts[i].script->name == s_profName;
 			exec(c, scriptBody(*w.scripts[i].script));       // (read back from the card if it isn't in)
+			g_scriptRunning = false;
+			const u64 took = sysTick() - at;
+			if (s_profThis)
+				s_profRunTicks += took, s_profRuns++, s_profThis = false;
+			if (took > slow[2].ticks)
+			{
+				slow[2] = { took, (int)i };
+				std::sort(slow, slow + 3, [](const Slow& x, const Slow& y) { return x.ticks > y.ticks; });
+			}
 			// OnActivate lasts one frame; OnPCAdd / OnPCEquip stay set until the script clears them
 			w.scripts[i].activated = false;
 		}
 	}
 	w.scriptCell = w.current;
+	static u64 toldAt = 0;
+	const u64 now = sysTick(), all = now - runStart;
+	if (all > kSysTickHz * 8 / 1000 && now - toldAt > kSysTickHz)
+	{
+		toldAt = now;
+		std::string what;
+		for (const Slow& x : slow)
+			if (x.inst >= 0 && x.inst < (int)w.scripts.size() && w.scripts[x.inst].script)
+			{
+				const ScriptInstance& si = w.scripts[x.inst];
+				char part[160];
+				snprintf(part, sizeof(part), "%s%s %.1f ms%s%s", what.empty() ? "" : ", ", si.script->name.c_str(),
+					x.ticks * 1000.0f / kSysTickHz, si.ref >= 0 ? " on " : "", si.ref >= 0 ? w.refs[si.ref].id.c_str() : "");
+				what += part;
+			}
+		logf("scripts: %.1f ms this frame (%d running); slowest: %s", all * 1000.0f / kSysTickHz, (int)w.scripts.size(), what.c_str());
+		if (s_profOn < 0)
+			s_profOn = 1;                // (#38: always; #37 with ux0:data/vitawind/scriptprofile)
+		// (#42) ... and the slowest of a later record frame once the one looked into has had a minute: #41's looked into
+		// ScrollSales, the first, for the whole launch, while boneScript set every record after it (11 ms to 26)
+		const ScriptInstance* top = slow[0].inst >= 0 && slow[0].inst < (int)w.scripts.size() ? &w.scripts[slow[0].inst] : nullptr;
+		const bool other = top && top->script && top->script->name != s_profName;
+		if (s_profOn && other && (s_profName.empty() || now - s_profSince > 60ull * kSysTickHz))
+		{
+			profTell();
+			s_profName = top->script->name;
+			s_profSince = now;
+			s_profCmds.clear();
+			s_profRunTicks = 0;
+			s_profRuns = 0;
+			logf("scripts: scriptprofile: looking into %s from now on", s_profName.c_str());
+		}
+		else
+			profTell();
+	}
 }
 
 void scriptRunSnippet(World& w, ScriptHost& host, const Node& block, int speakerRef)

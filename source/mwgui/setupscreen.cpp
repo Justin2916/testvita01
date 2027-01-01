@@ -162,6 +162,11 @@ Problem find(const std::string& dataDir, const std::string& dataFilesDir)
 			int have = 0;
 			sysListDir((f.first == "." ? dataDir : dataDir + "/" + f.first).c_str(), [&](const char*, bool isDir) { have += !isDir; });
 			want += f.second;
+			// (files an older conversion left there: harmless, but every file opened in a crowded folder costs more on the
+			// card; fp had 3,537 in one folder before it was split, which a copy over the old data leaves behind)
+			if (have > f.second + 100)
+				logf("setup: %s/%s holds %d files more than this conversion made (left from an older one?): its files open "
+					"slower until they're deleted", dataDir.c_str(), f.first.c_str(), have - f.second);
 			if (have < f.second)
 			{
 				missing += f.second - have;

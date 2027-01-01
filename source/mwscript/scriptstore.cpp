@@ -156,6 +156,14 @@ void scriptsSpillBegin()
 		s_read = nullptr;
 	}
 	s_spilled = 0;
+	// The Vita (a heap of 160 MB or more) keeps the trees: about 4 MB of a heap with 100 MB to spare, and a script that
+	// ran for the first time read its tree from the card on the main thread, 12 to 25 ms of the frame a town's cell came in
+	if (sysHeapBytes() >= (160u << 20))
+	{
+		s_spilling = false;
+		logf("scripts: the trees stay in the heap");
+		return;
+	}
 	s_spilling = s_file.begin();
 	if (s_spilling)
 		s_blob.reserve(64 * 1024);

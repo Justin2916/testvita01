@@ -395,7 +395,17 @@ void diagFrameDone(bool shown)
 	s_workShown = sysTicksToMs(s_workSum) / s_frames;
 	s_waitShown = sysTicksToMs(s_waitSum) / s_frames;
 	s_peakShown = s_workPeak;
-	logf("display: %.1f fps, cpu %.2f ms (peak %.1f), waits %.2f ms", s_fps, s_workShown, s_peakShown, s_waitShown);
+	if (g_frameCapFps > 0 && g_frameCapFps < 60)
+	{
+		// (capped: how evenly the frames went up. At 40 an even pattern is half held 1 refresh, half 2, none late)
+		const PaceCounts p = { { g_pace.held[0], g_pace.held[1], g_pace.held[2], g_pace.held[3] }, g_pace.late, g_pace.resynced };
+		g_pace = PaceCounts{};
+		logf("display: %.1f fps (capped %d), cpu %.2f ms (peak %.1f), waits %.2f ms; held 1 refresh %u, 2 %u, 3 %u, 4+ %u, "
+			"late %u, clock reset %u", s_fps, g_frameCapFps, s_workShown, s_peakShown, s_waitShown, p.held[0], p.held[1],
+			p.held[2], p.held[3], p.late, p.resynced);
+	}
+	else
+		logf("display: %.1f fps, cpu %.2f ms (peak %.1f), waits %.2f ms", s_fps, s_workShown, s_peakShown, s_waitShown);
 	s_frames = 0;
 	s_fpsSince = now;
 	s_workSum = s_waitSum = 0;
@@ -450,4 +460,9 @@ void diagExit()
 			cdramRelease(fb);
 			fb = nullptr;
 		}
+}
+
+float displayPacedDt(float measured)
+{
+	return Gxm::paceDt(measured);
 }

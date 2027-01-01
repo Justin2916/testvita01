@@ -162,11 +162,18 @@ static const size_t kCdramSizes[] = { 112u << 20, 104u << 20, 96u << 20, 92u << 
 
 bool gpuMemInit()
 {
+	// (#42, measurement: 1.8 s passed between the card's measuring and this line in #41's launches; which part)
+	const u64 t0 = sysTimeMs();
 	Gxm::startLibrary();       // (first: its own buffer comes from the same CDRAM)
+	const u64 t1 = sysTimeMs();
 	bool main = s_main.take("mw-gpu-main", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, kMainSizes, 4096);
+	const u64 t2 = sysTimeMs();
 	bool cdram = s_cdram.take("mw-gpu-cdram", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, kCdramSizes, 256 * 1024);
-	logf("gpumem: main %s %lu KB, cdram %s %lu KB", main ? "got" : "FAILED", (unsigned long)(s_main.size / 1024),
-		cdram ? "got" : "FAILED", (unsigned long)(s_cdram.size / 1024));
+	const u64 t3 = sysTimeMs();
+	logf("gpumem: main %s %lu KB, cdram %s %lu KB (GXM started in %llu ms, main memory taken in %llu, cdram in %llu)",
+		main ? "got" : "FAILED", (unsigned long)(s_main.size / 1024), cdram ? "got" : "FAILED",
+		(unsigned long)(s_cdram.size / 1024), (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1),
+		(unsigned long long)(t3 - t2));
 	return main || cdram;
 }
 

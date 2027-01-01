@@ -10,19 +10,115 @@
 #include "mwgui/windowmanagerimp.hpp"
 #include "mwrender/screenshotmanager.hpp"
 #include "mwbase/session.hpp"
+#include "mwgui/maplabels.hpp"
 
-bool Session::ensureMapTexture()
+// Each place's marker size: how many exterior cells carry its name (mwgui/maplabels.hpp: counted once, no longer each
+// place against each cell, ~0.6 s of the Vita's in the corner map's first drawing after every load). With
+// ux0:data/vitawind/mapcheck present (g_mapCheck) the count before #35 is worked out too and any difference logged (the
+// old one used for it): that run still has the old pause
+bool g_mapCheck = false;
+
+static std::string lowerForMap(const std::string& s)
+{
+	return lower(s);
+}
+
+void Session::countMapLabelCells()
+{
+	const MapDef& m = w.game.map;
+	const u64 t0 = sysTick();
+	mapLabelCells = mapLabelCellCounts(m.labels, w.game.cells, lowerForMap);
+	const float ms = (sysTick() - t0) * 1000.0f / kSysTickHz;
+	unsigned outdoor = 0;
+	for (const auto& c : w.game.cells)
+		outdoor += !c.interior;
+	logf("map: the places' marker sizes worked out in %.1f ms (%u places, %u cells, %u of them outdoors)", ms,
+		(unsigned)m.labels.size(), (unsigned)w.game.cells.size(), outdoor);
+	if (!g_mapCheck)
+		return;
+	const u64 t1 = sysTick();
+	const std::vector<int> before = mapLabelCellCountsBefore35(m.labels, w.game.cells, lowerForMap);
+	const float msBefore = (sysTick() - t1) * 1000.0f / kSysTickHz;
+	unsigned differ = 0;
+	for (size_t k = 0; k < m.labels.size(); k++)
+		if (before[k] != mapLabelCells[k])
+		{
+			if (++differ <= 20)
+				logf("mapcheck: DIFFERENT for \"%s\": %d cells counted, %d the way before #35 (that one used)",
+					m.labels[k].text.c_str(), mapLabelCells[k], before[k]);
+			mapLabelCells[k] = before[k];
+		}
+	logf("mapcheck: %u places compared with the way before #35 (%.1f ms that way): %s", (unsigned)m.labels.size(),
+		msBefore, differ ? "DIFFERENCES, see the mapcheck lines" : "all the same");
+}
+
+bool Session::ensureMapTexture(bool wait)
 {
 	const MapDef& m = w.game.map;
 	if (mapLoaded || mapFailed || m.file.empty())
 		return mapLoaded;
 	char path[256];
 	snprintf(path, sizeof(path), "%s/%s", w.dataDir, m.file.c_str());
-	if (texImportFile(&mapTex, path))
+	// The minimap's: read on a thread from the first frame of play (the first frame outdoors read it, 1.5 s of the
+	// Vita's stepping out into Vivec); the map screen waits for it
+	static std::string s_path;
+	if (!mapThread && !wait)
+	{
+		s_path = path;
+		mapReadDone = false;
+		mapAskedAt = sysTimeMs();
+		mapDoneSeenAt = 0;
+		mapEndFrames = 0;
+		auto read = [](void* arg) {
+			Session& s = *(Session*)arg;
+			s.mapReadOk = texImportFile(&s.mapTex, s_path.c_str());
+			__sync_synchronize();
+			s.mapReadDone = true;
+		};
+		mapThread = sysThreadCreate(read, this, 64 * 1024, 2, CORE_STREAM, "mw-worldmap");
+		if (mapThread)
+			return false;
+	}
+	bool ok;
+	const bool threaded = mapThread != nullptr;
+	u64 joinUs = 0;
+	if (mapThread)
+	{
+		if (!mapReadDone && !wait)
+			return false;
+		// (#34: its picture read, the thread still has to end, at the lowest priority on the cells' busy core: the HUD
+		// waited 0.65 s for it each load, the game with it. Taken once it has ended; the map screen still waits)
+		if (!mapDoneSeenAt)
+			mapDoneSeenAt = sysTimeMs();
+		if (!wait && !sysThreadEnded(mapThread))
+		{
+			mapEndFrames++;
+			return false;
+		}
+		const u64 j0 = sysTick();
+		sysThreadJoin(mapThread, -1);
+		joinUs = (sysTick() - j0) * 1000000ull / kSysTickHz;
+		sysThreadFree(mapThread);
+		mapThread = nullptr;
+		ok = mapReadOk;
+	}
+	else
+		ok = texImportFile(&mapTex, path);
+	const u64 h0 = sysTick();
+	if (ok)
 	{
 		texToVramLater(&mapTex);
 		C3D_TexSetFilter(&mapTex, GPU_LINEAR, GPU_NEAREST);
 		mapLoaded = true;
+		mapFirstDrawTold = false;
+	}
+	if (threaded)
+	{
+		const u64 now = sysTimeMs();
+		logf("map: the world map picture in: its thread said it was done %llu ms after it started, and ended %llu ms after "
+			"that (%u frames went on meanwhile%s); the join %.1f ms, handed over in %.1f ms", (unsigned long long)(mapDoneSeenAt - mapAskedAt),
+			(unsigned long long)(now - mapDoneSeenAt), mapEndFrames, wait ? ", then the map screen waited" : "", joinUs / 1000.0f,
+			(sysTick() - h0) * 1000.0f / kSysTickHz);
 	}
 	if (!mapLoaded)
 	{
@@ -41,8 +137,8 @@ bool Session::ensureMapTile(int i)
 		return t.loaded;
 	if (t.thread)
 	{
-		if (!t.done)
-			return false;
+		if (!t.done || !sysThreadEnded(t.thread))
+			return false;                     // (#34: as the base picture's, taken once its thread has ended)
 		sysThreadJoin(t.thread, -1);
 		sysThreadFree(t.thread);
 		t.thread = nullptr;
@@ -212,6 +308,40 @@ void Session::updateLocalMap()
 	}
 }
 
+// (#39) An OpenMW map of an interior (World::OmwFog) onto ours: each of our squares takes the fog at its middle in OpenMW's
+// pictures (LocalMap::worldToInteriorMapPosition: turned by the north marker's angle round the centre, then into a segment
+// of 8192 units, its rows from the top; isPositionExplored's spacing, the corners' squares on the segment's corners), read
+// between the four squares round it. Our squares out of every picture stay fogged. The number made clearer than fog
+int fogFromOpenmw(const World::OmwFog& o, const float localMin[2], float localSize, std::vector<u8>& fog)
+{
+	const int n = World::kMapFog;
+	const float square = localSize / n, seg = 8192.0f, c = cosf(o.angle), s = sinf(o.angle);
+	int explored = 0;
+	for (int j = 0; j < n; j++)
+		for (int i = 0; i < n; i++)
+		{
+			const float x = localMin[0] + (i + 0.5f) * square - o.center[0], y = localMin[1] + localSize - (j + 0.5f) * square - o.center[1];
+			const float rx = c * x - s * y + o.center[0], ry = s * x + c * y + o.center[1];
+			const int sx = (int)ceilf((rx - o.bounds[0]) / seg) - 1, sy = (int)ceilf((ry - o.bounds[1]) / seg) - 1;
+			const std::vector<u8>* t = nullptr;
+			for (size_t k = 0; k < o.tex.size() && !t; k++)
+				if (o.at[2 * k] == sx && o.at[2 * k + 1] == sy)
+					t = &o.tex[k];
+			if (!t)
+				continue;
+			const float u = fminf(1.0f, fmaxf(0.0f, (rx - o.bounds[0] - seg * sx) / seg)) * (o.res - 1);
+			const float v = fminf(1.0f, fmaxf(0.0f, 1.0f - (ry - o.bounds[1] - seg * sy) / seg)) * (o.res - 1);
+			const int u0 = (int)u, v0 = (int)v, u1 = std::min(u0 + 1, o.res - 1), v1 = std::min(v0 + 1, o.res - 1);
+			const float fu = u - u0, fv = v - v0;
+			auto at = [&](int uu, int vv) { return (float)(*t)[vv * o.res + uu]; };
+			const float level = (at(u0, v0) * (1 - fu) + at(u1, v0) * fu) * (1 - fv) + (at(u0, v1) * (1 - fu) + at(u1, v1) * fu) * fv;
+			u8& f = fog[j * n + i];
+			f = std::min<u8>(f, (u8)lroundf(level));
+			explored += f < 15;
+		}
+	return explored;
+}
+
 // Interior fog of war: the squares within reach of the player come out of it, the nearer the clearer (OpenMW's local
 // map: an explore radius of 0.17 of a fog texture's width, 32 squares to an 8192-unit segment, so about 1350 units).
 // Every frame, over the interior's local map area whether or not its picture has been drawn yet
@@ -223,9 +353,22 @@ void Session::revealLocalMap()
 	if (!interiorMapArea(w.here(), &localMin[0], &localMin[1], &localSize))
 		return;
 	const int n = World::kMapFog;
-	std::vector<u8>& fog = w.mapFog[lower(w.cells[w.current].name)];
+	const std::string key = lower(w.cells[w.current].name);
+	std::vector<u8>& fog = w.mapFog[key];
 	if (fog.size() != (size_t)(n * n))
+	{
 		fog.assign(n * n, 15);
+		auto omw = w.mapFogOpenmw.find(key);
+		if (omw != w.mapFogOpenmw.end())
+		{
+			const int explored = fogFromOpenmw(omw->second, localMin, localSize, fog);
+			logf("map: %s's map from the OpenMW save made ours (%d of its %d squares explored)", w.cells[w.current].name.c_str(),
+				explored, n * n);
+			w.mapFogOpenmw.erase(omw);
+		}
+	}
+	else if (!w.mapFogOpenmw.empty())
+		w.mapFogOpenmw.erase(key);         // (the game's own map of it stands: OpenMW's is never laid over it)
 	const float radius = 0.17f * 31.0f * 8192.0f / 32.0f, square = localSize / n;
 	float gx = (w.player.feet[0] - localMin[0]) / square, gy = (localMin[1] + localSize - w.player.feet[1]) / square;
 	int reach = (int)ceilf(radius / square);
@@ -396,7 +539,12 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 	// The markers in view: where, which (a ref / a label), the name it shows, its size, the square it's under
 	struct Marker { float sx, sy, size; int id; std::string name; };
 	std::vector<Marker> markers;
-	if (!local && ensureMapTexture())
+	// (the cross: on the screen, and in the world once a view works it out)
+	const bool cross = full && mapCrossUi;
+	const float crossX = mapCrossFree ? mapCrossSX : x + vw / 2, crossY = mapCrossFree ? mapCrossSY : y + vh / 2;
+	if (cross)
+		mapCrossWorldOk = false;
+	if (!local && ensureMapTexture(full))
 	{
 		const MapDef& m = w.game.map;
 		// Map pixels, north up (the picture's own pixels, 1 = unitsPerPixel world units)
@@ -476,6 +624,12 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 			int sy0 = (int)floorf(fmaxf(top, 0.0f)), sy1 = (int)ceilf(fminf(bottom, (float)m.height));
 			drawMapPart(&mapTex, m.texWidth, m.texHeight, sx0, sy0, sx1 - sx0, sy1 - sy0, x + (sx0 - left) * zoom, y + (sy0 - top) * zoom, zoom);
 		}
+		if (cross)
+		{
+			mapCrossWorld[0] = m.originX + (left + (crossX - x) / zoom) * m.unitsPerPixel;
+			mapCrossWorld[1] = m.originY + (m.height - (top + (crossY - y) / zoom)) * m.unitsPerPixel;
+			mapCrossWorldOk = true;
+		}
 		auto toScreen = [&](float mx, float my, float* sx, float* sy) {
 			*sx = x + (mapX(mx) - left) * zoom;
 			*sy = y + (mapY(my) - top) * zoom;
@@ -513,12 +667,7 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 			// named place, the bigger the more cells it covers; its name under the mouse). The minimap shows them too
 			{
 			if (mapLabelCells.size() != m.labels.size())
-			{
-				mapLabelCells.assign(m.labels.size(), 0);
-				for (size_t k = 0; k < m.labels.size(); k++)
-					for (auto& c : w.game.cells)
-						mapLabelCells[k] += !c.interior && lower(c.name) == lower(m.labels[k].text);
-			}
+				countMapLabelCells();
 			for (size_t k = 0; k < m.labels.size(); k++)
 			{
 				const MapLabel& l = m.labels[k];
@@ -584,6 +733,12 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 			: fminf(y, fmaxf(y + vh - picture, y + vh / 2 - cy * s));
 		ox = roundf(ox);
 		oy = roundf(oy);
+		if (cross)
+		{
+			mapCrossWorld[0] = localMin[0] + (crossX - ox) / s / texSize * localSize;
+			mapCrossWorld[1] = localMin[1] + localSize - (crossY - oy) / s / texSize * localSize;
+			mapCrossWorldOk = true;
+		}
 		if (full)
 		{
 			// (the view's centre as it ended up, kept on the picture)
@@ -649,9 +804,56 @@ void Session::drawMapView(float x, float y, float vw, float vh, float zoom, bool
 	}
 	else
 		uiTextCentered(x + vw / 2, y + vh / 2 - 8, 0.45f, col::textDim, outside && !local ? "No map" : "...");
+	if (!full)
+	{
+		extern void hudNoteMarkers(u32 n);
+		hudNoteMarkers((u32)markers.size());
+	}
 	// A marker's name on the map screen: tap it, and it stays until the next tap (a finger dragged on the map pans it)
 	int& pinned = local ? mapDoorTip : mapPlaceTip;
-	if (full && in.tapped && in.tapY >= y && in.tapY < y + vh && in.tapX >= x && in.tapX < x + vw)
+	auto markerAt = [&](float px, float py, float slack) {
+		int found = -1;
+		float best = 1e9f;
+		for (auto& mk : markers)
+		{
+			float reach = fmaxf(11.0f, mk.size / 2 + 4) + slack;
+			float ddx = px - mk.sx, ddy = py - mk.sy;
+			if (fabsf(ddx) <= reach && fabsf(ddy) <= reach && ddx * ddx + ddy * ddy < best)
+			{
+				best = ddx * ddx + ddy * ddy;
+				found = (int)(&mk - markers.data());
+			}
+		}
+		return found;
+	};
+	if (cross)
+	{
+		// The cross: a tap puts it there (on a marker, onto it), a second tap on the same marker takes it away; whatever
+		// marker it is over is the one whose name shows
+		if (in.tapped && in.tapY >= y && in.tapY < y + vh && in.tapX >= x && in.tapX < x + vw)
+		{
+			const int k = markerAt(in.tapX, in.tapY, 0.0f);
+			if (k >= 0 && markers[k].id == pinned && !mapCrossHidden)
+				mapCrossHidden = true, mapCrossFree = false;
+			else
+			{
+				mapCrossHidden = false;
+				mapCrossFree = true;
+				mapCrossEdge = false;
+				mapCrossSX = k >= 0 ? markers[k].sx : (float)in.tapX;
+				mapCrossSY = k >= 0 ? markers[k].sy : (float)in.tapY;
+			}
+			if (k >= 0)
+				playSound(-1, "Menu Click");
+		}
+		const float hx = mapCrossFree ? mapCrossSX : x + vw / 2, hy = mapCrossFree ? mapCrossSY : y + vh / 2;
+		const int k = mapCrossHidden || in.touching ? -1 : markerAt(hx, hy, 2.0f);
+		const int over = k >= 0 ? markers[k].id : -1;
+		if (over != mapCrossOver)
+			pinned = over;
+		mapCrossOver = over;
+	}
+	else if (full && in.tapped && in.tapY >= y && in.tapY < y + vh && in.tapX >= x && in.tapX < x + vw)
 	{
 		int tapped = -1;
 		float best = 1e9f;

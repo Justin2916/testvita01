@@ -98,9 +98,14 @@ int rendererWaterFrameCount();                                  // how many were
 int rendererCausticFrames();                    // how many of them were read
 float rendererWaterScroll();                    // how fast water slides: texture repeats a second
 // The water the player is standing over (the cell's surface, seen from above): the sun road is laid on it
+// How far under its level the converter draws the open sea outside (convert_cell.py SEA_DRAWN_UNDER): the surface the
+// sun road lies on (#42)
+static const float kSeaDrawnUnder = 4.0f;
 void rendererSetWaterPlane(bool on, float z);
 // rendererDrawMesh, with the shimmer of an enchantment in that colour (0xRRGGBB) over it; 0: none
 void rendererDrawMeshGlow(const ActorMesh& m, const C3D_Mtx* model, C3D_Tex* tex, u32 glow);
+// What rendererDrawMesh draws next is this see-through (1: solid again; Place's preview)
+void rendererMeshAlpha(float a);
 // A posed actor whose mesh textures are `textures`; viewModel draws it in front of the world
 void rendererDrawActor(Actor& a, const std::vector<C3D_Tex*>& textures, bool viewModel);
 // How far distant land reaches outdoors, as a scale of the cells' fog distance (the weather's; 0: as far as the

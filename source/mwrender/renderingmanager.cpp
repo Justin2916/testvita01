@@ -13,6 +13,10 @@ float g_profWorldMs = 0.0f;
 float g_profDraw[DRAWP_COUNT];
 float g_detailScale = 1.0f, g_actorDetailScale = 1.0f;
 int g_drawnBatches = 0, g_culledBatches = 0;
+// #31's flicker count (engine.cpp's 10 s line): a far cell's square of the distant land swapped for the cell's own drawing
+// or back, and the frames a far cell stood in for its square while part of it was past the near view's end (fogEnd:
+// its batches cut there, its square left out to the horizon)
+int g_distantSwaps = 0, g_distantPartFrames = 0, g_distantFrames = 0;
 // The frame's drawing work as sent to the GPU, both eyes (an eye replayed from the other's record counts the record's):
 // draw calls and triangles. Logged each second with the console's own GPU time (engine.cpp), and priced by gpuModelMs
 u32 g_frameDraws = 0, g_frameTris = 0;
@@ -54,7 +58,10 @@ static void shimmerStage(u32 rgb);
 static const float kFovY = 60.0f;      // the first-person arms' view, always (OpenMW's own first-person field of view)
 // The world's: kFovY, or wider seen through a werewolf's eyes in first person (OpenMW's General_Werewolf_FOV; engine.cpp)
 float g_worldFovY = kFovY;
-static const float kNear = 5.0f;
+// The view's nearest distance: OpenMW's (settings-default.cfg [Camera] near clip = 1). It was 5, the corners of that
+// plane 7.7 from the eye: a cave's roof the head stopped 4 from was cut through (#41's notes, #42). The depth test
+// keeps its precision: nearer is bigger, the far end 0, in the GPU's own 32-bit float depth while a scene is drawn
+static const float kNear = 1.0f;
 static const float kInteriorFar = 12000.0f;
 
 void rendererInit()
@@ -331,6 +338,19 @@ static void setBatchState(C3D_Tex* tex, const CellBatch& b, DrawMode mode, float
 	if (g_gpu.last.valid && g_gpu.last.tex == tex && g_gpu.last.flags == b.flags && g_gpu.last.alphaRef == b.alphaRef
 		&& g_gpu.last.mode == mode && g_gpu.last.scrollU == b.scrollU && g_gpu.last.scrollV == b.scrollV)
 		return;
+	// Another texture and all else as the last batch's (most of a pass: its batches go by texture): only the texture
+	// changes, the stages built for the last stay as they are (a texture's presence is what they go by, not which).
+	// The water picks its own frames and stages: not here
+	if (g_gpu.last.valid && tex && g_gpu.last.tex && g_gpu.last.flags == b.flags && g_gpu.last.alphaRef == b.alphaRef
+		&& g_gpu.last.mode == mode && g_gpu.last.scrollU == b.scrollU && g_gpu.last.scrollV == b.scrollV
+		&& !(b.flags & BATCH_SCROLL) && !b.flipFrames && !g_gpu.waterLightDraw)
+	{
+		GPU_TEXTURE_WRAP_PARAM wrap = (b.flags & BATCH_CLAMP) ? GPU_CLAMP_TO_EDGE : GPU_REPEAT;
+		C3D_TexSetWrap(tex, wrap, wrap);
+		C3D_TexBind(0, tex);
+		g_gpu.last.tex = tex;
+		return;
+	}
 	g_gpu.last = { true, tex, b.flags, b.alphaRef, (int)mode, b.scrollU, b.scrollV };
 	if (b.flags & BATCH_BLEND)
 	{
@@ -1091,7 +1111,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 	int shown = 0, total = 0;
 	// The last frame's lists while the eye has hardly moved (4 units, a degree: well inside the frustum's 15% margin),
 	// for a few frames, with the same cells and the same reach: standing or turning slowly, the culling is skipped
-	static float listAt[5] = { 1e30f }, listReach[4];
+	static float listAt[5] = { 1e30f }, listReach[5];
 	// The cells drawn: the loaded ones, then outdoors those only to be seen (World::scenery) that aren't loaded
 	static std::vector<LoadedCell*> drawn;
 	if (!secondEye)
@@ -1112,7 +1132,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 	size_t sig = drawn.size();
 	for (LoadedCell* l : drawn)
 		sig = sig * 31 + (size_t)l->cell.batches.data() + l->cell.batches.size() + l->cell.places.size();
-	float reach[4] = { fog ? fogEnd : 0.0f, fogScale, g_profile.detailScale, g_detailScale };
+	float reach[5] = { fog ? fogEnd : 0.0f, fogScale, g_profile.detailScale, g_detailScale, g_profile.smallScale };
 	float dyaw = fabsf(remainderf(cam.yaw - listAt[3], 6.2831853f));
 	bool reuse = !secondEye && listAge < 6 && sig == listSig && memcmp(reach, listReach, sizeof(reach)) == 0
 		&& dyaw < 0.0175f && fabsf(cam.pitch - listAt[4]) < 0.0175f && fabsf(cam.pos[0] - listAt[0])
@@ -1155,13 +1175,17 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 			total += visible[k].size();
 			continue;
 		}
+		// (#36) The clutter's own cutoff: in the nine loaded cells the Small things dial's (ConsoleProfile::smallScale, a
+		// share of the original's farthest view), shorter only with the fog of the weather; it was also multiplied by the
+		// View dial, so the two at 300 % drew it nine times as far. Past them (Far detail) as before: what is a few pixels
+		// there isn't worth its draw. Terrain blend layers only near the player (far chunks show their main texture, mostly
+		// under fog anyway)
+		const float smallReach = k < numLoaded ? fogScale / fmaxf(0.01f, g_profile.viewScaleMax) * g_profile.smallScale * g_detailScale
+			: g_profile.detailScale * g_detailScale;
 		for (size_t i = 0; i < cell.batches.size(); i++)
 		{
 			const CellBatch& b = cell.batches[i];
-			// Clutter's own cutoff shrinks with the view; terrain blend layers only near the player
-			// (far chunks show their main texture, mostly under fog anyway)
-			// (past the loaded cells only the dial's: what is a few pixels there isn't worth its draw)
-			float maxDist = b.maxDist * (k < numLoaded ? fogScale : 1.0f) * g_profile.detailScale * g_detailScale;
+			float maxDist = b.maxDist * smallReach;
 			if (b.flags & BATCH_DECAL)
 				maxDist = kTerrainLayerDistance * fogScale;
 			visible[k][i] = boxVisible(fr, b.bmin, b.bmax, maxDist) && !(hills && horizonHides(b.bmin, b.bmax));
@@ -1170,7 +1194,7 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 		for (size_t i = 0; i < cell.places.size(); i++)
 		{
 			const SharedPlace& p = cell.places[i];
-			float maxDist = p.maxDist * (k < numLoaded ? fogScale : 1.0f) * g_profile.detailScale * g_detailScale;
+			float maxDist = p.maxDist * smallReach;
 			visible[k][nb + i] = boxVisible(fr, p.bmin, p.bmax, maxDist) && !(hills && horizonHides(p.bmin, p.bmax));
 			shown += visible[k][nb + i];
 		}
@@ -1272,10 +1296,46 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 			setFogVec(fogStart, horizonEnd);
 		g_gpu.lastHorizonFog[0] = horizon ? fogStart : 0.0f;
 		g_gpu.lastHorizonFog[1] = horizon ? horizonEnd : 0.0f;
+		// A cell only to be seen (World::scenery) takes its distant land's place only where it is drawn: past the near view
+		// it isn't (the frustum ends at the fog), and its square of the distant land was left out all the same, a hole
+		// the fog's colour showed through, white over the far sea, that moved as the cells came and went
+		static std::vector<int> sceneryShown, shownBefore;
+		if (!secondEye)
+		{
+			sceneryShown.swap(shownBefore);
+			sceneryShown.clear();
+			bool partPast = false;
+			for (size_t k = numLoaded; k < drawn.size() && k < visible.size(); k++)
+				if (std::any_of(visible[k].begin(), visible[k].end(), [](u8 v) { return v != 0; }))
+				{
+					sceneryShown.push_back(drawn[k]->index);
+					// (its batches' box: the corner farthest from the eye past fogEnd, a part of it isn't drawn)
+					const Cell& c = drawn[k]->cell;
+					float d2 = 0.0f;
+					for (int a = 0; a < 3; a++)
+					{
+						const float e = fmaxf(fabsf(c.batchMin[a] - cam.pos[a]), fabsf(c.batchMax[a] - cam.pos[a]));
+						d2 += e * e;
+					}
+					partPast |= d2 > fogEnd * fogEnd;
+				}
+			// (a far cell let go of, or gone live, is no swap of its square; one first in sight counts once, a few a minute
+			// against a flicker's several a second)
+			for (int ci : sceneryShown)
+				if (std::find(shownBefore.begin(), shownBefore.end(), ci) == shownBefore.end())
+					g_distantSwaps++;
+			for (int ci : shownBefore)
+				if (ci < (int)w.cells.size() && w.cells[ci].far && !w.cells[ci].live
+					&& std::find(sceneryShown.begin(), sceneryShown.end(), ci) == sceneryShown.end())
+					g_distantSwaps++;
+			g_distantPartFrames += partPast;
+			g_distantFrames++;
+		}
 		for (auto& d : distantCells())
 		{
 			int ci = w.gridCell(d.gx, d.gy);
-			if (ci >= 0 && (w.cells[ci].live || (w.cells[ci].far && !w.sceneryHidden)))
+			if (ci >= 0 && (w.cells[ci].live || (w.cells[ci].far && !w.sceneryHidden
+				&& std::find(sceneryShown.begin(), sceneryShown.end(), ci) != sceneryShown.end())))
 				continue;
 			if (boxVisible(far, d.batch.bmin, d.batch.bmax, horizonEnd + 500.0f) && !horizonHides(d.batch.bmin, d.batch.bmax))
 			{
@@ -1390,10 +1450,69 @@ int rendererDrawWorld(World& w, const RenderCamera& cam, float eyeShift, bool se
 					continue;
 				float d[3] = { a.place[3] - cam.pos[0], a.place[7] - cam.pos[1], a.place[11] + 64.0f - cam.pos[2] };
 				float dist2 = d[0] * d[0] + d[1] * d[1];
-				float bmin[3] = { a.place[3] - 80.0f, a.place[7] - 80.0f, a.place[11] - 10.0f };
-				float bmax[3] = { a.place[3] + 80.0f, a.place[7] + 80.0f, a.place[11] + 150.0f };
-				if (!boxVisible(fr, bmin, bmax) || dist2 > maxDist * maxDist || (hills && horizonHides(bmin, bmax)))
-					continue;
+				// Its box: a person's (80 round, 150 up) at least, and out to its farthest bone in this pose, with a
+				// margin for the mesh round it. A fixed person's box let big creatures go: a cliff racer, its body flown
+				// well off its placement by its animation, vanished as it came close (#28)
+				float bmin[3], bmax[3];
+				auto boxOf = [&](float grow) {
+					float reach = 0.0f;
+					for (size_t b = 0; b + 11 < a.pose.size(); b += 12)
+					{
+						const float x = a.pose[b + 3], y = a.pose[b + 7], z = a.pose[b + 11];
+						reach = fmaxf(reach, x * x + y * y + z * z);
+					}
+					const float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
+					reach = reach > 0.0f ? fminf(2048.0f, sqrtf(reach) * scale + 60.0f) : 0.0f;     // (a stray bone can't make it huge)
+					const float side = fmaxf(80.0f, reach) + grow;
+					bmin[0] = a.place[3] - side, bmin[1] = a.place[7] - side, bmin[2] = a.place[11] - fmaxf(10.0f, reach) - grow;
+					bmax[0] = a.place[3] + side, bmax[1] = a.place[7] + side, bmax[2] = a.place[11] + fmaxf(150.0f, reach) + grow;
+				};
+				auto inView = [&]() {
+					return boxVisible(fr, bmin, bmax) && dist2 <= maxDist * maxDist && !(hills && horizonHides(bmin, bmax));
+				};
+				// (offscreenposes, #35: bones behind their clock, a quarter of a second at most. Near the view, a box grown
+				// well past what a body moves in that time and no hill test, they are brought up to the clock before the
+				// test: none is left out, nor drawn, on an older pose)
+				if (a.bonesBehind)
+				{
+					const float kGrow = 256.0f;
+					boxOf(kGrow);
+					if (boxVisible(fr, bmin, bmax) && dist2 <= (maxDist + kGrow) * (maxDist + kGrow)
+						&& actorBonesCatchUp(l->actors, a, w.frame))
+						g_offscreenCounts.beforeView++;
+				}
+				boxOf(0.0f);
+				if (!inView())
+				{
+					// (and once a second each, the check that the grown box was enough: its bones brought up anyway, it
+					// would have been drawn. None are expected; it is drawn then)
+					if (!a.bonesBehind || (u32)sysTimeMs() - a.hideCheckMs < 1000)
+						continue;
+					a.hideCheckMs = (u32)sysTimeMs();
+					actorBonesCatchUp(l->actors, a, w.frame);
+					g_offscreenCounts.checked++;
+					boxOf(0.0f);
+					if (!inView())
+						continue;
+					g_offscreenCounts.wronglyHidden++;
+				}
+				if (actorBonesCatchUp(l->actors, a, w.frame))
+					g_offscreenCounts.afterView++;      // (none expected: brought up before the test)
+				// (#35's counts only: one drawn that wasn't the frame before, its bones' age)
+				if (a.drawnFrame + 1 < w.frame)
+				{
+					g_viewEntries.came++;
+					if (!a.bonesFrame)
+						g_viewEntries.unposed++;     // (posed when it was made, not yet by the world's update)
+					else
+					{
+						const unsigned ms = (unsigned)((u32)sysTimeMs() - a.bonesMs);
+						g_viewEntries.notThisFrame += a.bonesFrame != w.frame;
+						g_viewEntries.ageMs += ms;
+						g_viewEntries.maxMs = std::max(g_viewEntries.maxMs, ms);
+					}
+				}
+				a.drawnFrame = w.frame;           // (#34's pose counts only)
 				// Re-skinned for each new pose: World::update poses those with skins on the re-skin cadence (often up close,
 				// less often the smaller they are on screen). A pose held for a side-by-side shot (the test driver's POSE)
 				// every time: the native build draws only the frames it saves
@@ -1566,6 +1685,11 @@ int rendererDrawWorldBlended(bool secondEye)
 void rendererOwnLight(bool on)
 {
 	setTint(on ? kNoTint : worldTint());
+}
+
+void rendererMeshAlpha(float a)
+{
+	g_gpu.meshAlpha = a;
 }
 
 void rendererDrawMesh(const ActorMesh& m, const C3D_Mtx* model, C3D_Tex* tex)

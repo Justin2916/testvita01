@@ -133,12 +133,14 @@ void Session::updateDetection(float dt)
 			avoidedNotice = true;
 	});
 	hidden = sneaking && !detected;
-	sneakSkillTimer += 0.25f;
-	if (sneakSkillTimer >= w.game.gmstf("fsneakusedelay", 1.0f))
+	// (OpenMW 0.53's #9384, Actors::updateSneaking: sneaking time builds up with nobody in range as well, and is lost on
+	// being noticed or standing up; each fSneakUseDelay of it trains Sneak while someone in range hasn't noticed)
+	const float useDelay = w.game.gmstf("fsneakusedelay", 1.0f);
+	sneakSkillTimer = !sneaking || detected ? 0.0f : sneakSkillTimer + 0.25f;
+	if (avoidedNotice && sneakSkillTimer > useDelay)
 	{
-		sneakSkillTimer = 0.0f;
-		if (sneaking && avoidedNotice && !detected)
-			useSkill(SKILL_SNEAK, 0);
+		sneakSkillTimer -= useDelay;
+		useSkill(SKILL_SNEAK, 0);
 	}
 }
 

@@ -23,6 +23,7 @@ struct ParsedRefs
 	std::deque<Ref> refs;
 	std::vector<PathPoint> points;
 	std::vector<std::pair<int, int>> edges;
+	u64 readTicks = 0, parseTicks = 0;   // (#36) the card's part of parseRefs (the file opened, read and unpacked) and the text's
 };
 
 static const int kMonthDays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
@@ -62,7 +63,7 @@ static inline std::string cellFileName(const std::string& cellName)
 // 3DS profile crash on arriving at the Skaal Village, the foe fighting a follower when its cell was let go)
 static inline void freeRefSlots(World& w, int first, int n)
 {
-	w.refsChanged();
+	w.refsFreed(n);
 	if (w.playerHitAttempt >= first && w.playerHitAttempt < first + n)
 		w.playerHitAttempt = -1;
 	freeSlots(w.freeRefs, first, n);

@@ -709,6 +709,15 @@ void Session::applyEffectToActor(int ri, const SpellEffect& e, bool byPlayer, fl
 		timed(fmaxf(1.0f, dur));
 		break;
 	case EFF_SOULTRAP:
+		// A person, or a creature with no soul, is no target: the player is told so and it doesn't stay on them (OpenMW
+		// 0.53's #4973 and #9435, checkEffectTarget: "Invalid target", as Morrowind). Struck by a harmful spell all the
+		// same: OpenMW's onHit comes before that check (below)
+		if (!def.creature || def.soul <= 0)
+		{
+			if (byPlayer)
+				notify(w.game.gmst("smagicinvalidtarget", "Invalid target."));
+			break;
+		}
 		r.soulTrapUntil = w.time + fmaxf(1.0f, dur);
 		break;
 	default:

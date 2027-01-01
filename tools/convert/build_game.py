@@ -216,10 +216,11 @@ def npc_info(rec, db):
     # NPC_: 0x2 essential, 0x4 respawns; CREA: 0x2 respawns, 0x80 essential
     info["respawn"] = 1 if flags & (0x2 if rec.tag == "CREA" else 0x4) else 0
     info["essential"] = 1 if flags & (0x80 if rec.tag == "CREA" else 0x2) else 0
-    if rec.tag == "CREA" and flags & 0x31:
+    if rec.tag == "CREA":
         # 0x10 swims, 0x20 flies: not dropped to the floor; 0x40 walks; 0x1 biped (steps aside in a fight: OpenMW's
-        # isBipedal)
-        info["afloat"] = flags & 0x71
+        # isBipedal). (#37: for every creature, 0x80 saying so: up to #36 only one that swims, flies or is a biped had
+        # it, and the water's rule read a kagouti as one that doesn't walk. The game: mwmechanics/canfight.hpp)
+        info["afloat"] = (flags & 0x71) | 0x80
     if (flags >> 10) & 3:
         info["blood"] = (flags >> 10) & 3            # 1 skeleton (white), 2 metal (gold sparks); 0 red
     if rec.tag == "CREA":

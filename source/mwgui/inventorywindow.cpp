@@ -6,6 +6,10 @@
 #include "mwgui/windowmanagerimp.hpp"
 #include "mwbase/session.hpp"
 #include "mwphysics/physicssystem.hpp"
+#include "mwinput/bindings.hpp"
+#include "components/debug/debuglog.hpp"
+
+namespace B = Brand;
 
 // How a quick key is set from Inventory / Magic: the D-pad moves the selection there, so a button is held with it. Y,
 // which an Old 3DS has (no ZL there); ZL still does it on a New 3DS (Session::assignQuickKey)
@@ -300,8 +304,61 @@ void Session::cycleWeapon(int dir)
 	}
 }
 
+// Where an item would stand: where the crosshair meets something within reach, if a face there is flat enough to stand
+// it on (OpenMW's placeObject / canPlaceObject: a ray from the camera, a face no steeper than 30 degrees): a table, a
+// shelf, the floor. False: nothing there, or a wall
+bool Session::placeSpotAhead(float reach, float out[3], float* wallYaw)
+{
+	if (wallYaw)
+		*wallYaw = NAN;
+	float eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
+	float cp = cosf(w.player.pitch);
+	float end[3] = { eye[0] + sinf(w.player.yaw) * cp * reach, eye[1] + cosf(w.player.yaw) * cp * reach,
+		eye[2] + sinf(w.player.pitch) * reach };
+	float best = 2.0f, normal[3] = { 0.0f, 0.0f, 1.0f };
+	for (LoadedCell* l : w.loaded)
+	{
+		float t, n[3];
+		if (collisionRaycast(l->cell.collision, eye, end, &t, n) && t < best)
+		{
+			best = t;
+			memcpy(normal, n, sizeof(normal));
+		}
+	}
+	if (best > 1.0f)
+		return false;
+	float hit[3] = { eye[0] + (end[0] - eye[0]) * best, eye[1] + (end[1] - eye[1]) * best, eye[2] + (end[2] - eye[2]) * best };
+	// a flat face there: its top within a few units of the hit, found looking down (30 degrees at most); a wall struck
+	// from the side has none so near
+	float top = -1e9f;
+	for (LoadedCell* l : w.loaded)
+	{
+		float z;
+		if (collisionFloor(l->cell.collision, hit[0], hit[1], hit[2] + 4.0f, hit[2] - 8.0f, &z, 30.0f, 30.0f) && z > top)
+			top = z;
+	}
+	if (top <= -1e9f)
+	{
+		// a wall (steeper than 70 degrees) for Place: the item lies flat on it, a unit out from it
+		if (!wallYaw || fabsf(normal[2]) > 0.34f)
+			return false;
+		const float flat = sqrtf(normal[0] * normal[0] + normal[1] * normal[1]);
+		if (flat < 0.01f)
+			return false;
+		*wallYaw = atan2f(normal[0], normal[1]);
+		out[0] = hit[0] + normal[0] / flat;
+		out[1] = hit[1] + normal[1] / flat;
+		out[2] = hit[2];
+		return true;
+	}
+	out[0] = hit[0];
+	out[1] = hit[1];
+	out[2] = top;
+	return true;
+}
+
 // The inventory's Drop: that many of the stack go into the world (they can be picked up again)
-void Session::dropFromInventory(int sel, int count)
+void Session::dropFromInventory(int sel, int count, const float* at, float yaw, float tilt, float spin)
 {
 	if (sel < 0 || sel >= (int)w.inventory.size() || count <= 0)
 		return;
@@ -323,40 +380,162 @@ void Session::dropFromInventory(int sel, int count)
 	if ((w.inventory[sel].count -= n) <= 0)
 		w.inventory.erase(w.inventory.begin() + sel);
 	w.itemLeft(it.id);
-	// Where the crosshair points, when that is a surface within 200 units flat enough to stand it on (OpenMW's
-	// placeObject / canPlaceObject: a ray from the camera, a face no steeper than 30 degrees): a table, a shelf, the
-	// floor. Else at the player's feet (OpenMW's dropObjectOnGround)
-	float eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
-	float cp = cosf(w.player.pitch);
-	float end[3] = { eye[0] + sinf(w.player.yaw) * cp * 200.0f, eye[1] + cosf(w.player.yaw) * cp * 200.0f,
-		eye[2] + sinf(w.player.pitch) * 200.0f };
-	float best = 2.0f;
-	for (LoadedCell* l : w.loaded)
-	{
-		float t;
-		if (collisionRaycast(l->cell.collision, eye, end, &t) && t < best)
-			best = t;
-	}
-	if (best <= 1.0f)
-	{
-		float hit[3] = { eye[0] + (end[0] - eye[0]) * best, eye[1] + (end[1] - eye[1]) * best, eye[2] + (end[2] - eye[2]) * best };
-		// a flat face there: its top within a few units of the hit, found looking down (30 degrees at most); a wall
-		// struck from the side has none so near
-		float top = -1e9f;
-		for (LoadedCell* l : w.loaded)
-		{
-			float z;
-			if (collisionFloor(l->cell.collision, hit[0], hit[1], hit[2] + 4.0f, hit[2] - 8.0f, &z, 30.0f, 30.0f) && z > top)
-				top = z;
-		}
-		if (top > -1e9f)
-		{
-			hit[2] = top;
-			w.dropItem(it, hit, w.player.yaw);
-			playSound(-1, "Item Misc Down");
-			return;
-		}
-	}
-	w.dropItemAt(it, w.player.feet, w.player.yaw, 50.0f);
+	float spot[3];
+	if (at)
+		w.dropItem(it, at, yaw, -1, tilt, spin);
+	else if (placeSpotAhead(200.0f, spot))
+		w.dropItem(it, spot, w.player.yaw);
+	else
+		w.dropItemAt(it, w.player.feet, w.player.yaw, 50.0f);       // (OpenMW's dropObjectOnGround)
 	playSound(-1, "Item Misc Down");
+}
+
+// ---- Place
+
+static const float kPlaceReach = 220.0f;          // (a little past what Cross reaches: a table across from you)
+static const float kPlaceHold = 0.35f;            // Square or Cross held this long: Place, not Drop / just Take
+static const float kPlaceStep = 0.2617994f;       // 15 degrees
+static const float kPlaceTurnSpeed = 2.0f;        // turned freely: radians a second
+
+// The stack in the inventory the item placed comes from: the same thing in the same state, one not worn first
+static int placeSource(const World& w, const InventoryItem& item)
+{
+	int found = -1;
+	for (size_t i = 0; i < w.inventory.size(); i++)
+	{
+		const InventoryItem& it = w.inventory[i];
+		if (it.id != item.id || it.soul != item.soul || it.condition != item.condition || it.charge != item.charge)
+			continue;
+		if (!it.equipped)
+			return (int)i;
+		if (found < 0)
+			found = (int)i;
+	}
+	return found;
+}
+
+void Session::placeStart(const InventoryItem& item, int count)
+{
+	if (isBoundItem(item.id))
+	{
+		notify(w.game.gmst("sbarterdialog12", "You cannot drop summoned items!"));
+		return;
+	}
+	placing = true;
+	placeItem = item;
+	placeItem.count = std::max(1, count);
+	placeItem.equipped = false;
+	// (on the ground the way the player looks; on a wall a half turn about its face stands it the right way up)
+	placeYaw = placeSnap ? roundf(w.player.yaw / kPlaceStep) * kPlaceStep : w.player.yaw;
+	placeOk = placeWall = false;
+	placeSpin = 3.14159265f;
+	logf("place: %d x %s", placeItem.count, placeItem.id.c_str());
+}
+
+// Taken from the world with Cross: kept in mind while Cross stays down, to be placed (World::pickUp has it then)
+void Session::grabAfterPickUp(int ref)
+{
+	const Ref& r = w.refs[ref];
+	grabId.clear();
+	grabHeld = -1.0f;
+	if (r.idLower.rfind("gold_", 0) == 0 || !(uiIn().held & padKey(buttonFor(ACT_ACTIVATE))))
+		return;
+	grabId = r.idLower;
+	grabCount = r.count > 0 ? r.count : 1;
+	grabHeld = 0.0f;
+}
+
+// A frame of Place: true while it holds the buttons (the caller keeps only walking and looking)
+bool Session::updatePlacing(bool menu, float dt)
+{
+	const UiInput& in = uiIn();
+	// Cross still down on what was just taken: past the hold, it is in the hands to place
+	if (grabHeld >= 0.0f)
+	{
+		const u32 activate = padKey(buttonFor(ACT_ACTIVATE));
+		if (menu || !(in.held & activate) || placing)
+			grabHeld = -1.0f;
+		else if ((grabHeld += dt) >= kPlaceHold)
+		{
+			grabHeld = -1.0f;
+			for (const InventoryItem& it : w.inventory)
+				if (lower(it.id) == grabId)
+				{
+					placeStart(it, std::min(grabCount, it.count));
+					break;
+				}
+			uiConsume(activate);
+		}
+	}
+	if (!placing)
+		return false;
+	if (menu)
+		return false;                          // (the pause menu over it: Place goes on after)
+	const int from = placeSource(w, placeItem);
+	if (from < 0 || playerDead)
+	{
+		placing = false;
+		return false;
+	}
+	float wallYaw;
+	placeOk = placeSpotAhead(kPlaceReach, placePos, &wallYaw);
+	placeWall = placeOk && !std::isnan(wallYaw);
+	if (placeWall)
+		placeWallYaw = wallYaw;
+	float& turn = placeWall ? placeSpin : placeYaw;     // (on a wall L / R turn it there, about the wall's face)
+	// turning: a step a press while snapping, else smoothly while held (L / R, or the D-pad left / right)
+	const u32 left = KEY_L | KEY_DLEFT, right = KEY_R | KEY_DRIGHT;
+	if (placeSnap)
+	{
+		if (in.down & left) turn -= kPlaceStep;
+		if (in.down & right) turn += kPlaceStep;
+	}
+	else
+	{
+		if (in.held & left) turn -= kPlaceTurnSpeed * dt;
+		if (in.held & right) turn += kPlaceTurnSpeed * dt;
+	}
+	if (in.down & KEY_X)
+	{
+		placeSnap = !placeSnap;
+		if (placeSnap)
+		{
+			placeYaw = roundf(placeYaw / kPlaceStep) * kPlaceStep;
+			placeSpin = roundf(placeSpin / kPlaceStep) * kPlaceStep;
+		}
+		playSound(-1, "Menu Click");
+	}
+	// Cross: set it down (all of what was taken together, else one); Square: one, and the next in the hands
+	const bool all = (in.down & KEY_A) != 0, one = (in.down & KEY_Y) != 0;
+	if ((all || one) && !placeOk)
+		notify("There is nowhere to set it down there.");
+	else if (all || one)
+	{
+		const int n = one ? 1 : std::min(placeItem.count, w.inventory[from].count);
+		dropFromInventory(from, n, placePos, placeWall ? placeWallYaw : placeYaw, placeWall ? kPlaceTilt : 0.0f, placeSpin);
+		placeItem.count = std::max(1, placeItem.count - n);
+		placing = one && placeSource(w, placeItem) >= 0;
+	}
+	else if (in.down & KEY_B)
+	{
+		placing = false;
+		playSound(-1, "Menu Click");
+	}
+	uiConsume(KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT | KEY_DUP | KEY_DDOWN);
+	return true;
+}
+
+void Session::drawPlacingHints()
+{
+	if (!placing || menuOpen())
+		return;
+	const int from = placeSource(w, placeItem);
+	const Object* o = w.game.object(placeItem.id);
+	std::string what = o ? o->name.str() : placeItem.id;
+	if (placeItem.count > 1)
+		what += " (" + std::to_string(placeItem.count) + ")";
+	B::text(B::kW / 2, 360, 0.8f, B::kBone, !placeOk ? what + ": nowhere to set it there" : placeWall ? what + ", against the wall" : what, 0);
+	const bool more = from >= 0 && w.inventory[from].count > 1;
+	B::hints({ { B::CROSS, placeItem.count > 1 ? "Set them down" : "Set down" }, { B::SQUARE, more ? "Set one down, keep going" : "" },
+		{ B::TRIANGLE, placeSnap ? "Turn freely" : "Turn in steps" }, { B::CIRCLE, "Cancel" } }, "L / R: turn");
 }

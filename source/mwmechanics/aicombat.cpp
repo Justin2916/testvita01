@@ -1,10 +1,16 @@
 // AI combat: an NPC or creature fighting (moves, ranged attacks, fleeing)
+#include "components/debug/measure.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <sys/stat.h>
+#include <unordered_map>
 
 #include "components/debug/debuglog.hpp"
+#include "platform/sys.hpp"
+#include "mwmechanics/canfight.hpp"
 #include "mwbase/session.hpp"
 #include "mwmechanics/combathelpers.hpp"
 
@@ -97,6 +103,161 @@ bool Session::combatMove(int ri, Cell& cell, float dist, float facing, bool rang
 	return true;
 }
 
+// (#37) The blow log, a measurement only: each melee blow an enemy aims at the player, how it ended (landed, the dice missed,
+// out of reach, too high or low, not facing the player) and the time since that enemy's last; every 10 s of play
+// with blows a summary line ("combat: enemy blows ..."), and a line for each ("combat: blow ...": #37 with
+// ux0:data/vitawind/blowlog present, always from #38). For the comparison with OpenMW's timing; nothing here changes what
+// happens
+static void blowNote(World& w, int ri, const Object* wpn, int how, float dist, float reach, float dz, float level, float chance)
+{
+	static int s_each = -1;
+	static int s_count[5] = {};
+	static float s_cycleSum = 0.0f, s_since = -1.0f;
+	static int s_cycles = 0;
+	static std::unordered_map<int, float> s_last;
+	static const char* const kHow[5] = { "landed", "the dice missed", "out of reach", "too high or low", "not facing" };
+	if (g_measureQuiet)
+		return;
+	MeasureScope cost(MEASURE_BLOWS);
+	if (s_each < 0)
+		s_each = 1;
+	const Ref& r = w.refs[ri];
+	auto it = s_last.find(ri);
+	const float since = it != s_last.end() && w.time > it->second && w.time - it->second < 30.0f ? w.time - it->second : -1.0f;
+	s_last[ri] = w.time;
+	s_count[how]++;
+	if (since > 0.0f)
+		s_cycleSum += since, s_cycles++;
+	if (s_each)
+		logf("combat: blow %s (%s, speed %.2f): %s; %.0f apart (reach %.0f), %.0f above (within %.0f)%s%s", r.id.c_str(),
+			wpn ? wpn->id.c_str() : "no weapon", wpn ? wpn->speed : 1.0f, kHow[how], dist, reach, dz, level,
+			chance >= 0.0f ? (", chance " + std::to_string((int)chance) + "%").c_str() : "",
+			since > 0.0f ? (", " + std::to_string((int)(since * 1000.0f)) + " ms after its last").c_str() : "");
+	if (s_since < 0.0f || w.time < s_since)
+		s_since = w.time;
+	if (w.time - s_since >= 10.0f)
+	{
+		int n = 0;
+		for (int c : s_count)
+			n += c;
+		logf("combat: enemy blows in %.0f s: %d (landed %d, the dice missed %d, out of reach %d, too high or low %d, not "
+			"facing %d); one enemy's blows %.2f s apart on average", w.time - s_since, n, s_count[0], s_count[1], s_count[2],
+			s_count[3], s_count[4], s_cycles ? s_cycleSum / s_cycles : 0.0f);
+		memset(s_count, 0, sizeof(s_count));
+		s_cycleSum = 0.0f, s_cycles = 0, s_since = w.time;
+		if (s_last.size() > 256)
+			s_last.clear();
+	}
+}
+
+// (#40: a part of a fight's time, timed while it lasts in the frames the AI's parts are timed: combatPartTicks)
+struct CombatPartTimer
+{
+	u64* into;
+	u64 from;
+	CombatPartTimer(bool on, u64& ticks) : into(on ? &ticks : nullptr), from(on ? sysTick() : 0) {}
+	CombatPartTimer(const CombatPartTimer&) = delete;           // (made in place: counted once)
+	~CombatPartTimer()
+	{
+		if (into)
+			*into += sysTick() - from;
+	}
+};
+
+// (#40) A blow just begun: its timing. OpenMW plays an NPC's or a creature's attack at the speed of the weapon it holds
+// out (CharacterController's weapSpeed, the follow-through too: a dagger's 2.5 swings two and a half times as fast as a
+// 1.0 longsword, a 0.9 war axe a little slower; fists and a creature's own attacks 1). It played at 1 whatever the
+// weapon. windup and length come in as the group's at 1 and leave at that speed. The pause before the next blow is
+// OpenMW's attack cooldown: fCombatDelayNPC (fCombatDelayCreature) + 0.01 x a roll of 0..99, at most that + 0.9, set
+// when a blow starts and counted down by the AI's reaction time (0.25 s), a reaction at a time once the blow is over;
+// the next blow starts at the reaction after it runs out. Ours has no reaction ticks: the blow ends at a random point
+// between two. It was the blow's length + 0.4 + up to 0.8 / the speed (about the same, 0.8 s on average, at speed 1,
+// but the weapon's speed went into the pause, not the swing). Returns the time to the next blow (Ref::attackTimer)
+float Session::blowTiming(int ri, Actor* a, const Object* wpn, float& windup, float& length)
+{
+	// (a weapon with no speed in its record: 1. OpenMW's would stand still: none in the game's own data)
+	const float speed = wpn && wpn->recType == REC_WEAP && wpn->speed > 0.0f ? wpn->speed : 1.0f;
+	if (a)
+		a->playRate = speed;
+	windup /= speed;
+	length /= speed;
+	const bool creature = w.refs[ri].actor >= 0 && w.game.actors[w.refs[ri].actor].creature;
+	const float base = w.game.gmstf(creature ? "fcombatdelaycreature" : "fcombatdelaynpc", 0.1f);
+	const float roll = (float)(rand() % 100);
+	int reactions = 0;
+	for (float cooldown = fminf(base + 0.01f * roll, base + 0.9f); cooldown > 0.0f; cooldown -= kAiReactionTime)
+		reactions++;                   // (as OpenMW counts it down, a float at a time)
+	return length + ((float)reactions + frand()) * kAiReactionTime;
+}
+
+// (#41, #7) A blow just begun, its group playing from its start: OpenMW's AI wind-up. AiCombat rolls the blow's strength
+// as it starts (0..1) and holds the attack while the wind-up, how far the group has got from its "min attack" mark to its
+// "max attack" mark, is short of it (AiCombatStorage::updateAttack). Let go, the character controller plays on from the
+// "max attack" mark toward the hit, a weaker blow skipping that share (1 - strength) of the way to the "min hit" mark,
+// and the blow's strength is the wind-up it was let go at (CharacterController::prepareHit). So a harder blow is held
+// longer and lands later; ours landed every blow after the same wind-up. The marks come with the group as its "W" group
+// (tools/convert/actors.py: start = min attack, loop start = max attack, loop stop = min hit, stop = hit). Without them
+// (a creature's own attacks, which OpenMW plays through; data converted before #41) there is no wind-up and OpenMW's
+// strength, rolled as the blow lands, is 0.1 + a roll, at most 1. A blow that misses, or meets nobody, follows through
+// as the weakest (OpenMW's prepareHit: strength 0 when evaluateHit fails). windup, length: the group's at speed 1, to the hit and to its end, both
+// shortened by the skip; releaseIn: the time to the letting go at speed 1 (-1: none). (OpenMW lets go on the first frame
+// the wind-up reaches the strength: a frame later at most)
+void Session::blowWindup(int ri, const ActorSet& set, const Actor& a, float& windup, float& length, float& releaseIn)
+{
+	Ref& r = w.refs[ri];
+	r.releaseAt = -1.0f;
+	r.releaseGroup = -1;
+	releaseIn = -1.0f;
+	const Skeleton& sk = actorSkeleton(set, a.skeleton);
+	int k = -1;
+	if (a.group >= 0 && a.group < (int)sk.groups.size())
+	{
+		char name[24];
+		snprintf(name, sizeof(name), "%.15sW", sk.groups[a.group].name);
+		k = actorFindGroup(sk, name);
+	}
+	const AnimGroup* g = k >= 0 ? &sk.groups[a.group] : nullptr;
+	const AnimGroup* m = k >= 0 ? &sk.groups[k] : nullptr;
+	r.blowStrength = -1.0f;            // (none: blowStrengthNow rolls it as the blow lands, as OpenMW's prepareHit)
+	if (!m || !(m->start < m->loopStart && m->loopStart <= m->stop && m->start >= g->start && m->stop <= g->stop))
+		return;
+	const float minAttack = m->start, maxAttack = m->loopStart, minHit = m->loopStop, hit = m->stop;
+	const float strength = frand();
+	const float hold = minAttack + strength * (maxAttack - minAttack);
+	const float span = maxAttack <= minHit && minHit < hit ? minHit - maxAttack : hit - maxAttack;
+	const float from = maxAttack + (1.0f - strength) * span;
+	r.blowStrength = strength;
+	r.releaseTo = from;
+	r.releaseGroup = a.group;
+	releaseIn = hold - g->start;
+	windup = releaseIn + (hit - from);
+	length -= from - hold;
+}
+
+// (#41, #7) The held wind-up let go now: its group on from where the strength says (blowWindup)
+void Session::blowRelease(int ri)
+{
+	Ref& r = w.refs[ri];
+	if (r.hitAt < 0.0f)
+		r.releaseAt = -1.0f;           // (the blow called off: fleeing, a spell)
+	if (r.releaseAt < 0.0f || w.time < r.releaseAt)
+		return;
+	r.releaseAt = -1.0f;
+	Actor* a = w.actorOf(ri);
+	if (a && a->group == r.releaseGroup && a->mode == ANIM_ONCE && a->time < r.releaseTo)
+		a->time = r.releaseTo;
+}
+
+// (#41, #7) The strength of the blow landing now: the one its wind-up was let go at, or (none drawn) OpenMW's for a blow
+// with no wind-up, 0.1 + a roll, at most 1
+float Session::blowStrengthNow(int ri)
+{
+	Ref& r = w.refs[ri];
+	const float s = r.blowStrength >= 0.0f ? r.blowStrength : fminf(1.0f, 0.1f + frand());
+	r.blowStrength = -1.0f;
+	return s;
+}
+
 void Session::npcCombat(int ri, float dt)
 {
 	Ref& r = w.refs[ri];
@@ -104,10 +265,31 @@ void Session::npcCombat(int ri, float dt)
 	const Object* wpn = w.game.object(r.weapon);
 	float dx = w.player.feet[0] - r.pos[0], dy = w.player.feet[1] - r.pos[1];
 	float dist = sqrtf(dx * dx + dy * dy);
-	if (dist > kHostileGiveUp || playerDead || !waterCreatureCanFight(w, ri))
+	auto timed = [&](int part) { return CombatPartTimer(combatTimed, combatPartTicks[part]); };
+	auto sight = [&](const float* from, const float* to) {
+		CombatPartTimer t = timed(CPART_SIGHT);
+		return w.lineOfSight(from, to);
+	};
+	// (#36) A creature that can't fight the player where the player is (in the water, out of its reach: mwmechanics/
+	// canfight.hpp): it backs off if it or the player has swung at the other in this fight, else gives it up (OpenMW's
+	// AiCombat::attack: hitAttemptMatchesTarget either way, ActionFlee)
+	bool canFight;
 	{
+		CombatPartTimer t = timed(CPART_CANFIGHT);
+		canFight = creatureCanFight(w, ri);
+	}
+	// (#37: not one that only swims: it gives up, as before #36. Backing off, its flee ran it up out of the water and
+	// onto the shore: nothing here keeps a fish in the water but its own way of moving)
+	const bool onlySwims = def.creature && creatureMovesOnlyBy(creatureMoveFlags(def.afloat), 0x10u);
+	const bool backOff = !canFight && !onlySwims && (r.swungAtPlayer || w.playerHitAttempt == ri);
+	if (dist > kHostileGiveUp || playerDead || (!canFight && !backOff))
+	{
+		if (!canFight && !playerDead && dist <= kHostileGiveUp)
+			logf("combat: %s gives up: it can't fight the player there (in the water, on it, or levitating out of its "
+				"reach), and neither has swung at the other", r.id.c_str());
 		r.ai = AI_IDLE;
 		r.fleeing = false;
+		r.swungAtPlayer = false;
 		if (Actor* a = w.actorOf(ri))
 			a->showWeapon = false;
 		return;
@@ -126,7 +308,7 @@ void Session::npcCombat(int ri, float dt)
 	// OpenMW's vanillaRateFlee: Flee 100 and up always flees; else (1 - health share) x fAIFleeHealthMult + Flee x
 	// fAIFleeFleeMult, plus the distance bias (iFightDistanceBase - fFightDistanceMultiplier x distance) when not 0;
 	// it flees at 100 or more (the action choice is made again every second or so)
-	const float fleeRating = fleeRatingOf(ri, dist);
+	const float fleeRating = backOff ? 100.0f : fleeRatingOf(ri, dist);
 	if (!r.fleeing && fleeRating >= 100.0f)
 	{
 		r.fleeing = true;
@@ -135,7 +317,8 @@ void Session::npcCombat(int ri, float dt)
 		npcSayTopic(ri, "Flee");
 		r.hitAt = -1.0f;
 		r.castSpell = -1;
-		logf("combat: %s flees", r.id.c_str());
+		logf("combat: %s flees%s", r.id.c_str(),
+			backOff ? " (it can't fight the player there: in the water, on it, or levitating out of its reach)" : "");
 	}
 	if (r.fleeing)
 	{
@@ -151,6 +334,7 @@ void Session::npcCombat(int ri, float dt)
 	}
 	if (r.fleeing)
 	{
+		CombatPartTimer fleeTime = timed(CPART_FLEE);
 		// OpenMW's AiCombat::updateFleeing: it stands until the foe, in sight, comes within the reach of the foe's
 		// weapon (any distance for a bow or a throwing weapon), then runs to a path grid point picked at random among
 		// those its nearest one leads to in that cell (none: away from the foe for 1 s), and stands again there or
@@ -263,7 +447,7 @@ void Session::npcCombat(int ri, float dt)
 	if (!attacking && r.castTimer <= 0.0f && (!def.combatSpells.empty() || !def.spells.empty()))   // (a summon among its spells)
 	{
 		r.castTimer = 3.0f + frand() * 3.0f;
-		if (w.lineOfSight(eyeA, eyeB))
+		if (sight(eyeA, eyeB))
 			npcCastSpell(ri);
 		attacking = r.hitAt >= 0.0f;
 	}
@@ -272,7 +456,7 @@ void Session::npcCombat(int ri, float dt)
 	bool see = true;
 	// (OpenMW's getHitContact wants line of sight for a blow too: none through a gate or a wall)
 	if (!attacking && (ranged || dist <= keep))
-		see = w.lineOfSight(eyeA, eyeB);
+		see = sight(eyeA, eyeB);
 	// in reach only on about the same level (a player on the platform above can't be struck from below:
 	// that's a chase, which stands still when it gets nowhere, not an idle that flips back each frame)
 	// (one that flies or swims is in reach only within its reach up or down too, as OpenMW measures it to the target's
@@ -288,7 +472,10 @@ void Session::npcCombat(int ri, float dt)
 		r.backingUp = false;
 		r.approach = true;                 // (out of range: the next time in range it walks on to 64 again)
 		float was[2] = { r.pos[0], r.pos[1] };
-		npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+		{
+			CombatPartTimer t = timed(CPART_CHASE);
+			npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+		}
 		float moved = hypotf(r.pos[0] - was[0], r.pos[1] - was[1]);
 		// progress: how far it really got each second (sliding to and fro against a door or a wall, or the
 		// player walking up to it, doesn't count)
@@ -342,7 +529,10 @@ void Session::npcCombat(int ri, float dt)
 		{
 			r.sideStep = 0;
 			r.backingUp = false;
-			npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+			{
+				CombatPartTimer t = timed(CPART_CHASE);
+				npcMoveTo(ri, w.player.feet, actorRunSpeed(ri), dt, false);
+			}
 			// (mid-blow: the legs run under the swing)
 			if (attacking && a && a->mode == ANIM_ONCE)
 			{
@@ -354,7 +544,8 @@ void Session::npcCombat(int ri, float dt)
 				&& !actorPlay(*set, *a, stanceGroup(*set, *a, "RunForward", wpn).c_str(), ANIM_LOOP))
 				actorPlay(*set, *a, "WalkForward", ANIM_LOOP);
 		}
-		else if (!combatMove(ri, *cell, dist, diff, ranged, playerWeapon(), dt) && a && (a->mode == ANIM_LOOP || a->mode == ANIM_IDLE))
+		else if (![&] { CombatPartTimer t = timed(CPART_MOVES); return combatMove(ri, *cell, dist, diff, ranged, playerWeapon(), dt); }()
+			&& a && (a->mode == ANIM_LOOP || a->mode == ANIM_IDLE))
 		{
 			// ready to strike: the weapon's stance (its idles otherwise, left to run on)
 			std::string idle = stanceGroup(*set, *a, "Idle", wpn);
@@ -371,18 +562,29 @@ void Session::npcCombat(int ri, float dt)
 				a->showWeapon = wpn != nullptr;
 			if (!def.creature && rand() % 100 < (int)w.game.gmstf("ivoiceattackodds", 10.0f))
 				npcSayTopic(ri, "Attack");
-			if (a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE))
+			const bool played = a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE);
+			float releaseIn = -1.0f;
+			if (played)
 			{
 				const AnimGroup& g = actorSkeleton(*set, a->skeleton).groups[a->group];
 				windup = g.loopStart - g.start;
 				length = g.stop - g.start;
 			}
+			// (#41, #7: the wind-up held by the blow's strength, OpenMW's; a bow, a crossbow, a throw as before)
+			if (played && !ranged)
+				blowWindup(ri, *set, *a, windup, length, releaseIn);
+			else
+				r.blowStrength = -1.0f;
+			r.attackTimer = blowTiming(ri, played ? a : nullptr, wpn, windup, length);
 			r.hitAt = w.time + windup;
+			if (releaseIn >= 0.0f)
+				r.releaseAt = w.time + releaseIn / a->playRate;
+			r.swungAtPlayer = true;
 			r.shooting = ranged;
 			r.castSpell = -1;
-			r.attackTimer = length + 0.4f + frand() * 0.8f / fmaxf(0.5f, wpn ? wpn->speed : 1.0f);
 		}
 	}
+	blowRelease(ri);
 	if (r.hitAt >= 0.0f && w.time >= r.hitAt)
 	{
 		r.hitAt = -1.0f;
@@ -467,10 +669,24 @@ void Session::npcCombat(int ri, float dt)
 		}
 		// (OpenMW's getHitContact: within the reach of the edges, the height apart under the reach, inside the hit cone.
 		// It was 40 past the reach and 57 degrees round)
-		else if (dist < reach && fabsf(w.player.feet[2] - r.pos[2]) < meleeAt && fabsf(angleDiff(want, r.rot[2])) < hitAngle(w))
-			npcStrike(ri);
-		else if (a)
-			attackFollowThrough(*set, *a, frand());      // a blow at nothing: a strength all the same
+		else
+		{
+			// (#37: the same test, its parts kept for the blow log)
+			const float dz = w.player.feet[2] - r.pos[2];
+			const bool inReach = dist < reach, level = inReach && fabsf(dz) < meleeAt;
+			const bool facing = level && fabsf(angleDiff(want, r.rot[2])) < hitAngle(w);
+			if (facing)
+				npcStrike(ri);
+			else if (a)
+			{
+				// (#41, #7) a blow at nothing: OpenMW's evaluateHit finds nobody, the strength 0, the weakest follow-
+				// through (it was a strength rolled 0..1; still rolled, and set aside, where it has no wind-up)
+				blowStrengthNow(ri);
+				attackFollowThrough(*set, *a, 0.0f);
+			}
+			blowNote(w, ri, wpn, facing ? (lastStrikeLanded ? 0 : 1) : !inReach ? 2 : !level ? 3 : 4, dist, reach, dz, meleeAt,
+				facing ? lastStrikeChance : -1.0f);
+		}
 	}
 	w.syncActor(ri);
 }

@@ -6,15 +6,20 @@
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
+#include <string>
+#include <unordered_map>
 
 #include "extern/cjson/cJSON.h"
 #include "components/debug/debuglog.hpp"
+#include "platform/sys.hpp"
 #include "components/files/zfile.hpp"
+#include "components/misc/jsonarena.hpp"
 #include "mwworld/containerstore.hpp"
 #include <strings.h>
 #include "mwworld/esmhelpers.hpp"
 #include "mwdialogue/dialoguemanagerimp.hpp"
 #include "mwscript/scriptstore.hpp"
+#include "mwmechanics/canfight.hpp"
 
 std::string lower(const std::string& s)
 {
@@ -255,11 +260,21 @@ static std::vector<SpellEffect> readEffects(const cJSON* list)
 // valid until the next call (or sectionDone).
 static cJSON* s_section = nullptr;
 static std::string s_dataDir;
+// (#42) While gameLoad runs, a section's parts are parsed into this (components/misc/jsonarena.hpp): all of a part's
+// nodes go at once when it is done with (sectionDone), as they went one free at a time before
+static JsonArena* s_arena = nullptr;
+
+static cJSON* parseSection(const char* text)
+{
+	return s_arena ? s_arena->parse(text) : cJSON_Parse(text);
+}
 
 static void sectionDone()
 {
 	cJSON_Delete(s_section);
 	s_section = nullptr;
+	if (s_arena)
+		s_arena->release();
 }
 
 // Reads game_<file>.json and returns its <name> member (nullptr: no such file)
@@ -271,7 +286,7 @@ static const cJSON* sectionFile(const std::string& file, const char* name)
 	char* text = zreadAll(path.c_str(), &size);
 	if (!text)
 		return nullptr;
-	s_section = cJSON_Parse(text);
+	s_section = parseSection(text);
 	free(text);
 	if (!s_section)
 	{
@@ -333,7 +348,7 @@ static const cJSON* section(const cJSON* root, const char* name)
 			char* t = zreadAll(part.c_str(), &size);
 			if (!t)
 				break;
-			cJSON* doc = cJSON_Parse(t);
+			cJSON* doc = parseSection(t);
 			free(t);
 			if (!doc)
 			{
@@ -359,7 +374,7 @@ static const cJSON* section(const cJSON* root, const char* name)
 		}
 		return all;
 	}
-	s_section = cJSON_Parse(text);
+	s_section = parseSection(text);
 	free(text);
 	if (!s_section)
 	{
@@ -448,6 +463,23 @@ static void parseUiTheme(const cJSON* ui, UiThemeDef& t)
 
 bool gameLoad(GameData& g, const char* path)
 {
+	// (#42) game.json's own nodes in one arena (they last the whole load), each section's in another (gone at each
+	// sectionDone); every block given back however this returns
+	struct Arenas
+	{
+		JsonArena sections, root;
+		Arenas()
+		{
+			jsonArenaBegin();
+			s_arena = &sections;
+		}
+		~Arenas()
+		{
+			sectionDone();
+			s_arena = nullptr;
+			logf("game: the data's JSON parsed in blocks (%u KB of them)", (unsigned)((sections.blockBytes() + root.blockBytes()) / 1024));
+		}
+	} arenas;
 	g_gameGeneration++;
 	s_dataDir = path;
 	size_t slash = s_dataDir.rfind('/');
@@ -460,7 +492,7 @@ bool gameLoad(GameData& g, const char* path)
 		return false;
 	}
 	logf("game: parsing %u KB, heap used %d KB", (unsigned)(size / 1024), mallinfo().uordblks / 1024);
-	cJSON* root = cJSON_Parse(text);
+	cJSON* root = arenas.root.parse(text);
 	free(text);
 	if (!root)
 	{
@@ -487,8 +519,10 @@ bool gameLoad(GameData& g, const char* path)
 		g.cells.push_back(c);
 	}
 	const cJSON* it;
-	// (as many as there are: grown by doubling it held half a megabyte of slack on an Old 3DS)
-	if (const cJSON* list = section(root, "actors"))
+	// (as many as there are: grown by doubling it held half a megabyte of slack on an Old 3DS. #42: counted only where
+	// the section is in game.json itself; in parts (game_actors_0.json ...) counting them read and parsed every part
+	// once more, 1.2 s of each load on the Vita: the slack is given back after instead)
+	if (const cJSON* list = cJSON_GetObjectItemCaseSensitive(root, "actors"))
 		g.actors.reserve(cJSON_GetArraySize(list));
 	forSection(root, "actors", [&](const cJSON* it) {
 		ActorDef a;
@@ -610,8 +644,9 @@ bool gameLoad(GameData& g, const char* path)
 			}
 			a.travel.push_back(d);
 		}
-		g.actors.push_back(a);
+		g.actors.push_back(std::move(a));
 	});
+	g.actors.shrink_to_fit();
 
 	forSection(root, "objects", [&](const cJSON* it) {
 		Object o;
@@ -652,7 +687,7 @@ bool gameLoad(GameData& g, const char* path)
 		const cJSON* item;
 		cJSON_ArrayForEach(item, arr(it, "items"))
 			o.items.emplace_back((int)cJSON_GetArrayItem(item, 0)->valuedouble, cJSON_GetArrayItem(item, 1)->valuestring);
-		g.objects[Atom(it->string)] = o;
+		g.objects[Atom(it->string)] = std::move(o);
 	});
 
 	// (each tree to the card as soon as it is built: mwscript/scriptstore.cpp)
@@ -1037,12 +1072,27 @@ bool gameLoad(GameData& g, const char* path)
 			l.entries.emplace_back(cJSON_GetArrayItem(e, 0)->valueint, cJSON_GetArrayItem(e, 1)->valuestring);
 	});
 	// Autocalc NPCs: the spells the engine picks for them (to cast in a fight, and to sell)
-	int autoNpcs = 0;
+	int autoNpcs = 0, autoWorked = 0;
+	const u64 autoAt = sysTimeMs();
+	// (#42) The pick depends only on the attributes, the skills and the race (and the game's settings and spells, the
+	// same for all): NPCs alike in those share one working out. Autocalc NPCs' stats come from their class, race and
+	// level, so many are alike; the picks are the same as working each out
+	std::unordered_map<std::string, std::vector<std::string>> autoPicks;
 	for (auto& a : g.actors)
 	{
 		if (!a.autocalc || a.creature)
 			continue;
-		for (auto& id : g.autoCalcSpells(a.attributes, a.skills, false, g.raceOf(a.race.c_str())))
+		const RaceDef* race = g.raceOf(a.race.c_str());
+		std::string key((const char*)a.attributes, sizeof(a.attributes));
+		key.append((const char*)a.skills, sizeof(a.skills));
+		key.append((const char*)&race, sizeof(race));
+		auto known = autoPicks.find(key);
+		if (known == autoPicks.end())
+		{
+			known = autoPicks.emplace(std::move(key), g.autoCalcSpells(a.attributes, a.skills, false, race)).first;
+			autoWorked++;
+		}
+		for (auto& id : known->second)
 		{
 			std::string l = lower(id);
 			if (std::find(a.spells.begin(), a.spells.end(), l) == a.spells.end())
@@ -1062,7 +1112,8 @@ bool gameLoad(GameData& g, const char* path)
 		}
 		autoNpcs++;
 	}
-	logf("game: autocalc spells for %d NPCs", autoNpcs);
+	logf("game: autocalc spells for %d NPCs (%d worked out, the rest alike) in %llu ms", autoNpcs, autoWorked,
+		(unsigned long long)(sysTimeMs() - autoAt));
 	for (auto& t : g.topics)
 		for (auto& info : t.infos)
 			if (!info.whoId.empty())
@@ -1340,6 +1391,35 @@ bool gameLoad(GameData& g, const char* path)
 		(int)g.objects.size(), (int)g.scripts.size(), (int)g.topics.size(), (int)g.journals.size(),
 		(int)g.sounds.size(), (int)g.voices.size(), mallinfo().uordblks / 1024, (unsigned)(Atom::poolBytes() / 1024),
 		(unsigned)(CardText::heapBytes() / 1024));
+	// (#37) What the data holds that the game's choices go by, counted once (a few thousand records, well under a
+	// millisecond): creatures by how they move (mwmechanics/canfight.hpp creatureMoveFlags), whether the converter recorded
+	// it (from #37: 0x80; before, a creature with none read as a walker), weapons with no speed. #36's tests passed while the
+	// data lacked what they checked: this says what the user's own data has
+	{
+		int walk = 0, swim = 0, fly = 0, walkSwim = 0, other = 0, recorded = 0, creatures = 0, noSpeed = 0, weapons = 0;
+		for (const ActorDef& a : g.actors)
+		{
+			if (!a.creature)
+				continue;
+			creatures++;
+			recorded += (a.afloat & 0x80) != 0;
+			const unsigned f = creatureMoveFlags(a.afloat) & 0x70u;
+			if (f == 0x40u) walk++;
+			else if (f == 0x10u) swim++;
+			else if (f == 0x20u) fly++;
+			else if (f == 0x50u) walkSwim++;
+			else other++;
+		}
+		for (auto& o : g.objects)
+			if (o.second.recType == REC_WEAP)
+			{
+				weapons++;
+				noSpeed += o.second.speed <= 0.0f;
+			}
+		logf("data: creatures by how they move: %d walk, %d swim, %d fly, %d walk and swim, %d other; %d of %d with it "
+			"recorded by the converter (#37 or later)", walk, swim, fly, walkSwim, other, recorded, creatures);
+		logf("data: weapons: %d, %d with no speed", weapons, noSpeed);
+	}
 	return true;
 }
 

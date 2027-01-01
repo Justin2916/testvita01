@@ -14,6 +14,7 @@
 #include "platform/console.hpp"
 #include "components/debug/debuglog.hpp"
 #include "platform/memstat.hpp"
+#include "platform/sys.hpp"
 #include "components/files/zfile.hpp"
 
 // ---- 3x4 matrices: rows [r00 r01 r02 tx | r10 r11 r12 ty | r20 r21 r22 tz]
@@ -49,19 +50,28 @@ static bool readBatchBuffers(FILE* f, ActorMesh& m, ActorSet& set, const u8* tin
 	m.indices = (u16*)lockedLinearAlloc(ibytes);
 	if (!m.verts || !m.indices)
 		return false;
-	fread(m.verts, vbytes, 1, f);
-	fread(m.indices, ibytes, 1, f);
+	// (read and tinted in cached memory, then copied over: GPU memory is uncached for the CPU, platform/gpumem.hpp GpuStage)
+	GpuStage stage;
+	u8* sv = stage.get(vbytes + ibytes);
+	u8* vd = sv ? sv : (u8*)m.verts;
+	fread(vd, vbytes, 1, f);
+	fread(sv ? sv + vbytes : (u8*)m.indices, ibytes, 1, f);
 	// Library meshes are lit evenly: the placement's tint (x 64) brings the light where it stands
 	if (tint)
 		for (u32 i = 0; i < m.numVerts; i++)
 		{
-			u8* c = (u8*)m.verts + i * 24 + 20;
+			u8* c = vd + i * 24 + 20;
 			for (int k = 0; k < 3; k++)
 			{
 				u32 v = c[k] * tint[k] / 64;
 				c[k] = v > 255 ? 255 : v;
 			}
 		}
+	if (sv)
+	{
+		memcpy(m.verts, sv, vbytes);
+		memcpy(m.indices, sv + vbytes, ibytes);
+	}
 	// Out of the CPU's data cache before the GPU reads them (rigid meshes are never re-written)
 	gpuMemFlush(m.verts, vbytes);
 	gpuMemFlush(m.indices, ibytes);
@@ -72,7 +82,7 @@ static bool readBatchBuffers(FILE* f, ActorMesh& m, ActorSet& set, const u8* tin
 	if (!tryResize(m.src, m.numVerts * 3))
 		return false;
 	for (u32 i = 0; i < m.numVerts; i++)
-		memcpy(&m.src[i * 3], (u8*)m.verts + i * 24, 12);
+		memcpy(&m.src[i * 3], vd + i * 24, 12);
 	return true;
 }
 
@@ -83,11 +93,22 @@ static void sampleVec(const std::vector<VecKey>& keys, float t, float* v);
 static void readRotKeys(FILE* f, std::vector<RotKey>& out, u32 count)
 {
 	out.resize(count);
-	float k[5];
-	for (u32 i = 0; i < count && fread(k, 4, 5, f) == 5; i++)
+	auto part = [](float v) { return (s16)lroundf(fmaxf(-1.0f, fminf(1.0f, v)) * 32767.0f); };
+	// (#42: 64 keys a read, not one: each fread was a trip through stdio and the packed file's stream; 1.3 KB of the
+	// readers' 64 KB stacks)
+	float k[64 * 5];
+	for (u32 i = 0; i < count;)
 	{
-		auto part = [](float v) { return (s16)lroundf(fmaxf(-1.0f, fminf(1.0f, v)) * 32767.0f); };
-		out[i] = { k[0], part(k[1]), part(k[2]), part(k[3]), part(k[4]) };
+		const u32 want = count - i < 64 ? count - i : 64;
+		const u32 got = (u32)fread(k, 20, want, f);
+		for (u32 j = 0; j < got; j++)
+		{
+			const float* q = k + j * 5;
+			out[i + j] = { q[0], part(q[1]), part(q[2]), part(q[3]), part(q[4]) };
+		}
+		i += got;
+		if (got < want)
+			break;
 	}
 }
 
@@ -237,18 +258,45 @@ bool skeletonsLoad(const char* path)
 	// One file per skeleton next to it: only count them now, read each when first needed
 	std::string dir = path;
 	dir = dir.substr(0, dir.rfind('/'));
+	// (#42) Counted by doubling, then halving: a look on the Vita's card is ~12 ms, and one a file (94 of them) was 1.2 s of
+	// every launch (#41). The converter writes skel_0 .. skel_<n-1> and removes any past them (tools/convert/level.py),
+	// so the first one missing ends them, as when they were counted one by one; a missing one is said when it is needed
+	const u64 t0 = sysTimeMs();
 	struct stat st;
-	int files = 0;
 	char one[256];
-	while (snprintf(one, sizeof(one), "%s/skel_%d.skl", dir.c_str(), files), stat(one, &st) == 0)
-		files++;
+	int looks = 0;
+	auto has = [&](int k) {
+		looks++;
+		snprintf(one, sizeof(one), "%s/skel_%d.skl", dir.c_str(), k);
+		return stat(one, &st) == 0;
+	};
+	int files = 0;
+	if (has(0))
+	{
+		int missing = 1;          // (files: known there up to it; missing: known not there)
+		files = 1;
+		while (missing < (1 << 20) && has(missing))
+		{
+			files = missing + 1;
+			missing *= 2;
+		}
+		while (files < missing)
+		{
+			const int mid = files + (missing - files) / 2;
+			if (has(mid))
+				files = mid + 1;
+			else
+				missing = mid;
+		}
+	}
 	if (files > 0)
 	{
 		sysLockInit(&s_skelLock);
 		s_skelDir = dir;
 		g_sharedSkeletons.assign(files, Skeleton());
 		s_skelLoaded.assign(files, false);
-		logf("actors: %d shared skeletons (read as needed)", files);
+		logf("actors: %d shared skeletons (read as needed; counted in %d looks, %llu ms)", files, looks,
+			(unsigned long long)(sysTimeMs() - t0));
 		return true;
 	}
 	FILE* f = zopen(path);
@@ -274,7 +322,12 @@ static bool gpuSkinMesh(ActorMesh& m, const std::vector<u8>& inf)
 {
 	struct __attribute__((packed)) PackedSkinVertex { s16 x, y, z, w; s16 u, v; u8 c[4]; u8 idx[4]; u8 wt[4]; };
 	static_assert(sizeof(PackedSkinVertex) == 24, "skin vertex layout");
-	const u8* in = (const u8*)m.verts;
+	// (the vertices copied out of GPU memory in one pass first: read a field at a time there, each a trip to RAM)
+	GpuStage stage;
+	u8* staged = stage.get(m.numVerts * 24);
+	if (staged)
+		memcpy(staged, m.verts, m.numVerts * 24);
+	const u8* in = staged ? staged : (const u8*)m.verts;
 	float maxP = 1e-3f, maxUV = 1e-3f;
 	for (u32 v = 0; v < m.numVerts; v++)
 	{
@@ -700,6 +753,7 @@ bool actorPlay(ActorSet& set, Actor& a, const char* group, AnimMode mode)
 	if (a.frozen || a.scripted)
 		return true;
 
+	char s_plain[40], s_swimTag[48];       // (#37: a weapon's movement's names in the water, below; group may point here)
 	// Swimming: the water's versions of walking every way, standing, being hit and dying (when the skeleton has them;
 	// a death while down or out: SwimDeathKnockDown / SwimDeathKnockOut, as OpenMW's hitStateToDeathState, else
 	// SwimDeath). Moving back or sideways in the water played the land groups
@@ -714,17 +768,43 @@ bool actorPlay(ActorSet& set, Actor& a, const char* group, AnimMode mode)
 			{ "DeathKnockDown", "SwimDeathKnockDown", "SwimDeath" }, { "DeathKnockOut", "SwimDeathKnockOut", "SwimDeath" },
 			{ "KnockDown", "SwimKnockDown" }, { "KnockOut", "SwimKnockOut" },
 			{ "TurnLeft", "SwimTurnLeft" }, { "TurnRight", "SwimTurnRight" } };
+		// (#37) A weapon's version of a movement, as a fight asks for it (RunForward1h, WalkBack2c, IdleHH: mwmechanics/
+		// combathelpers.hpp stanceGroup), swims as the plain one does: the swimming version with that weapon's ending when
+		// the skeleton has one, else the plain swimming one. It ran: people chasing the player with a weapon out ran
+		// through deep water on the land's legs. (OpenMW: the movement group in the water, swimming)
+		const size_t len = strlen(group);
+		const char* tag = nullptr;
+		if (len > 2 && len < sizeof(s_plain))
+			for (const char* t : { "1h", "2c", "2w", "hh", "1s" })
+				if (strcasecmp(group + len - 2, t) == 0)
+				{
+					memcpy(s_plain, group, len - 2);
+					s_plain[len - 2] = 0;
+					tag = group + len - 2;
+					break;
+				}
 		for (auto& s : kSwim)
-			if (strcasecmp(group, s[0]) == 0)
+		{
+			const bool plain = strcasecmp(group, s[0]) == 0, tagged = tag && strcasecmp(s_plain, s[0]) == 0;
+			if (!plain && !tagged)
+				continue;
+			if (tagged)
 			{
-				for (int k = 1; k < 3 && s[k]; k++)
-					if (actorFindGroup(actorSkeleton(set, a.skeleton), s[k]) >= 0)
-					{
-						group = s[k];
-						break;
-					}
-				break;
+				snprintf(s_swimTag, sizeof(s_swimTag), "%s%s", s[1], tag);
+				if (actorFindGroup(actorSkeleton(set, a.skeleton), s_swimTag) >= 0)
+				{
+					group = s_swimTag;
+					break;
+				}
 			}
+			for (int k = 1; k < 3 && s[k]; k++)
+				if (actorFindGroup(actorSkeleton(set, a.skeleton), s[k]) >= 0)
+				{
+					group = s[k];
+					break;
+				}
+			break;
+		}
 	}
 	int g = actorFindGroup(actorSkeleton(set, a.skeleton), group);
 	if (g < 0)
@@ -747,6 +827,7 @@ bool actorPlay(ActorSet& set, Actor& a, const char* group, AnimMode mode)
 	}
 	a.group = g;
 	a.mode = mode;
+	a.playRate = 1.0f;
 	a.loopsLeft = -1;
 	a.groupStarts++;
 	a.legGroup = -1;                    // (a new group takes the whole body again)
@@ -912,7 +993,31 @@ static void startQueued(ActorSet& set, Actor& a)
 		a.loopsLeft = a.queuedLoops;
 }
 
-void actorAnimate(ActorSet& set, Actor& a, float dt)
+// The skeleton's torch group and which bones are its left arm and its upper body (once a skeleton: the torch's arm and a
+// blow's upper body play on their own times)
+static void skeletonArmsFind(const Skeleton& sk)
+{
+	if (sk.torchGroup != -2)
+		return;
+	sk.torchGroup = -1;
+	for (size_t g = 0; g < sk.groups.size(); g++)
+		if (strncasecmp(sk.groups[g].name, "Torch", sizeof(sk.groups[g].name)) == 0)
+			sk.torchGroup = (int)g;
+	sk.leftArm.assign(sk.bones.size(), 0);
+	sk.upper.assign(sk.bones.size(), 0);
+	for (size_t i = 0; i < sk.bones.size(); i++)
+	{
+		sk.leftArm[i] = strcasecmp(sk.bones[i].name, "Bip01 L Clavicle") == 0
+			|| (sk.bones[i].parent >= 0 && sk.leftArm[sk.bones[i].parent]);
+		sk.upper[i] = strcasecmp(sk.bones[i].name, "Bip01 Spine1") == 0 || (sk.bones[i].parent >= 0 && sk.upper[sk.bones[i].parent]);
+	}
+}
+
+// The animation's clock (#35: on its own, from actorAnimate): the group played and how far into it, its loops and what
+// comes after it (a queued group, an idle picked), the walk's pace, blinking, the torch's arm and the legs under a blow.
+// Footsteps and creatures' noises (updateAnimationSounds), deaths, scripts' groups and the AI read this; nothing here
+// reads the bones
+void actorAdvance(ActorSet& set, Actor& a, float dt)
 {
 	if (a.frozen)
 		dt = 0.0f;
@@ -923,19 +1028,28 @@ void actorAnimate(ActorSet& set, Actor& a, float dt)
 		// multiplier: any cycle whose root moves at all (over 1 a second, OpenMW's test). Over 20 only, the Kwama
 		// Forager's slow crawl (14 a second, the actor 20) played at its own pace: its wriggle lagged OpenMW's
 		float gs = a.group < (int)sk.groupSpeed.size() ? sk.groupSpeed[a.group] : 0.0f;
-		float x = a.place[3], y = a.place[7];
-		if (gs > 1.0f && dt > 0.0f && a.lastXY[0] < 1e8f)
+		float x = a.place[3], y = a.place[7], z = a.place[11];
+		const bool known = dt > 0.0f && a.lastXY[0] < 1e8f;
+		const float dx = x - a.lastXY[0], dy = y - a.lastXY[1], dz = z - a.lastZ;
+		a.moveSpeed = known ? sqrtf(dx * dx + dy * dy) / dt : 0.0f;
+		// (#39) The pace: how fast it went, climbs and dives too, or how fast the AI asked it to go when that is more (OpenMW
+		// paces a movement cycle by the speed the actor moves at, not by what it covered: held up against the player, a
+		// rock or the water's edge it runs on at its pace). A cliff racer diving at the player, or hovering against them
+		// to bite, covered little ground and flapped at half speed (#37's player: "cliff racers' animations played too
+		// slow sometimes")
+		a.pace = known ? fmaxf(sqrtf(dx * dx + dy * dy + dz * dz) / dt, a.wantDist / dt) : 0.0f;
+		a.wantDist = 0.0f;
+		if (gs > 1.0f && known)
 		{
-			float moved = sqrtf((x - a.lastXY[0]) * (x - a.lastXY[0]) + (y - a.lastXY[1]) * (y - a.lastXY[1])) / dt;
 			float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
-			float want = fmaxf(0.5f, fminf(1.8f, moved / (gs * scale)));
+			float want = fmaxf(0.5f, fminf(1.8f, a.pace / (gs * scale)));
 			a.rate += (want - a.rate) * fminf(1.0f, dt * 6.0f);
 		}
 		else
-			a.rate = 1.0f;
-		a.moveSpeed = dt > 0.0f && a.lastXY[0] < 1e8f ? sqrtf((x - a.lastXY[0]) * (x - a.lastXY[0]) + (y - a.lastXY[1]) * (y - a.lastXY[1])) / dt : 0.0f;
+			a.rate = a.playRate;
 		a.lastXY[0] = x;
 		a.lastXY[1] = y;
+		a.lastZ = z;
 		a.time += dt * a.rate;
 		const AnimGroup& g = sk.groups[a.group];
 		// A looping group with its own Loop Stop before Stop goes round from there back to Loop Start while loops are
@@ -996,21 +1110,7 @@ void actorAnimate(ActorSet& set, Actor& a, float dt)
 
 	// A torch held out: the left arm plays the Torch group over and over on its own time (OpenMW's character.cpp:
 	// playBlendedAnimation "torch", Priority_Torch, the left arm only: above weapons, blocks and knockdowns, below deaths)
-	if (sk.torchGroup == -2)
-	{
-		sk.torchGroup = -1;
-		for (size_t g = 0; g < sk.groups.size(); g++)
-			if (strncasecmp(sk.groups[g].name, "Torch", sizeof(sk.groups[g].name)) == 0)
-				sk.torchGroup = (int)g;
-		sk.leftArm.assign(sk.bones.size(), 0);
-		sk.upper.assign(sk.bones.size(), 0);
-		for (size_t i = 0; i < sk.bones.size(); i++)
-		{
-			sk.leftArm[i] = strcasecmp(sk.bones[i].name, "Bip01 L Clavicle") == 0
-				|| (sk.bones[i].parent >= 0 && sk.leftArm[sk.bones[i].parent]);
-			sk.upper[i] = strcasecmp(sk.bones[i].name, "Bip01 Spine1") == 0 || (sk.bones[i].parent >= 0 && sk.upper[sk.bones[i].parent]);
-		}
-	}
+	skeletonArmsFind(sk);
 	bool dying = !sk.groups.empty() && strncasecmp(sk.groups[a.group].name, "Death", 5) == 0;
 	const AnimGroup* torch = a.torchOut && sk.torchGroup >= 0 && !dying ? &sk.groups[sk.torchGroup] : nullptr;
 	if (torch)
@@ -1031,11 +1131,25 @@ void actorAnimate(ActorSet& set, Actor& a, float dt)
 		a.legFrames++;
 		float gs = a.legGroup < (int)sk.groupSpeed.size() ? sk.groupSpeed[a.legGroup] : 0.0f;
 		float scale = sqrtf(a.place[0] * a.place[0] + a.place[4] * a.place[4] + a.place[8] * a.place[8]);
-		float rate = gs > 1.0f ? fmaxf(0.5f, fminf(1.8f, a.moveSpeed / (gs * scale))) : 1.0f;
+		float rate = gs > 1.0f ? fmaxf(0.5f, fminf(1.8f, a.pace / (gs * scale))) : 1.0f;
 		a.legTime = a.legTime < legs->start || a.legTime > legs->stop ? legs->start : a.legTime + dt * rate;
 		if (a.legTime >= legs->stop)
 			a.legTime = legs->start + fmodf(a.legTime - legs->start, fmaxf(0.01f, legs->stop - legs->start));
 	}
+}
+
+// The bones for the clock as it stands (#35: on its own, from actorAnimate): each bone's place from its track at the
+// clock's time (the legs' and the torch's arm at theirs), the head turned and tilted to the player. Only drawing reads
+// them (the actor's box for the view test and its skins, renderingmanager.cpp), with spells' effects on a bone
+// (effectmanager.cpp) and the tests; nothing here changes the clock
+void actorPoseBones(ActorSet& set, Actor& a)
+{
+	const Skeleton& sk = actorSkeleton(set, a.skeleton);
+	skeletonArmsFind(sk);
+	const bool dying = !sk.groups.empty() && strncasecmp(sk.groups[a.group].name, "Death", 5) == 0;
+	const AnimGroup* torch = a.torchOut && sk.torchGroup >= 0 && !dying ? &sk.groups[sk.torchGroup] : nullptr;
+	const AnimGroup* legs = a.legGroup >= 0 && a.legGroup < (int)sk.groups.size() && a.mode == ANIM_ONCE && !dying && !sk.upper.empty()
+		? &sk.groups[a.legGroup] : nullptr;
 	for (size_t i = 0; i < sk.bones.size(); i++)
 	{
 		const SkelBone& b = sk.bones[i];
@@ -1102,6 +1216,28 @@ void actorAnimate(ActorSet& set, Actor& a, float dt)
 		}
 	}
 	a.poseSerial++;
+}
+
+bool g_offscreenPoses = true;     // (engine.cpp: off with ux0:data/vitawind/nooffscreenposes)
+OffscreenPoseCounts g_offscreenCounts;
+
+bool actorBonesCatchUp(ActorSet& set, Actor& a, u32 frame)
+{
+	if (!a.bonesBehind)
+		return false;
+	actorPoseBones(set, a);
+	a.bonesBehind = false;
+	a.bonesFrame = frame;
+	a.bonesMs = (u32)sysTimeMs();
+	return true;
+}
+
+// Advances the animation and poses the skeleton: the clock, then the bones for it (as before #35, in one)
+void actorAnimate(ActorSet& set, Actor& a, float dt)
+{
+	actorAdvance(set, a, dt);
+	actorPoseBones(set, a);
+	a.bonesBehind = false;
 }
 
 float actorMorphWeight(const Actor& a)

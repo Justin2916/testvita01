@@ -163,6 +163,7 @@ void Session::drawBottom()
 	case SCR_MAGIC: drawMagic(); break;
 	case SCR_SPELLS: drawSpells(); break;
 	case SCR_ARREST: drawArrest(); break;
+	case SCR_JAIL: drawJail(); break;
 	case SCR_TRAINING: drawTraining(); break;
 	case SCR_PERSUADE: drawPersuade(); break;
 	case SCR_ALCHEMY: drawAlchemy(); break;
@@ -263,6 +264,8 @@ void Session::updateWindows()
 		journalPage = 0;
 		journalPicking = false;
 	}
+	if (screen != SCR_CONSOLE)
+		consolePicking = false;
 	// The map screen starts centred on the player and gives its detail tiles back when it closes
 	if (screen != SCR_MAP)
 	{
@@ -270,6 +273,9 @@ void Session::updateWindows()
 		if (!kOneScreen)                  // (the Vita keeps them: 100 MB free, and 0.3 s to read each)
 			freeMapTiles();
 		mapDoorTip = -1;
+		mapCrossOver = -2;
+		mapNoteMenu = false;
+		mapCrossFree = mapCrossHidden = mapCrossEdge = false;
 		mapLocal = (w.current >= 0 && w.cells[w.current].interior) || mapLocalOutdoors;
 	}
 }

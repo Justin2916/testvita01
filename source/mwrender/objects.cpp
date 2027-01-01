@@ -5,6 +5,9 @@
 #include "components/misc/planes.hpp"
 #include "components/files/datapath.hpp"
 
+#include <algorithm>
+#include <list>
+#include <unordered_map>
 #include <cstdio>
 #include <cstring>
 #include <tex3ds.h>
@@ -116,6 +119,7 @@ static bool readBatches(FILE* f, std::vector<CellBatch>& out, Cell& cell, u32 ve
 	// (a big interior's are one 160 KB block: if the heap has none, the load fails and waits, rather than `new` stopping the game)
 	if (!tryReserve(out, out.size() + count))
 		return false;
+	GpuStage stage;
 	for (u32 i = 0; i < count; i++)
 	{
 		BatchHeader bh;
@@ -189,15 +193,24 @@ static bool readBatches(FILE* f, std::vector<CellBatch>& out, Cell& cell, u32 ve
 			lockedLinearFree(b.indices);
 			return false;
 		}
-		fread(b.verts, vbytes, 1, f);
-		fread(b.indices, ibytes, 1, f);
+		// (read and decoded in cached memory, then copied to the GPU's in one pass: GpuStage)
+		u8* sv = stage.get(vbytes + ibytes);
+		u8* vd = sv ? sv : (u8*)b.verts;
+		u8* id = sv ? sv + vbytes : (u8*)b.indices;
+		fread(vd, vbytes, 1, f);
+		fread(id, ibytes, 1, f);
 		if (version >= 7)
 		{
 			// Planes, positions and indices as differences (components/misc/planes.hpp)
-			unplane((u8*)b.verts, bh.numVerts, b.stride);
+			unplane(vd, bh.numVerts, b.stride);
 			for (int k = 0; k < 3; k++)
-				undelta16((u8*)b.verts, bh.numVerts, b.stride, k * 2);
-			unpackInts((u8*)b.indices, bh.numIndices, 2);
+				undelta16(vd, bh.numVerts, b.stride, k * 2);
+			unpackInts(id, bh.numIndices, 2);
+		}
+		if (sv)
+		{
+			memcpy(b.verts, vd, vbytes);
+			memcpy(b.indices, id, ibytes);
 		}
 		// The CPU wrote them through its data cache: the GPU reads memory, so write it back first
 		// (without this a real 3DS draws from stale memory and can hang; emulators have no cache)
@@ -264,8 +277,12 @@ static bool readShared(FILE* f, Cell& cell, u32 version)
 				logf("cell: out of linear memory at shared model %lu (%lu KB free)", k, gpuMemAvail() / 1024);
 				return false;
 			}
-			fread(sm.colors, bytes, 1, f);
-			unplane(sm.colors, sm.sets * sm.numVerts, 4);
+			GpuStage stage;
+			u8* sc = stage.get(bytes);
+			fread(sc ? sc : sm.colors, bytes, 1, f);
+			unplane(sc ? sc : sm.colors, sm.sets * sm.numVerts, 4);
+			if (sc)
+				memcpy(sm.colors, sc, bytes);
 			gpuMemFlush(sm.colors, bytes);
 			cell.geometryBytes += bytes;
 		}
@@ -309,12 +326,193 @@ static std::string vitaTextureKey(const std::string& name)
 	return "";
 }
 
+// Textures read again after being let go (the measurement a kept-textures cache would be judged by): each texture
+// freed is remembered by name with when and its size; one loaded again later is counted with how long it had been gone
+// and what the reload cost. Logged every 10 s (textureRereadLog). Under the cache's lock, as acquire and release are
+namespace
+{
+struct Freed { u64 at; u32 bytes; };
+std::unordered_map<std::string, Freed> s_freed;
+struct TexCounts
+{
+	u32 loads = 0, loadKB = 0, loadUs = 0;
+	u32 again = 0, againKB = 0, againUs = 0, within[4] = {};      // (within 10 s, 1 min, 5 min, later)
+	u32 freed = 0, freedKB = 0;
+};
+TexCounts s_tex, s_texAll;
+
+void noteFreed(const std::string& name, u32 bytes)
+{
+	if (s_freed.size() >= 8192)
+	{
+		// (the older half forgotten: a texture gone that long would be counted "later" anyway)
+		std::vector<u64> ats;
+		ats.reserve(s_freed.size());
+		for (auto& f : s_freed)
+			ats.push_back(f.second.at);
+		std::nth_element(ats.begin(), ats.begin() + ats.size() / 2, ats.end());
+		const u64 cut = ats[ats.size() / 2];
+		for (auto it = s_freed.begin(); it != s_freed.end();)
+			it = it->second.at < cut ? s_freed.erase(it) : std::next(it);
+	}
+	s_freed[name] = Freed{ sysTimeMs(), bytes };
+	s_tex.freed++;
+	s_tex.freedKB += bytes >> 10;
+}
+
+void noteLoaded(const std::string& name, u32 bytes, u64 ticks)
+{
+	const u32 us = (u32)(ticks * 1000000ULL / kSysTickHz);
+	s_tex.loads++;
+	s_tex.loadKB += bytes >> 10;
+	s_tex.loadUs += us;
+	auto it = s_freed.find(name);
+	if (it == s_freed.end())
+		return;
+	const u64 gone = sysTimeMs() - it->second.at;
+	s_tex.again++;
+	s_tex.againKB += bytes >> 10;
+	s_tex.againUs += us;
+	s_tex.within[gone < 10000 ? 0 : gone < 60000 ? 1 : gone < 300000 ? 2 : 3]++;
+	s_freed.erase(it);
+}
+}
+
+// (#36) Textures kept after the last cell let them go, to be taken again without a read: a cell walked away from and
+// back to, the ring past the loaded cells turning over, and above all a reload, whose old session lets every texture go
+// and whose new one reads most of them again (the long #35 session: 2059 of its 3267 texture loads were ones let go
+// before, 39 MB and 11.6 s of reading). Graphics memory is 128 MB and the game kept 42 MB of it free at its fullest, so
+// up to kKeptMax are kept, the oldest given back first whenever free graphics memory would fall under kKeptFloor (when a
+// texture is taken or let go, and every 3 s: World::retryMissingTextures). They outlive the session, as the distant land
+// does: the cache takes from them before it reads. Not on a 3DS (its memory is spoken for). ux0:data/vitawind/
+// nokeeptextures present: let go at once, as before #36. Under the kept list's own lock, taken inside the cache's. (A
+// kept texture is a copy of the entry's C3D_Tex: nothing holds a cell texture's address, only the interface's, the map's
+// and the water's are on platform/linear.cpp's list to move to CDRAM)
+namespace
+{
+const u32 kKeptMax = 32u << 20, kKeptFloor = 40u << 20;
+struct Kept { std::string name; C3D_Tex tex; u32 bytes; };
+std::list<Kept> s_kept;                                   // oldest first
+std::unordered_map<std::string, std::list<Kept>::iterator> s_keptAt;
+u32 s_keptBytes = 0;
+SysLock s_keptLock = {};
+struct KeptCounts { u32 hits = 0, hitKB = 0, given = 0, givenKB = 0; };
+KeptCounts s_keptCounts, s_keptAll;
+}
+bool g_keepTextures = true;
+
+// Gives back the oldest until there is room (want: bytes about to be kept); returns the bytes given back. Caller holds
+// s_keptLock
+static u32 keptTrimLocked(u32 want)
+{
+	const u32 avail = (u32)gpuMemAvail();
+	// (given back memory comes back once the GPU is done with it: what is given now is counted as back already)
+	u32 back = 0;
+	while (!s_kept.empty() && (s_keptBytes + want > kKeptMax || avail + back < kKeptFloor + want))
+	{
+		Kept& k = s_kept.front();
+		back += k.bytes;
+		s_keptBytes -= k.bytes;
+		s_keptCounts.given++;
+		s_keptCounts.givenKB += k.bytes >> 10;
+		noteFreed(k.name, k.bytes);           // (from now on, read again if wanted: the re-read count's)
+		deferredTexDelete(&k.tex);
+		s_keptAt.erase(k.name);
+		s_kept.pop_front();
+	}
+	return back;
+}
+
+void keptTexturesTrim()
+{
+	SysLockGuard<SysLock> g(&s_keptLock);
+	keptTrimLocked(0);
+}
+
+// A texture let go by its last cell: kept, or false (not kept: the caller frees it)
+static bool keptPut(const std::string& name, const C3D_Tex& tex, u32 bytes)
+{
+	if (!g_keepTextures || g_profile.smallHeap || bytes > kKeptMax / 4)
+		return false;
+	CellScopeOff heap;            // (the list outlives any cell being read: never in a cell's arena)
+	SysLockGuard<SysLock> g(&s_keptLock);
+	const u32 back = keptTrimLocked(bytes);
+	if (s_keptBytes + bytes > kKeptMax || gpuMemAvail() + back < kKeptFloor + bytes || s_keptAt.count(name))
+		return false;
+	s_kept.push_back(Kept{ name, tex, bytes });
+	s_keptAt[name] = std::prev(s_kept.end());
+	s_keptBytes += bytes;
+	return true;
+}
+
+// A kept texture by that name, taken out of the list (true), to be drawn again
+static bool keptTake(const std::string& name, C3D_Tex* tex)
+{
+	SysLockGuard<SysLock> g(&s_keptLock);
+	auto it = s_keptAt.find(name);
+	if (it == s_keptAt.end())
+		return false;
+	*tex = it->second->tex;
+	s_keptBytes -= it->second->bytes;
+	s_keptCounts.hits++;
+	s_keptCounts.hitKB += it->second->bytes >> 10;
+	s_kept.erase(it->second);
+	s_keptAt.erase(it);
+	return true;
+}
+
+void textureRereadLog(TextureCache& c)
+{
+	TexCounts t;
+	u32 heldKB, remembered;
+	{
+		CacheGuard guard(&c.lock);
+		t = s_tex;
+		s_tex = TexCounts();
+		heldKB = c.bytes >> 10;
+		remembered = (u32)s_freed.size();
+	}
+	TexCounts& a = s_texAll;
+	a.loads += t.loads, a.loadKB += t.loadKB, a.loadUs += t.loadUs, a.again += t.again, a.againKB += t.againKB;
+	a.againUs += t.againUs, a.freed += t.freed, a.freedKB += t.freedKB;
+	for (int i = 0; i < 4; i++)
+		a.within[i] += t.within[i];
+	KeptCounts k;
+	u32 keptKB, keptN;
+	{
+		SysLockGuard<SysLock> g(&s_keptLock);
+		k = s_keptCounts;
+		s_keptCounts = KeptCounts();
+		keptKB = s_keptBytes >> 10;
+		keptN = (u32)s_kept.size();
+	}
+	s_keptAll.hits += k.hits, s_keptAll.hitKB += k.hitKB, s_keptAll.given += k.given, s_keptAll.givenKB += k.givenKB;
+	if (k.hits || k.given)
+		logf("textures kept: %u taken again without a read (%u KB), %u given back (%u KB); %u kept (%u KB), graphics memory "
+			"%lu KB free. Session: %u taken again (%u KB), %u given back", k.hits, k.hitKB, k.given, k.givenKB, keptN, keptKB,
+			(unsigned long)(gpuMemAvail() / 1024), s_keptAll.hits, s_keptAll.hitKB, s_keptAll.given);
+	if (!t.loads && !t.freed)
+		return;
+	logf("textures: %u loaded (%u KB, %u ms), %u of them read again after being let go (%u KB, %u ms: within 10 s %u, "
+		"a minute %u, 5 minutes %u, later %u); %u let go (%u KB); %u KB held. Session: %u loaded (%u KB), %u again (%u KB, "
+		"%u ms), %u remembered as let go", t.loads, t.loadKB, t.loadUs / 1000, t.again, t.againKB, t.againUs / 1000,
+		t.within[0], t.within[1], t.within[2], t.within[3], t.freed, t.freedKB, heldKB, a.loads, a.loadKB, a.again, a.againKB,
+		a.againUs / 1000, remembered);
+}
+
 static void tryLoad(TextureCache& c, TextureCache::Entry* e, const char* dataDir, const std::string& name)
 {
 	// (the quit waited for the streaming thread to read every texture of a cell it then threw away: up to 5 s on
 	// hardware after the save, on a screen that looked frozen)
 	if (g_streamCancel && !sysIsMainThread())
 		return;
+	// (#36: one kept since its last cell let it go, as it was read)
+	if (keptTake(name, &e->tex))
+	{
+		e->ok = true;
+		c.bytes += C3D_TexCalcTotalSize(e->tex.size, e->tex.maxLevel);
+		return;
+	}
 	// A Data Files picture, by its path there (components/vfs, resource/image)
 	std::string key = vitaTextureKey(name);
 	if (!key.empty() && !Vfs::exists(key))
@@ -328,7 +526,9 @@ static void tryLoad(TextureCache& c, TextureCache::Entry* e, const char* dataDir
 	snprintf(path, sizeof(path), "%s", shardedPath(dataDir, "tex", name).c_str());
 	C3D_Tex tex = {};
 	sysUnlock(&c.lock);
+	const u64 loadFrom = sysTick();
 	bool ok = key.empty() ? loadTexture(&tex, path) : C3D_TexFromPicture(&tex, key.c_str());
+	const u64 loadTicks = sysTick() - loadFrom;
 	sysLock(&c.lock);
 	if (e->ok)
 	{
@@ -341,6 +541,7 @@ static void tryLoad(TextureCache& c, TextureCache::Entry* e, const char* dataDir
 		e->tex = tex;
 		e->ok = true;
 		c.bytes += C3D_TexCalcTotalSize(e->tex.size, e->tex.maxLevel);
+		noteLoaded(name, C3D_TexCalcTotalSize(e->tex.size, e->tex.maxLevel), loadTicks);
 	}
 	else
 	{
@@ -398,8 +599,13 @@ void TextureCache::release(const std::string& name)
 		return;
 	if (it->second->ok)
 	{
-		bytes -= C3D_TexCalcTotalSize(it->second->tex.size, it->second->tex.maxLevel);
-		deferredTexDelete(&it->second->tex);
+		const u32 size = C3D_TexCalcTotalSize(it->second->tex.size, it->second->tex.maxLevel);
+		bytes -= size;
+		if (!keptPut(name, it->second->tex, size))       // (#36: kept while there is room, else let go as before)
+		{
+			noteFreed(name, size);
+			deferredTexDelete(&it->second->tex);
+		}
 	}
 	delete it->second;
 	entries.erase(it);
@@ -621,12 +827,17 @@ void cellMerge(Cell& cell, float from, float detailScale, std::vector<MergedAt>&
 				}
 				continue;
 			}
+			// (merged in cached memory, GpuStage: the batches copied out of GPU memory in one pass each, the texture
+			// coordinates rescaled and the indices moved there, the result copied back in one)
+			GpuStage stageV, stageI, stageB;
+			u8* sv = stageV.get((size_t)verts[g] * CELL_VERTEX_SIZE_PACKED);
+			u16* si = (u16*)stageI.get((size_t)ni * 2);
 			u32 nv = 0;
 			ni = 0;
 			for (size_t i : from_)
 			{
 				const CellBatch& b = in[i];
-				u8* to = (u8*)m.verts + nv * CELL_VERTEX_SIZE_PACKED;
+				u8* to = (sv ? sv : (u8*)m.verts) + nv * CELL_VERTEX_SIZE_PACKED;
 				memcpy(to, b.verts, b.numVerts * CELL_VERTEX_SIZE_PACKED);
 				// (each batch has its texture coordinates in a scale of its own: all in the coarsest)
 				const float k0 = b.uvScale[0] / m.uvScale[0], k1 = b.uvScale[1] / m.uvScale[1];
@@ -639,11 +850,19 @@ void cellMerge(Cell& cell, float from, float detailScale, std::vector<MergedAt>&
 						memcpy(to + v * CELL_VERTEX_SIZE_PACKED + 8, uv, 4);
 					}
 				where[i] = { (int)out.size(), ni };
+				const u16* bi = b.indices;
+				if (u16* got = (u16*)stageB.get(b.numIndices * 2))
+					memcpy(got, b.indices, b.numIndices * 2), bi = got;
+				u16* io = si ? si : m.indices;
 				for (u32 n = 0; n < b.numIndices; n++)
-					m.indices[ni + n] = (u16)(b.indices[n] + nv);
+					io[ni + n] = (u16)(bi[n] + nv);
 				nv += b.numVerts;
 				ni += b.numIndices;
 			}
+			if (sv)
+				memcpy(m.verts, sv, nv * CELL_VERTEX_SIZE_PACKED);
+			if (si)
+				memcpy(m.indices, si, ni * 2);
 			m.numVerts = nv;
 			m.numIndices = ni;
 			gpuMemFlush(m.verts, nv * CELL_VERTEX_SIZE_PACKED);

@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unordered_map>
 #include <unordered_set>
+#include <zlib.h>
 
 #include "components/debug/debuglog.hpp"
 #include "components/files/zfile.hpp"
@@ -122,6 +123,71 @@ size_t readCell(const std::vector<Sub>& subs, size_t k, Id& id)
 		return k + 2;
 	}
 	return k + 1;
+}
+
+// (#39) An OpenMW fog picture (a PNG its local map wrote: 8 bits a channel, RGBA or grey and alpha, not interlaced) as its
+// alpha alone, from the top row. False for any other kind, or one that doesn't read whole
+bool pngAlpha(const u8* p, u32 n, int& width, int& height, std::vector<u8>& alpha)
+{
+	static const u8 sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+	if (n < 8 || memcmp(p, sig, 8) != 0)
+		return false;
+	auto be = [](const u8* q) { return (u32)q[0] << 24 | (u32)q[1] << 16 | (u32)q[2] << 8 | q[3]; };
+	std::vector<u8> packed;
+	int bpp = 0;
+	width = height = 0;
+	for (u32 at = 8; at + 12 <= n;)
+	{
+		const u32 len = be(p + at);
+		if (len > n - at - 12)
+			return false;
+		const u8* c = p + at + 8;
+		if (memcmp(p + at + 4, "IHDR", 4) == 0 && len >= 13)
+		{
+			width = (int)be(c);
+			height = (int)be(c + 4);
+			bpp = c[8] != 8 || c[12] != 0 ? 0 : c[9] == 6 ? 4 : c[9] == 4 ? 2 : 0;
+		}
+		else if (memcmp(p + at + 4, "IDAT", 4) == 0)
+			packed.insert(packed.end(), c, c + len);
+		else if (memcmp(p + at + 4, "IEND", 4) == 0)
+			break;
+		at += 12 + len;
+	}
+	if (bpp == 0 || width < 1 || height < 1 || width > 256 || height > 256)
+		return false;
+	const size_t stride = (size_t)width * bpp;
+	std::vector<u8> raw(height * (stride + 1));
+	uLongf got = (uLongf)raw.size();
+	if (uncompress(raw.data(), &got, packed.data(), (uLong)packed.size()) != Z_OK || got != raw.size())
+		return false;
+	std::vector<u8> prev(stride, 0), line(stride);
+	alpha.resize((size_t)width * height);
+	for (int y = 0; y < height; y++)
+	{
+		const u8* row = &raw[y * (stride + 1)];
+		const u8 filter = row[0];
+		if (filter > 4)
+			return false;
+		for (size_t x = 0; x < stride; x++)
+		{
+			const int a = x >= (size_t)bpp ? line[x - bpp] : 0, b = prev[x], c = x >= (size_t)bpp ? prev[x - bpp] : 0;
+			int v = row[1 + x];
+			if (filter == 1) v += a;
+			else if (filter == 2) v += b;
+			else if (filter == 3) v += (a + b) / 2;
+			else if (filter == 4)
+			{
+				const int e = a + b - c, pa = abs(e - a), pb = abs(e - b), pc = abs(e - c);
+				v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+			}
+			line[x] = (u8)v;
+		}
+		for (int x = 0; x < width; x++)
+			alpha[(size_t)y * width + x] = line[x * bpp + bpp - 1];
+		prev.swap(line);
+	}
+	return true;
 }
 
 std::string lowered(std::string s)
@@ -280,6 +346,10 @@ struct State
 	Id id;
 	int count = 1, lock = 0, flags = 0, gold = -1, disposition = -1;
 	bool enabled = true, trap = false, teleports = false, hasAt = false, hasNow = false, hasPack = false, hasStats = false;
+	// (#38) OpenMW wrote its own state (HCUS absent): for a person, a creature or a container that includes what it holds,
+	// ICNT and the items, and nothing at all when it holds nothing. That last was taken for "not recorded" and the
+	// original items came back: Almalexia's body with Hopesfire and the Mazed Band again, 254 looted containers full
+	bool custom = true;
 	float at[6] = {}, now[6] = {};
 	float charge = -1.0f;
 	int wear = -1;
@@ -311,6 +381,11 @@ size_t readState(const Subs& subs, size_t from, State& s)
 			first = false;
 			s.num = (u32)b.i(0);
 			s.content = b.n >= 8 ? b.i(4) : -1;
+			continue;
+		}
+		if (b.is("HCUS") && part == OWN)
+		{
+			s.custom = false;          // (an item in the pack has its own: part is PACK by then)
 			continue;
 		}
 		if (b.is("ICNT"))
@@ -632,6 +707,11 @@ std::string plain(std::string s)
 
 // ---- what the rest of the game asks
 
+bool omwPngAlpha(const unsigned char* p, unsigned n, int& width, int& height, std::vector<unsigned char>& alpha)
+{
+	return pngAlpha(p, n, width, height, alpha);
+}
+
 std::string g_omwProblem;
 int g_omwLeftOut = 0;
 
@@ -697,13 +777,33 @@ bool omwHead(const std::string& path, OmwHead& out)
 
 std::string omwCell(const std::string& path)
 {
-	File f;
-	if (!f.read(path))
+	// (from record to record by their heads, to the player's alone: the whole file was read for it, 16 MB of a long
+	// game's, and then again to bring the save over)
+	FILE* fp = fopen(path.c_str(), "rb");
+	if (!fp)
 		return "";
-	for (const Rec& r : recsOf(f))
-		if (r.is("PLAY"))
+	std::vector<u8> body;
+	u8 head[16];
+	while (fread(head, 1, sizeof(head), fp) == sizeof(head))
+	{
+		u32 n;
+		memcpy(&n, head + 4, 4);
+		if (memcmp(head, "PLAY", 4) != 0)
 		{
-			const Subs subs = subsOf(r.p, r.n);
+			if (fseek(fp, (long)n, SEEK_CUR) != 0)
+				break;
+			continue;
+		}
+		body.resize(n);
+		if (fread(body.data(), 1, n, fp) != n)
+			body.clear();
+		break;
+	}
+	fclose(fp);
+	if (body.empty())
+		return "";
+		{
+			const Subs subs = subsOf(body.data(), (u32)body.size());
 			State s;
 			readState(subs, 0, s);
 			for (size_t k = s.after; k < subs.size(); k++)
@@ -727,6 +827,17 @@ cJSON* omwConvert(World& w, const std::string& path)
 		logf("openmw save: %s won't read", path.c_str());
 		return nullptr;
 	}
+	// (how long its parts take, told with the rest: 7 s of a long game's on the Vita)
+	u64 phaseAt = sysTimeMs();
+	std::string phases;
+	auto phase = [&](const char* name) {
+		const u64 now = sysTimeMs();
+		char t[48];
+		snprintf(t, sizeof(t), " %s %llu", name, (unsigned long long)(now - phaseAt));
+		phases += t;
+		phaseAt = now;
+	};
+	phase("read");
 	const std::vector<Rec> recs = recsOf(f);
 	Reader in(w);
 	GameData& g = w.game;
@@ -755,6 +866,8 @@ cJSON* omwConvert(World& w, const std::string& path)
 	std::unordered_map<u32, std::pair<int, int>> places;
 	std::unordered_set<u32> rolled;                                     // numbers made in play that a levelled spot put there
 	std::vector<std::pair<int, int>> seen;
+	std::vector<std::pair<std::string, World::OmwFog>> fogs;            // (#39) interiors' maps
+	int fogUnread = 0;
 	for (const Rec& r : recs)
 	{
 		if (r.is("PLAY"))
@@ -769,6 +882,58 @@ cJSON* omwConvert(World& w, const std::string& path)
 			cells.emplace_back(cellFile(id), std::vector<State>());
 			if (id.outside)
 				seen.push_back({ id.x, id.y });
+			// (#39) An interior's map as OpenMW kept it: its area, the turn of its north marker, then a picture a segment
+			// (FogState: BOUN, ANGL, CNTR from 0.49 on, else the area's middle; FTEX, x and y then a PNG). Only for a cell of
+			// the converted data's, and only pictures with anything explored on them
+			World::OmwFog fog;
+			bool bounded = false, hasCentre = false;
+			for (size_t k = body; !id.outside && k < subs.size() && !subs[k].is("OBJE"); k++)
+				if (subs[k].is("BOUN") && subs[k].n >= 16)
+				{
+					for (int q = 0; q < 4; q++)
+						fog.bounds[q] = subs[k].f(4 * q);
+					bounded = true;
+				}
+				else if (subs[k].is("ANGL") && subs[k].n >= 4)
+					fog.angle = subs[k].f();
+				else if (subs[k].is("CNTR") && subs[k].n >= 8)
+				{
+					fog.center[0] = subs[k].f();
+					fog.center[1] = subs[k].f(4);
+					hasCentre = true;
+				}
+				else if (subs[k].is("FTEX") && subs[k].n > 8 && bounded)
+				{
+					int pw, ph;
+					std::vector<u8> alpha;
+					if (!pngAlpha(subs[k].p + 8, subs[k].n - 8, pw, ph, alpha) || pw != ph || (fog.res && pw != fog.res))
+					{
+						fogUnread++;
+						continue;
+					}
+					fog.res = pw;
+					std::vector<u8> squares(alpha.size());
+					bool any = false;
+					for (size_t q = 0; q < alpha.size(); q++)
+					{
+						squares[q] = (u8)((alpha[q] * 15 + 127) / 255);
+						any |= squares[q] < 15;
+					}
+					if (!any)
+						continue;
+					fog.at.push_back(subs[k].i());
+					fog.at.push_back(subs[k].i(4));
+					fog.tex.push_back(std::move(squares));
+				}
+			if (bounded && !fog.tex.empty() && w.cellIndex(cells.back().first) >= 0)
+			{
+				if (!hasCentre)
+				{
+					fog.center[0] = (fog.bounds[0] + fog.bounds[2]) / 2.0f;
+					fog.center[1] = (fog.bounds[1] + fog.bounds[3]) / 2.0f;
+				}
+				fogs.emplace_back(lowered(id.name), std::move(fog));
+			}
 			std::vector<State>& out = cells.back().second;
 			for (size_t k = body; k < subs.size();)
 			{
@@ -825,6 +990,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 	State me;
 	readState(psubs, 0, me);
 
+	phase("records and the table");
 	// ---- records made in play: potions, spells, the class, enchanted things; and the player's own
 	std::string name, race, cls, head, hair;
 	bool female = false;
@@ -1157,6 +1323,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 			}
 	}
 
+	phase("the player");
 	// ---- the world's records
 	float hour = 9.0f;
 	int days = 1;
@@ -1193,9 +1360,34 @@ cJSON* omwConvert(World& w, const std::string& path)
 		}
 		else if (r.is("DIAS"))
 		{
-			for (const Sub& s : subs)
+			// (#38) and how one faction now feels about another (FACT, then REA2 and INTV for each it changed): OpenMW keeps
+			// the new value, our saves the change on top of the faction's own (World::factionReaction)
+			std::string faction;
+			cJSON* reactions = nullptr;
+			for (size_t k = 0; k < subs.size(); k++)
+			{
+				const Sub& s = subs[k];
 				if (s.is("TOPI"))
 					cJSON_AddItemToArray(topics, cJSON_CreateString(lowered(readId(s).name).c_str()));
+				else if (s.is("FACT"))
+					faction = lowered(readId(s).name);
+				else if (s.is("REA2") && !faction.empty() && k + 1 < subs.size() && subs[k + 1].is("INTV"))
+				{
+					const std::string other = lowered(readId(s).name);
+					int base = 0;
+					for (auto& f : g.factions)
+						if (lowered(f.first) == faction)
+						{
+							auto at = f.second.reactions.find(other);
+							if (at != f.second.reactions.end())
+								base = at->second;
+						}
+					if (!reactions)
+						reactions = cJSON_AddObjectToObject(root, "faction_reactions");
+					cJSON_AddNumberToObject(reactions, (faction + "|" + other).c_str(), subs[k + 1].i() - base);
+					k++;
+				}
+			}
 		}
 		else if (r.is("JOUR"))
 		{
@@ -1345,6 +1537,17 @@ cJSON* omwConvert(World& w, const std::string& path)
 			cJSON_AddItemToArray(mapKnown, cJSON_CreateString(lowered(w.cells[at].name.str()).c_str()));
 	}
 
+	if (!fogs.empty())
+	{
+		cJSON* omwFog = cJSON_AddObjectToObject(root, "map_fog_openmw");
+		for (auto& f : fogs)
+			if (!cJSON_GetObjectItem(omwFog, f.first.c_str()))
+				cJSON_AddItemToObject(omwFog, f.first.c_str(), World::omwFogJson(f.second));
+	}
+	logf("openmw save: the maps of %d interiors brought over (each made the game's own the first time you're in it)%s",
+		(int)fogs.size(), fogUnread ? (", " + std::to_string(fogUnread) + " of their pictures unread").c_str() : "");
+
+	phase("the world's records");
 	// ---- the objects
 	cJSON *refs = cJSON_AddArrayToObject(root, "refs"), *dropped = cJSON_AddArrayToObject(root, "dropped"),
 		*placed = cJSON_AddArrayToObject(root, "placed");
@@ -1386,7 +1589,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 					}
 					cJSON_AddNumberToObject(e, "health", now(health));
 					cJSON_AddNumberToObject(e, "dead", isDead);
-					if (s.hasPack)
+					if (s.hasPack || s.custom)
 						cJSON_AddItemToObject(e, "contents", in.contents(s.pack));
 					cJSON_AddItemToArray(placed, e);
 				}
@@ -1464,7 +1667,7 @@ cJSON* omwConvert(World& w, const std::string& path)
 				cJSON_AddItemToObject(e, "orot", floatArray(s.now + 3, 3));
 				any = true;
 			}
-			if (s.hasPack && (actor || box))
+			if ((s.hasPack || s.custom) && (actor || box))
 			{
 				cJSON_AddItemToObject(e, "contents", in.contents(s.pack));
 				any = true;
@@ -1492,6 +1695,8 @@ cJSON* omwConvert(World& w, const std::string& path)
 				}
 		}
 	}
+	phase("the objects and the rest");
+	logf("openmw save: its parts (ms):%s", phases.c_str());
 	logf("openmw save: %s (format %d): %s, level %d %s %s in %s: %d items, %d spells, %d journal entries, %d lines of talk, %d objects changed, "
 		"%d scripts, %d dropped, %d placed, in %llu ms", path.c_str(), format, name.c_str(), std::max(1, me.level), rd->name.c_str(), cd->name.c_str(),
 		cell.c_str(), cJSON_GetArraySize(inventory), cJSON_GetArraySize(known), entries, lines, changed, cJSON_GetArraySize(scripts),

@@ -107,6 +107,17 @@ def animation_groups(nif):
             hit = next((marks[(gl, k)] for k in (f"{kind} hit", f"{kind} min hit", f"{kind} max attack") if (gl, k) in marks),
                        (start + stop) / 2)
             groups.append({"name": name + tag, "start": start, "stop": stop, "loop_start": hit, "loop_stop": hit})
+            # (#41, #7) Its wind-up marks ("Attack1hW", "Attack1hSlW"): start = min attack, loop start = max attack,
+            # loop stop = min hit (the hit when it has none: OpenMW then skips toward the hit itself), stop = hit. The
+            # runtime holds an NPC's wind-up between the first two by the blow's strength, as OpenMW's AI does, and plays
+            # on from the max attack mark toward the hit, a weaker blow nearer the min hit (Session::blowWindup). Left
+            # out when a mark is missing or out of order
+            min_a, max_a = marks.get((gl, f"{kind} min attack")), marks.get((gl, f"{kind} max attack"))
+            hit_at = marks.get((gl, f"{kind} hit"))
+            min_hit = marks.get((gl, f"{kind} min hit"), hit_at)
+            if None not in (min_a, max_a, hit_at) and start <= min_a < max_a <= hit_at <= stop:
+                groups.append({"name": name + tag + "W", "start": min_a, "stop": hit_at, "loop_start": max_a,
+                               "loop_stop": min_hit})
             # The medium / small follow-throughs ("Attack1hM" / "Attack1hSlS"): the runtime cuts over to one at the
             # hit by the blow's strength (OpenMW)
             for sfx, size in (("M", "medium"), ("S", "small")):

@@ -63,7 +63,7 @@ int uiMisses();                           // pictures and icons not drawn so far
 // The player's text size for words that are read (Options > Game > Text size; settings.txt textsize=), percent: the
 // talk, the subtitles, the message boxes. Defined in components/settings/settings.cpp
 extern int g_textSizePct;
-static const int kTextSizeMinPct = 80, kTextSizeMaxPct = 150, kTextSizeStepPct = 10, kTextSizeDefaultPct = 100;
+static const int kTextSizeMinPct = 50, kTextSizeMaxPct = 150, kTextSizeStepPct = 10, kTextSizeDefaultPct = 100;
 // While one of these lives, every text measured or drawn is that many times its size, after the game font's own
 // rounding to its crisp pixel size (which would otherwise swallow a step of 10 or 20%): UiTextSize big(uiReadingSize());
 float uiSetTextMult(float m);          // returns the one before
@@ -156,6 +156,7 @@ void uiTextBox(UiScroll& s, float x, float y, float w, float h, const std::strin
 // A scrolling page of text whose spans are links (the journal's topics): drawn in the link colour, the id of the one
 // tapped is returned (-1: none). The words are laid out again only when `revision` changes
 struct UiLink { size_t begin, end; int id; };
+constexpr int kUiDimText = -2;   // a UiLink with this id: no link, its words only dimmed (a done quest in a list)
 struct UiLinkWord { std::string text; float x, y, w; int link; };
 struct UiLinkText { UiScroll scroll; long revision = -1; float height = 0.0f; std::vector<UiLinkWord> words; int sel = -1; };   // sel: the word the link chosen with the keys starts at
 int uiLinkTextBox(UiLinkText& t, long revision, float x, float y, float w, float h, const std::string& text,

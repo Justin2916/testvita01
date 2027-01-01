@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONVERT = ROOT / "tools" / "convert"
 sys.path.insert(0, str(CONVERT))
 import crew                             # how many processes convert cells (tools/convert/crew.py)
+import picturepack                      # Data Files' loose pictures in archives (tools/convert/picturepack.py)
 
 MADE = "vitawind"                       # the folder made, as it goes on the card: ux0:data/vitawind
 NEED_GB = 7                             # free space: 2 GB kept, three times that while it works
@@ -210,6 +211,10 @@ def plugin_order(found, ticked, have):
 # are made meanwhile, in MOVIES seconds: the step WAIT is what is left of them then
 WORLD_RATE = 0.0016
 MOVIES = 60
+# Lines of the conversion's own output kept in the log's summary when it ends well (the rest goes): the model report,
+# and the sounds and voice lines its records name that the install hasn't (level.py vita_sounds)
+KEPT_LINES = ("model report:", "not found in your Morrowind install")
+
 STEPS = [("  placed 0/", "Putting the world together", 20), ("placeable at", "Reading the characters", 6),
          ("skeletons:", "Reading the conversations", 10), ("  travel:", "Preparing the effects", 21),
          ("particle pieces", "Drawing the map", 16), ("distant land:", "Converting the movies", 0),
@@ -217,6 +222,39 @@ STEPS = [("  placed 0/", "Putting the world together", 20), ("placeable at", "Re
          ("  copied 0/", "Copying Morrowind's own sounds and pictures", 5)]
 WAIT = 5
 
+
+
+def folder_summary(made):
+    """(#37) How the made folder's files lie: for each folder in it and in data, the files directly in it, its subfolders and
+    the most files in one of them. Opening a file on the Vita takes longer the more there are in its folder (#36's log: a
+    piece of clothing 20 ms one run, 200 the next), so this says where that could be. Written after the step times."""
+    lines = []
+    def count(d):
+        files = subs = 0
+        most = (0, "")
+        try:
+            for e in os.scandir(d):
+                if e.is_file():
+                    files += 1
+                elif e.is_dir():
+                    subs += 1
+                    n = sum(1 for x in os.scandir(e.path) if x.is_file())
+                    most = max(most, (n, e.name))
+        except OSError:
+            return None
+        return files, subs, most
+    tops = [made / "data", made / "Data Files"]
+    for top in tops:
+        if not top.is_dir():
+            continue
+        for d in [top, *sorted(p for p in top.iterdir() if p.is_dir())]:
+            c = count(d)
+            if c is None or (not c[0] and not c[1]):
+                continue
+            files, subs, (most, name) = c
+            rel = d.relative_to(made).as_posix()
+            lines.append(f"{rel}: {files} files" + (f", {subs} folders (the most in one: {most}, {name})" if subs else ""))
+    return "\nFolders (files directly in each):\n" + "".join(x + "\n" for x in lines) if lines else ""
 
 class Estimate:
     """How far a conversion is and how long is left, from what it says and when. Nothing here knows the edition of the game
@@ -338,8 +376,12 @@ class Conversion:
         if self.plugins:
             env["VITAWIND_PLUGINS"] = ";".join(self.plugins)
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
-        last = []
+        last, kept = [], []
         self.how = Estimate(time.time())
+        # Morrowind's own files are copied meanwhile: the conversion keeps the processors busy, the copy the disk (it was
+        # the last step, minutes on a first conversion to a slow drive)
+        copier = threading.Thread(target=self.copy_files, daemon=True)
+        copier.start()
         with open(self.log, "w", encoding="utf-8") as log:
             self.proc = subprocess.Popen(self.command(), cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          text=True, encoding="utf-8", errors="replace", **flags)
@@ -349,15 +391,26 @@ class Conversion:
                 last = (last + [line.rstrip()])[-12:]
                 if line.startswith("  plugin "):
                     self.report.append(line.strip())
+                # (#42) What the conversion reports for a later look stays in the summary below (modelreport.py: #41's
+                # were wiped with the rest of what it said)
+                if any(k in line for k in KEPT_LINES) and len(kept) < 400:
+                    kept.append(line.rstrip())
                 self.how.line(line, time.time())
                 step(self.how)
             code = self.proc.wait()
         self.wanted.unlink(missing_ok=True)
         if not self.stopped and not code and (self.out / "converted.txt").is_file():
-            try:
-                self.copy_files(step)
-            except OSError as e:
-                self.error = f"Morrowind's own files couldn't be copied: {e}"
+            # (what is left of the copy, if any, shown as its step)
+            self.how.line(f"  copied 0/{self.copy_whole}", time.time())
+            while copier.is_alive() and not self.stopped:
+                self.how.line(f"  copied {self.copy_done}/{self.copy_whole}", time.time())
+                step(self.how)
+                copier.join(0.25)
+            if self.copy_error:
+                self.error = f"Morrowind's own files couldn't be copied: {self.copy_error}"
+        else:
+            self.stopped_copy = True
+            copier.join()
         if self.stopped:
             self.error = "Stopped. Convert again to go on from there."
         elif code or not (self.out / "converted.txt").is_file():
@@ -373,30 +426,61 @@ class Conversion:
             self.log.write_text(
                 f"Converted in {took(now - how.began)}.\n{platform.platform()}, {crew.most_jobs()} cores, {self.jobs} used at the end, "
                 f"{crew.free_mb() or 0} MB of memory free now\n\nThe world: {how.worked:.0f} s x processes (this computer / the "
-                f"Mac: {how.slow:.2f})\n" + "".join(f"{name}: {a:.0f} s ({b} s on the Mac)\n" for a, b, name in steps), encoding="utf-8")
+                f"Mac: {how.slow:.2f})\n" + "".join(f"{name}: {a:.0f} s ({b} s on the Mac)\n" for a, b, name in steps)
+                + folder_summary(self.out.parent)
+                + ("\nKept from what it said:\n" + "\n".join(kept) + "\n" if kept else ""), encoding="utf-8")
         return not self.error
 
-    def copy_files(self, step):
+    copy_done, copy_whole, copy_error, stopped_copy = 0, 1, None, False
+
+    def copy_files(self):
         """What the game reads of Morrowind as it is (its archives with the pictures, the sounds, the music, what mods laid
-        there) into Data Files beside data: one folder is all there is to copy to the Vita."""
-        data, to = entry(self.game, "Data Files"), self.out.parent / "Data Files"
-        files = [p for p in sorted(data.rglob("*")) if p.is_file() and not p.name.startswith(".")
-                 and p.relative_to(data).parts[0].lower() not in NOT_COPIED and p.suffix.lower() not in NOT_COPIED]
-        whole, done = sum(p.stat().st_size for p in files) or 1, 0
-        self.how.line(f"  copied 0/{whole}", time.time())
-        for p in files:
-            here = to / p.relative_to(data)
-            # (there already, from a conversion before)
-            if not here.is_file() or here.stat().st_size != p.stat().st_size:
-                here.parent.mkdir(parents=True, exist_ok=True)
-                with open(p, "rb") as f, open(here, "wb") as g:
-                    while block := f.read(4 << 20):
-                        if self.stopped:
-                            return
-                        g.write(block)
-            done += p.stat().st_size
-            self.how.line(f"  copied {done}/{whole}", time.time())
-            step(self.how)
+        there) into Data Files beside data: one folder is all there is to copy to the Vita. Runs beside the conversion
+        (copy_done / copy_whole: how far; copy_error: why it couldn't)."""
+        try:
+            data, to = entry(self.game, "Data Files"), self.out.parent / "Data Files"
+            if to.resolve() == data.resolve():
+                return                         # (never: the made folder is <chosen>/vitawind, but nothing of Morrowind's is touched)
+            files = [p for p in sorted(data.rglob("*")) if p.is_file() and not p.name.startswith(".")
+                     and p.relative_to(data).parts[0].lower() not in NOT_COPIED and p.suffix.lower() not in NOT_COPIED]
+            self.copy_whole = sum(p.stat().st_size for p in files) or 1
+
+            def moved(n):
+                self.copy_done += n
+
+            # The loose pictures into archives of their own (tools/convert/picturepack.py): a file opened in a folder of
+            # thousands is slow on the Vita's card. A loose copy a conversion before this one made is taken away here
+            packed = picturepack.pack(data, to, moved, lambda: self.stopped or self.stopped_copy)
+            if packed is None:
+                return
+            packed = set(packed)
+            for rel in packed:
+                (to / rel).unlink(missing_ok=True)
+            for p in files:
+                rel = p.relative_to(data)
+                if rel.as_posix() in packed:
+                    continue
+                here = to / rel
+                # (there already, from a conversion before)
+                if not here.is_file() or here.stat().st_size != p.stat().st_size:
+                    here.parent.mkdir(parents=True, exist_ok=True)
+                    with open(p, "rb") as f, open(here, "wb") as g:
+                        while block := f.read(4 << 20):
+                            if self.stopped or self.stopped_copy:
+                                return
+                            g.write(block)
+                            self.copy_done += len(block)
+                else:
+                    self.copy_done += p.stat().st_size
+            # (the picture folders it emptied)
+            for top in [d for d in to.iterdir() if d.is_dir() and d.name.lower() in picturepack.FOLDERS]:
+                for d in sorted((x for x in top.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)) + [top]:
+                    try:
+                        d.rmdir()
+                    except OSError:
+                        pass
+        except OSError as e:
+            self.copy_error = e
 
     def stop(self):
         self.stopped = True
@@ -489,8 +573,42 @@ NIGHT, PLATE, BRONZE, GOLD, BONE, ASH = "#0c0a08", "#1c1712", "#8c5c26", "#d4ac6
 def window(tk, filedialog, ttk):
     app = tk.Tk()
     app.title("Vita-Wind Converter")
-    app.configure(bg=NIGHT, padx=28, pady=22)
-    app.resizable(False, False)
+    app.configure(bg=NIGHT)
+    # (the choices scroll in their own part, the state and the buttons stay at the foot: with the plugins' report after a
+    # conversion the window grew past the screen, and Convert could only be reached in full screen)
+    foot = tk.Frame(app, bg=NIGHT, padx=28, pady=14)
+    foot.pack(side="bottom", fill="x")
+    tk.Frame(app, bg=BRONZE, height=1).pack(side="bottom", fill="x")
+    body = tk.Frame(app, bg=NIGHT)
+    body.pack(side="top", fill="both", expand=True)
+    sheet = tk.Canvas(body, bg=NIGHT, highlightthickness=0)
+    sheet_bar = tk.Scrollbar(body, orient="vertical", command=sheet.yview)
+    sheet.configure(yscrollcommand=sheet_bar.set)
+    page = tk.Frame(sheet, bg=NIGHT, padx=28, pady=18)
+    sheet.create_window((0, 0), window=page, anchor="nw")
+    page.bind("<Configure>", lambda e: (sheet.configure(scrollregion=sheet.bbox("all"), width=page.winfo_reqwidth()), fit()))
+    sheet.pack(side="left", fill="both", expand=True)
+    sheet_bar.pack(side="right", fill="y")
+
+    def sheet_wheel(e):
+        steps = -1 if getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0 else 1
+        sheet.yview_scroll(steps, "units")
+
+    def bind_sheet_wheel():
+        for k in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            app.bind_all(k, sheet_wheel)
+    bind_sheet_wheel()
+    sized = {"done": False}
+
+    def fit():
+        # As tall as it needs, up to the screen's height less room for the task bar; the choices scroll past that
+        if sized["done"]:
+            return
+        app.update_idletasks()
+        want = page.winfo_reqheight() + foot.winfo_reqheight() + 2
+        most = app.winfo_screenheight() - 110
+        app.geometry(f"{page.winfo_reqwidth() + sheet_bar.winfo_reqwidth()}x{min(want, most)}")
+        sized["done"] = True
     style = ttk.Style(app)
     style.theme_use("clam")
     style.configure("Gold.Horizontal.TProgressbar", troughcolor=PLATE, background=GOLD, bordercolor=PLATE, lightcolor=GOLD, darkcolor=GOLD)
@@ -499,8 +617,8 @@ def window(tk, filedialog, ttk):
     style.configure("Go.TButton", background=BRONZE, foreground=BONE, font=("", 13, "bold"), padding=(24, 9))
     style.map("Go.TButton", background=[("active", GOLD), ("disabled", PLATE)], foreground=[("active", NIGHT), ("disabled", ASH)])
 
-    def label(text, size=12, color=BONE, **k):
-        return tk.Label(app, text=text, bg=NIGHT, fg=color, font=("", size), justify="left", anchor="w", wraplength=590, **k)
+    def label(text, size=12, color=BONE, parent=None, **k):
+        return tk.Label(parent or page, text=text, bg=NIGHT, fg=color, font=("", size), justify="left", anchor="w", wraplength=590, **k)
 
     label("Vita-Wind Converter", 20, GOLD).grid(row=0, column=0, columnspan=2, sticky="w")
     label("Makes the files Vita-Wind needs from your own copy of Morrowind. Your Morrowind folder is only read.", 12, ASH).grid(
@@ -511,7 +629,7 @@ def window(tk, filedialog, ttk):
     def field(row, title, about, var, ask):
         label(title, 14, GOLD).grid(row=row, column=0, columnspan=2, sticky="w")
         label(about, 12).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(2, 4))
-        e = tk.Entry(app, textvariable=var, width=62, bg=PLATE, fg=BONE, insertbackground=GOLD, relief="flat", highlightthickness=1,
+        e = tk.Entry(page, textvariable=var, width=62, bg=PLATE, fg=BONE, insertbackground=GOLD, relief="flat", highlightthickness=1,
                      highlightbackground=BRONZE, highlightcolor=GOLD, disabledbackground=PLATE, disabledforeground=ASH)
         e.grid(row=row + 2, column=0, sticky="we", ipady=6, pady=(3, 2))
 
@@ -519,7 +637,7 @@ def window(tk, filedialog, ttk):
             d = filedialog.askdirectory(title=ask, initialdir=var.get() or str(Path.home()))
             if d:
                 var.set(str(Path(d)))
-        b = ttk.Button(app, text="Choose...", command=browse)
+        b = ttk.Button(page, text="Choose...", command=browse)
         b.grid(row=row + 2, column=1, padx=(10, 0), sticky="we")
         return e, b
     widgets = [*field(2, "1. Your Morrowind folder", "The folder the game is installed in. It has Morrowind.exe and a folder named "
@@ -527,7 +645,7 @@ def window(tk, filedialog, ttk):
     note = label("", 11, ASH, height=2)
     note.config(anchor="nw")
     note.grid(row=5, column=0, sticky="nw", pady=(2, 18))
-    find = ttk.Button(app, text="Find it for me")
+    find = ttk.Button(page, text="Find it for me")
     find.grid(row=5, column=1, padx=(10, 0), pady=(4, 18), sticky="nwe")
     widgets += [find, *field(6, "2. Where to save", f"A new folder named {MADE} is made in here. That is the one to copy to your Vita.",
                              to, "Where to make the folder to copy")]
@@ -536,7 +654,7 @@ def window(tk, filedialog, ttk):
     label("3. Plugins", 14, GOLD).grid(row=9, column=0, columnspan=2, sticky="w", pady=(16, 0))
     plug_note = label("", 12)
     plug_note.grid(row=10, column=0, columnspan=2, sticky="w", pady=(2, 4))
-    box = tk.Frame(app, bg=PLATE, highlightthickness=1, highlightbackground=BRONZE)
+    box = tk.Frame(page, bg=PLATE, highlightthickness=1, highlightbackground=BRONZE)
     box.grid(row=11, column=0, columnspan=2, sticky="we")
     canvas = tk.Canvas(box, bg=PLATE, height=150, highlightthickness=0)
     scroll = tk.Scrollbar(box, orient="vertical", command=canvas.yview)
@@ -552,7 +670,7 @@ def window(tk, filedialog, ttk):
         canvas.yview_scroll(steps, "units")
     for w_ in (canvas, inner):
         w_.bind("<Enter>", lambda e: [app.bind_all(k, wheel) for k in ("<MouseWheel>", "<Button-4>", "<Button-5>")])
-        w_.bind("<Leave>", lambda e: [app.unbind_all(k) for k in ("<MouseWheel>", "<Button-4>", "<Button-5>")])
+        w_.bind("<Leave>", lambda e: bind_sheet_wheel())
     plug = {"folder": None, "found": [], "have": [], "vars": {}, "boxes": {}, "whys": {}}
 
     def recheck():
@@ -593,19 +711,43 @@ def window(tk, filedialog, ttk):
         recheck()
 
     label(f"4. Processor cores to use (1 to {crew.most_jobs()} on this computer)", 14, GOLD).grid(row=12, column=0, columnspan=2, sticky="w", pady=(16, 0))
-    cores = tk.Frame(app, bg=NIGHT)
+    cores = tk.Frame(page, bg=NIGHT)
     cores.grid(row=13, column=0, columnspan=2, sticky="w", pady=(6, 0))
     fewer, more = ttk.Button(cores, text="\u2212", width=2), ttk.Button(cores, text="+", width=2)
     number = tk.Label(cores, text="", bg=NIGHT, fg=BONE, font=("", 16, "bold"), width=3)
     room = tk.Label(cores, text="", bg=NIGHT, fg=ASH, font=("", 11), justify="left", anchor="w")
     for k, x in enumerate((fewer, number, more, room)):
         x.grid(row=0, column=k, padx=(0, 14 if x is more else 4))
-    state = label("", 12)
-    state.grid(row=14, column=0, columnspan=2, sticky="w", pady=(16, 4))
-    bar = ttk.Progressbar(app, style="Gold.Horizontal.TProgressbar", maximum=1.0, length=640)
-    bar.grid(row=15, column=0, columnspan=2, sticky="we")
-    buttons = tk.Frame(app, bg=NIGHT)
-    buttons.grid(row=16, column=0, columnspan=2, pady=(18, 0))
+    # What it is doing, and when done what to do with it (and the plugins' report): a box a few lines high that scrolls
+    # when there is more
+    class StateBox:
+        def __init__(self):
+            self.frame = tk.Frame(foot, bg=NIGHT)
+            self.text = tk.Text(self.frame, height=2, width=74, bg=NIGHT, fg=BONE, font=("", 12), wrap="word", relief="flat",
+                                highlightthickness=0, borderwidth=0, cursor="arrow")
+            self.bar = tk.Scrollbar(self.frame, orient="vertical", command=self.text.yview)
+            self.text.configure(yscrollcommand=self.bar.set, state="disabled")
+            self.text.pack(side="left", fill="both", expand=True)
+
+        def config(self, text="", fg=BONE):
+            lines = text.count("\n") + 1 + len(text) // 80
+            self.text.configure(state="normal", fg=fg, height=max(2, min(5, lines)))
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", text)
+            self.text.configure(state="disabled")
+            if lines > 5:
+                self.bar.pack(side="right", fill="y", before=self.text)
+            else:
+                self.bar.pack_forget()
+
+        def grid(self, **k):
+            self.frame.grid(**k)
+    state = StateBox()
+    state.grid(row=0, column=0, columnspan=2, sticky="we", pady=(0, 6))
+    bar = ttk.Progressbar(foot, style="Gold.Horizontal.TProgressbar", maximum=1.0, length=640)
+    bar.grid(row=1, column=0, columnspan=2, sticky="we")
+    buttons = tk.Frame(foot, bg=NIGHT)
+    buttons.grid(row=2, column=0, columnspan=2, pady=(12, 0))
     go = ttk.Button(buttons, text="Convert", style="Go.TButton")
     go.grid(row=0, column=1)
     # (once there is something to show: then that is the thing to press, and converting again the other one)
@@ -618,7 +760,8 @@ def window(tk, filedialog, ttk):
             folder.grid(row=0, column=0, padx=(0, 14))
         else:
             folder.grid_remove()
-    app.columnconfigure(0, weight=1, minsize=610)
+    page.columnconfigure(0, weight=1, minsize=610)
+    foot.columnconfigure(0, weight=1)
     now = {"job": None, "began": 0.0, "done": None, "cores": crew.default_jobs()}
 
     def change(by=0):

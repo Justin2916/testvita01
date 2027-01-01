@@ -97,6 +97,9 @@ void Session::updateSky()
 	if (w.current < 0 || !w.cells[w.current].underSky())
 		return;
 	const SkyBodiesDef& sky = w.game.skyBodies;
+	// The pictures are read on the streaming core, one after another, each drawn once it's in: read here all at
+	// once they held the first frame outside for 2.8 s while the cells around were loading
+	auto skySoon = [&](const std::string& name) { return skyTexSoon(name, nullptr, false); };
 	GameDate d = w.date();
 	float h = d.hour;
 	float clear = w.weatherNow <= 1 ? 1.0f : w.weatherNow <= 3 ? 0.35f : 0.1f;   // clear / cloudy, foggy / overcast, worse
@@ -115,14 +118,14 @@ void Session::updateSky()
 		sun.dir[1] = -75.0f / len;
 		sun.dir[2] = 100.0f / len;
 		sun.size = 0.5f * 450.0f * 2.7f;
-		sun.tex = skyTex(sky.sun);
+		sun.tex = skySoon(sky.sun);
 		float edge = fminf(1.0f, fminf(st, 1.0f - st) * 20.0f);
 		u8 a = (u8)(255 * clear * fmaxf(0.0f, edge));
 		sun.rgba = 0x00FFFFFF | ((u32)a << 24);
 		g_skyBillboards.push_back(sun);
 		SkyBillboard glare = sun;
 		glare.size = sun.size * 2.6f;              // the sun flash (tx_sun_flash_grey_05), white, as bright as the sun
-		glare.tex = skyTex(sky.glare);
+		glare.tex = skySoon(sky.glare);
 		glare.additive = false;                    // (blended by its own alpha, as OpenMW's sky draws it)
 		glare.afterClouds = true;
 		glare.rgba = 0x00FFFFFF | ((u32)a << 24);
@@ -229,14 +232,14 @@ void Session::updateSky()
 		// the disk in the sky's colour, blended by its alpha; then the picture added, as bright as it is textured
 		if (!sky.circle[m].empty())
 		{
-			mb.tex = skyTex(sky.circle[m]);
+			mb.tex = skySoon(sky.circle[m]);
 			u32 c = 0;
 			for (int i = 0; i < 3; i++)
 				c |= (u32)(fminf(1.0f, fmaxf(0.0f, w.weatherColour(0, i))) * 255) << (8 * i);
 			mb.rgba = c | ((u32)a8 << 24);
 			g_skyBillboards.push_back(mb);
 		}
-		mb.tex = skyTex(m == 0 ? sky.masser[phase] : sky.secunda[phase]);
+		mb.tex = skySoon(m == 0 ? sky.masser[phase] : sky.secunda[phase]);
 		u32 lit = 0;
 		for (int k = 0; k < 3; k++)
 			lit |= (u32)(textured * moonTint[m][k]) << (8 * k);
@@ -254,10 +257,10 @@ void Session::updateSky()
 	else if (h < endH + 2.0f)
 		night = 1.0f - (h - endH) / 2.0f;
 	g_starAlpha = night * clear;
-	g_starTexture = skyTex(sky.stars);
+	g_starTexture = skySoon(sky.stars);
 	// the clouds: the weather's own picture, and the next weather's while it changes
 	int n = (int)w.game.weatherTypes.size();
-	g_cloudTex[0] = n ? skyTexSoon(w.game.weatherTypes[std::min(w.weatherNow, n - 1)].clouds, g_cloudTex[0], !g_cloudTex[0]) : nullptr;
+	g_cloudTex[0] = n ? skyTexSoon(w.game.weatherTypes[std::min(w.weatherNow, n - 1)].clouds, g_cloudTex[0], false) : nullptr;
 	g_cloudTex[1] = n && w.weatherNext != w.weatherNow
 		? skyTexSoon(w.game.weatherTypes[std::min(w.weatherNext, n - 1)].clouds, nullptr, false) : nullptr;
 	g_cloudBlend = g_cloudTex[1] ? w.weatherBlend : 0.0f;
@@ -821,8 +824,10 @@ void drawSkyBodies(const C3D_Mtx& view, bool secondEye, bool afterClouds)
 	{
 		if (sb.afterClouds != afterClouds)
 			continue;
-		if (slot >= kMax * 2 || !sb.tex)
+		if (slot >= kMax * 2)
 			break;
+		if (!sb.tex)
+			continue;          // (its picture still being read)
 		u8* v = ring + (slot++) * 4 * 24;
 		const float* ax = sb.fixed ? sb.axisU : right;
 		const float* ay = sb.fixed ? sb.axisV : up;

@@ -34,6 +34,12 @@ SceGxmMultisampleMode multisample();
 
 SceGxmContext* context();
 SceGxmShaderPatcher* patcher();
+// Programs compiled this session (none read from the VPK or the card)
+int compiledCount();
+// Capped frame pacing: how many refreshes frame number `frame` stays up at `cap` frames a second (40: 1 and 2 by turns),
+// and the game's time step for the frame about to be built, matched to when it will be seen (measured: the wall clock's)
+u32 paceHold(u32 frame, int cap);
+float paceDt(float measured);
 
 // A shader by its file's name (draw2d_v for shaders/draw2d_v.cg), registered with the patcher. nullptr: it neither
 // loaded nor compiled (the log says why)
@@ -58,6 +64,9 @@ void present();
 // While one of the system's dialogs is open (platform/vita/ime.cpp): it draws itself over each frame as it is presented
 void dialogOpen(bool on);
 void finish();
+// (#38, Note this moment) The last frame shown, at half size (480 x 272), as a 24-bit BMP. Waits for the GPU first; the
+// display buffer is read across the bus (about 2 MB of uncached memory touched: tens of milliseconds, once)
+bool saveLastFrameHalf(const char* path);
 // Memory the GPU reads this frame only (vertices, indices built each frame): from a pool emptied at beginFrame.
 // nullptr when the frame's pool is full
 void* frameAlloc(size_t size, size_t align = 16);

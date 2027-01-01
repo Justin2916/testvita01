@@ -98,6 +98,26 @@ def main():
         if not name.endswith(".dds"):
             (data / "Textures" / name.split("/")[-1]).write_bytes(blob)
     (data / "Morrowind.esm").write_bytes(b"not a game file")
+
+    # The converter's archive of Data Files' loose pictures (tools/convert/picturepack.py), made from a folder of its own
+    # by its own code and put beside Data Files: assets_test.cpp moves it in for its last checks
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "convert"))
+    import picturepack
+    src = root / "pictures-source"
+    (src / "Icons").mkdir(parents=True, exist_ok=True)
+    (src / "Icons" / "Shadow.txt").write_bytes(b"from the pack")
+    (src / "Icons" / "packonly.txt").write_bytes(b"pack only")
+    (src / "Textures" / "deep").mkdir(parents=True, exist_ok=True)
+    (src / "Textures" / "deep" / "inner.dds").write_bytes(b"deep in the pack")
+    (src / "Sound").mkdir(exist_ok=True)
+    (src / "Sound" / "not_a_picture.wav").write_bytes(b"left loose")
+    files = picturepack.pictures(src)
+    assert [r for r, _ in files] == ["Icons/Shadow.txt", "Icons/packonly.txt", "Textures/deep/inner.dds"], files
+    out = root / "vitawind-pictures.bsa"
+    assert picturepack.write(out, files)
+    assert picturepack.index_of(out) == {"icons\\shadow.txt": 13, "icons\\packonly.txt": 9, "textures\\deep\\inner.dds": 16}
+    assert picturepack.up_to_date(out, files)
+    assert picturepack.bsa_hash("textures\\tx_a.dds") == picturepack.bsa_hash("Textures/TX_A.dds")
     print("wrote", root)
 
 

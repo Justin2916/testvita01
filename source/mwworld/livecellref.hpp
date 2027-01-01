@@ -48,6 +48,8 @@ struct Ref
 	int flee = -1;                // AI flee set by scripts (-1: the record's)
 	int alarm = -1;               // AI alarm set by scripts
 	bool attacked = false;        // GetAttacked: someone hit them
+	bool swungAtPlayer = false;   // (#36) swung at the player in the fight under way (OpenMW's hit attempt actor): one that
+	                              // can't fight there then backs off rather than give up (npcCombat)
 	float start[4] = {};          // where the level placed it (x, y, z, yaw): SetAtStart / GetStartingPos
 	float startRot[2] = {};       // and its x / y rotation there
 	float boxStart[6] = {};       // its box there (min, max): a moving object's box follows it
@@ -151,6 +153,10 @@ struct Ref
 	bool facing = false;          // Face x y: turning to look at that point, then back to what it did (OpenMW's AiFace)
 	float faceAt[2] = {};
 	float attackTimer = 0.0f, hitAt = -1.0f;
+	// (#41, #7) Not saved: a blow's held wind-up (Session::blowWindup): when it's let go, where its group goes on from
+	// then (the hit nearer for a weaker blow), the group, and the blow's strength (0..1; -1 none drawn yet)
+	float releaseAt = -1.0f, releaseTo = 0.0f, blowStrength = -1.0f;
+	int releaseGroup = -1;
 	float home[3] = {};           // where the level placed them (wandering stays near it)
 	float wanderTo[2] = {}, wanderTimer = 0.0f;
 	float wanderFrom[2] = {}, wanderCheck = 0.0f;   // stuck detection: where they were a second ago
@@ -167,6 +173,9 @@ struct Ref
 	// hurt by the landing as the player is
 	bool falling = false;
 	float fallVz = 0.0f, fallTop = 0.0f, floorCheck = 0.0f;
+	// (#39) Not saved: stood on a floor since its cell came in (Session::actorGravity holds one that hasn't, with no floor
+	// under it, till the cells around it are in), and whether it's in World::loadedActors (rebuildLoadedLists)
+	bool settled = false, listed = false;
 	float fleeTimer = 0.0f;       // until the flee choice is made again (OpenMW's ActionFlee cooldown, 3 s)
 	u8 fleeState = 0;             // fleeing: 0 standing, 1 running blindly away, 2 running to fleeDest (OpenMW's FleeState)
 	float fleeRun = 0.0f;         // seconds run blindly

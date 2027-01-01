@@ -73,7 +73,7 @@ int World::spawnActor(const std::string& id, const float pos[3], float yaw, int 
 	}
 	refs[slot] = std::move(r);
 	refs[slot].spawnedRef = true;
-	refsChanged();
+	refsChanged(slot, 1);
 	spawned.push_back(slot);
 	startScriptFor(slot);
 	attachSpawned(slot);
@@ -240,7 +240,7 @@ void World::deleteRef(int ri)
 	hideRanges(*this, r);
 }
 
-int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int inCell)
+int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int inCell, float tilt, float spin)
 {
 	const Object* o = game.object(it.id);
 	if (!o || it.count <= 0)
@@ -262,7 +262,8 @@ int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int 
 	r.obj = o;
 	memcpy(r.pos, pos, sizeof(r.pos));
 	memcpy(r.home, pos, sizeof(r.home));
-	r.rot[0] = r.rot[1] = 0.0f;
+	r.rot[0] = tilt;
+	r.rot[1] = spin;
 	r.rot[2] = yaw;
 	r.count = it.count;
 	r.moved = true;
@@ -272,8 +273,8 @@ int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int 
 	r.dropState.charge = it.charge;
 	// A box to aim at: items are small
 	r.hasBox = true;
-	r.boxMin[0] = pos[0] - 18.0f; r.boxMin[1] = pos[1] - 18.0f; r.boxMin[2] = pos[2];
-	r.boxMax[0] = pos[0] + 18.0f; r.boxMax[1] = pos[1] + 18.0f; r.boxMax[2] = pos[2] + 16.0f;
+	r.boxMin[0] = pos[0] - 18.0f; r.boxMin[1] = pos[1] - 18.0f; r.boxMin[2] = pos[2] - (tilt != 0.0f ? 18.0f : 0.0f);
+	r.boxMax[0] = pos[0] + 18.0f; r.boxMax[1] = pos[1] + 18.0f; r.boxMax[2] = pos[2] + (tilt != 0.0f ? 18.0f : 16.0f);
 	memcpy(r.start, pos, sizeof(r.pos));
 	memcpy(r.boxStart, r.boxMin, sizeof(r.boxMin));
 	memcpy(r.boxStart + 3, r.boxMax, sizeof(r.boxMax));
@@ -285,7 +286,7 @@ int World::dropItem(const InventoryItem& it, const float pos[3], float yaw, int 
 	}
 	refs[slot] = std::move(r);
 	refs[slot].spawnedRef = true;
-	refsChanged();
+	refsChanged(slot, 1);
 	spawned.push_back(slot);
 	rebuildLoadedLists();
 	logf("world: dropped %d x %s at %.0f %.0f %.0f", it.count, it.id.c_str(), pos[0], pos[1], pos[2]);
@@ -373,7 +374,7 @@ int World::placeObject(const std::string& id, int cell, const float pos[3], floa
 	}
 	refs[slot] = std::move(r);
 	refs[slot].spawnedRef = true;
-	refsChanged();
+	refsChanged(slot, 1);
 	spawned.push_back(slot);
 	rebuildLoadedLists();
 	startScriptFor(slot);
@@ -716,9 +717,9 @@ bool World::deferEnable(const std::string& id, bool on)
 	return false;
 }
 
-int World::findRefAnywhere(const std::string& id)
+int World::findRefAnywhere(const std::string& id, int near)
 {
-	int r = findRef(id);
+	int r = findRef(id, near);
 	if (r >= 0)
 		return r;
 	auto it = game.refCells.find(lower(id));
@@ -728,12 +729,14 @@ int World::findRefAnywhere(const std::string& id)
 	for (int c : it->second)
 		if (c >= 0 && c < (int)cells.size() && !cells[c].refsLoaded)
 			read |= ensureRefs(c);
-	return read ? findRef(id) : -1;
+	return read ? findRef(id, near) : -1;
 }
 
-int World::findRef(const std::string& id) const
+int World::findRef(const std::string& id, int near) const
 {
-	// The first active reference with that id, else the first at all. By an index of the interned ids (Atoms are one copy
+	// The first active reference with that id (with `near`, one in its space before any other), else the first at all.
+	// (The prison ship's exterior and its hold kept in memory: a script on the ship outside switched off a crate of the
+	// same id in the hold, and the one outside floated over the water when the ship had gone) By an index of the interned ids (Atoms are one copy
 	// per text): a scan of every reference was milliseconds a call on an Old 3DS, and AI packages and scripts call it a frame
 	// (ids are lowercase nearly always: a lowered copy only for one that isn't)
 	bool upper = false;
@@ -744,39 +747,75 @@ int World::findRef(const std::string& id) const
 	const char* key = low.empty() ? nullptr : Atom::existing(low.data(), low.size());
 	if (!key)
 		return -1;
-	for (int pass = 0; pass < 2; pass++)
+	// The index, sorted: built again only once many slots were filled or let go of since (refsChanged, refsFreed), or a
+	// change nobody reported was met. Until then the slots filled since are in a table, and an entry whose slot holds
+	// something else now (or nothing) is passed over
+	if (refIndexStale || refIndexDead + (int)refIndexExtra.size() + refIndexAddedSlots > 4096 + (int)refIndex.size() / 2)
 	{
-		if (refIndexStale)
-		{
-			refIndex.clear();
-			refIndex.reserve(refs.size());
-			for (size_t i = 0; i < refs.size(); i++)
-				if (!refs[i].idLower.empty())
-					refIndex.push_back({ refs[i].idLower.c_str(), (int)i });
-			std::sort(refIndex.begin(), refIndex.end());
-			refIndexStale = false;
-		}
-		auto it = std::lower_bound(refIndex.begin(), refIndex.end(), std::make_pair(key, -1));
-		int other = -1;
-		bool stale = false;
-		for (; it != refIndex.end() && it->first == key; ++it)
-		{
-			int i = it->second;
-			if (i >= (int)refs.size() || refs[i].idLower.c_str() != key)
-			{
-				stale = true;              // (a change nobody reported: rebuilt once)
-				break;
-			}
-			if (active(i))
-				return i;
-			if (other < 0)
-				other = i;
-		}
-		if (!stale)
-			return other;
-		refIndexStale = true;
+		const u64 at = sysTick();
+		refIndex.clear();
+		refIndex.reserve(refs.size());
+		for (size_t i = 0; i < refs.size(); i++)
+			if (!refs[i].idLower.empty())
+				refIndex.push_back({ refs[i].idLower.c_str(), (int)i });
+		std::sort(refIndex.begin(), refIndex.end());
+		refIndexStale = false;
+		refIndexAdded.clear();
+		refIndexExtra.clear();
+		refIndexAddedSlots = 0;
+		refIndexDead = 0;
+		const float ms = (float)(sysTick() - at) * 1000.0f / kSysTickHz;
+		if (ms > 3.0f)
+			logf("world: the reference index (%d) built in %.1f ms", (int)refIndex.size(), ms);
 	}
-	return -1;
+	static std::vector<int> found;
+	found.clear();
+	auto it = std::lower_bound(refIndex.begin(), refIndex.end(), std::make_pair(key, -1));
+	for (; it != refIndex.end() && it->first == key; ++it)
+		if (it->second < (int)refs.size() && refs[it->second].idLower.c_str() == key)
+			found.push_back(it->second);
+	// The slots filled since, into the table (their ids are set by now: a cell reports its slots, then fills them)
+	for (auto& a : refIndexAdded)
+		for (int i = a.first; i < a.first + a.second && i < (int)refs.size(); i++)
+			if (!refs[i].idLower.empty())
+				refIndexExtra.emplace(refs[i].idLower.c_str(), i);
+	refIndexAdded.clear();
+	refIndexAddedSlots = 0;
+	bool added = false;
+	auto range = refIndexExtra.equal_range(key);
+	for (auto e = range.first; e != range.second; ++e)
+	{
+		const int i = e->second;
+		if (i < (int)refs.size() && refs[i].idLower.c_str() == key && std::find(found.begin(), found.end(), i) == found.end())
+			found.push_back(i), added = true;
+	}
+	if (added)
+		std::sort(found.begin(), found.end());     // (slot order, as the index gives them)
+	int other = -1, activeOther = -1, otherSame = -1, otherOutside = -1;
+	const bool placed = near >= 0 && near < (int)refs.size() && refs[near].cell >= 0;
+	for (int i : found)
+	{
+		if (active(i))
+		{
+			if (!placed || sameSpace(i, near))
+				return i;
+			if (activeOther < 0)
+				activeOther = i;
+		}
+		if (other < 0)
+			other = i;
+		if (otherSame < 0 && placed && sameSpace(i, near))
+			otherSame = i;
+		const int c = refs[i].cell;
+		if (otherOutside < 0 && c >= 0 && c < (int)cells.size() && !cells[c].interior)
+			otherOutside = i;
+	}
+	if (activeOther >= 0)
+		return activeOther;
+	// None in play: one in the caller's own space, else one outdoors before one in another interior. The census
+	// office's stats sheet switches off CharGen_crate_01_empty, which stands both in the ship's hold and on its deck
+	// outside: the hold's came first, and the deck's floated over the water once the ship had gone
+	return otherSame >= 0 ? otherSame : otherOutside >= 0 ? otherOutside : other;
 }
 
 int World::findActorRef(int actor) const
@@ -870,7 +909,31 @@ void World::setEnabled(int ri, bool on)
 	if (ri < 0)
 		return;
 	Ref& ref = refs[ri];
+	// Scripts call Enable / Disable every frame (the prison ship's collision walls): when nothing would change, done
+	if (ref.enabled == on && (ref.cell < 0 || !cells[ref.cell].live || ref.savedIndices.empty() == ref.visible()))
+		return;
 	ref.enabled = on;
+	// (the prison ship's things: which are switched, where, and the first time one goes, those still there; for the
+	// crate left floating off Seyda Neen's dock after character creation)
+	if (ref.idLower.compare(0, 7, "chargen") == 0)
+	{
+		logf("chargen: %s %s (ref %d, %s, at %.0f %.0f %.0f)", on ? "enabled" : "disabled", ref.id.c_str(), ri,
+			ref.cell >= 0 ? cells[ref.cell].file.c_str() : "nowhere", ref.pos[0], ref.pos[1], ref.pos[2]);
+		static bool listed = false;
+		if (!on && !listed)
+		{
+			listed = true;
+			for (int i = 0; i < (int)refs.size(); i++)
+				if (i != ri && refs[i].enabled && refs[i].idLower.compare(0, 7, "chargen") == 0)
+					logf("chargen: still there: %s (ref %d, %s, at %.0f %.0f %.0f, script %s)", refs[i].id.c_str(), i,
+						refs[i].cell >= 0 ? cells[refs[i].cell].file.c_str() : "nowhere", refs[i].pos[0], refs[i].pos[1],
+						refs[i].pos[2], refs[i].obj && !refs[i].obj->script.empty() ? refs[i].obj->script.c_str() : "none");
+		}
+	}
+	if (ref.actor >= 0)
+		if (Cell* c = cellOf(ri))
+			if (ref.cellActor >= 0 && ref.cellActor < (int)c->actors.size())
+				c->actors[ref.cellActor].radius = ref.dead || !ref.visible() ? 0.0f : 28.0f * ref.scaleFactor;   // (syncActor's)
 	if (ref.visible())
 		showRanges(*this, ref);
 	else
@@ -914,14 +977,23 @@ static void moverBoxes(const Ref& ref, const DoorMesh& mesh, std::vector<Collisi
 	{
 		if (!b.verts || !b.indices)
 			continue;
-		const u8* base = (const u8*)b.verts;
+		// (copied out of GPU memory first, in one pass each: read a vertex at a time there, each read a trip to RAM)
+		GpuStage stage;
+		u8* staged = stage.get((size_t)b.numVerts * b.stride + b.numIndices * 2);
+		if (staged)
+		{
+			memcpy(staged, b.verts, (size_t)b.numVerts * b.stride);
+			memcpy(staged + (size_t)b.numVerts * b.stride, b.indices, b.numIndices * 2);
+		}
+		const u8* base = staged ? staged : (const u8*)b.verts;
+		const u16* idx = staged ? (const u16*)(staged + (size_t)b.numVerts * b.stride) : b.indices;
 		for (u32 t = 0; t + 2 < b.numIndices; t += 3)
 		{
 			float tri[9];
 			bool ok = true;
 			for (int k = 0; k < 3 && ok; k++)
 			{
-				u32 vi = b.indices[t + k];
+				u32 vi = idx[t + k];
 				ok = vi < b.numVerts;
 				if (!ok)
 					break;
@@ -1022,12 +1094,63 @@ static void moverBoxes(const Ref& ref, const DoorMesh& mesh, std::vector<Collisi
 		}
 }
 
+// The world update's parts (#33: it took ~1.7x as long in #32 as in #29-#31, same save and route, on both settings):
+// microseconds summed until engine.cpp's line takes them each second. Poses counted, to tell more posing from slower
+// posing
+u64 g_worldPartUs[WORLD_PART_COUNT] = {};
+u32 g_worldPoses = 0, g_worldPosedActors = 0;
+PoseGroupCounts g_poseGroups[POSE_GROUP_COUNT];
+ViewEntryCounts g_viewEntries;
+
+// One posing (#35: actorAnimate's two halves timed apart, for the counts; the same calls in the same order as before)
+// With offscreenposes on (#35, off unless ux0:data/vitawind/offscreenposes is there) the clock moves on as ever, every
+// time, and only the bones of an actor the renderer didn't draw the frame before are left (actorBonesCatchUp brings them
+// up to it before anything reads them), unless they are a quarter of a second old: the clock, and so what plays, when it
+// ends, the idles' rolls, the footsteps and noises, is the same either way
+static void poseTimed(ActorSet& set, Actor& a, float dt, u32 frame, PoseGroupCounts& group, u64& poseUs)
+{
+	const u64 p0 = sysTick();
+	actorAdvance(set, a, dt);
+	const u64 p1 = sysTick();
+	if (g_offscreenPoses && !a.frozen && a.bonesFrame && !(a.drawnFrame && frame - a.drawnFrame <= 1))
+	{
+		if ((u32)sysTimeMs() - a.bonesMs < 250)
+		{
+			a.bonesBehind = true;
+			g_offscreenCounts.left++;
+			poseUs += p1 - p0;
+			group.poses++;
+			group.us += p1 - p0;
+			group.clockUs += p1 - p0;
+			return;
+		}
+		g_offscreenCounts.refreshed++;
+	}
+	actorPoseBones(set, a);
+	a.bonesBehind = false;
+	const u64 p2 = sysTick();
+	a.bonesFrame = frame;
+	a.bonesMs = (u32)sysTimeMs();
+	poseUs += p2 - p0;
+	group.poses++;
+	group.us += p2 - p0;
+	group.clockUs += p1 - p0;
+	group.bonesUs += p2 - p1;
+}
+
 void World::update(float dt)
 {
+	u64 partAt = sysTick();
+	auto part = [&](int which) {
+		const u64 now = sysTick();
+		g_worldPartUs[which] += now - partAt;
+		partAt = now;
+	};
 	time += dt;
 	gameHour += dt / 3600.0f * timescale();
 	syncTime();
 	updateWeather(dt);
+	part(WORLD_PART_WEATHER);
 	// Pose only actors near enough to be drawn (the towns have many more than the office)
 	// and pose the far ones less often (their re-skinning is rarer too, mwrender/renderingmanager.cpp)
 	float reach = here().fogEnd > 0.0f && !(here().flags & CELL_INTERIOR) ? fminf(here().fogEnd * drawScale,
@@ -1063,6 +1186,8 @@ void World::update(float dt)
 		for (size_t i = 0; i < full; i++)
 			inView[i].second->poseHz = g_profile.poseHz[0];
 	}
+	part(WORLD_PART_CHOOSE);
+	u64 poseUs = 0;
 	for (LoadedCell* l : loaded)
 	{
 		for (size_t k = 0; k < l->actors.actors.size(); k++)
@@ -1093,10 +1218,18 @@ void World::update(float dt)
 					a.fallFor = 0.0f;
 			}
 			if (a.ref < 0 || !refs[a.ref].visible() || d2 >= reach * reach)
+			{
+				a.wantDist = 0.0f;           // (#39: the way asked of it while unposed isn't its pace when it comes near)
 				continue;
+			}
 			// (paralyzed, alive: it stands frozen mid-move, its animation's time held: OpenMW's skipAnim)
 			if (!refs[a.ref].dead && !refs[a.ref].effects.empty() && actorEffect(a.ref, 45) > 0.0f)
 				continue;
+			// (#34's counts: a person or a creature, drawn last frame or not; nothing here changes who is posed)
+			const int ar = refs[a.ref].actor;
+			PoseGroupCounts& group = g_poseGroups[(ar >= 0 && game.actors[ar].creature ? POSE_GROUP_CREATURES_SHOWN
+				: POSE_GROUP_PEOPLE_SHOWN) + (a.drawnFrame && frame - a.drawnFrame <= 1 ? 0 : 1)];
+			group.near++;
 			a.pendingDt += dt;
 			if (byTime)
 			{
@@ -1109,7 +1242,8 @@ void World::update(float dt)
 				if (a.poseDue + 1e-4f >= interval)
 				{
 					a.poseDue = fminf(a.poseDue - interval, interval);
-					actorAnimate(l->actors, a, a.pendingDt);
+					poseTimed(l->actors, a, a.pendingDt, frame, group, poseUs);
+					g_worldPoses++;
 					a.pendingDt = 0.0f;
 					a.poses++;
 				}
@@ -1120,13 +1254,16 @@ void World::update(float dt)
 			u32 every = a.skinned ? actorSkinEvery(d2) : actorPoseEvery(d2);
 			if ((frame + k) % every == 0)
 			{
-				actorAnimate(l->actors, a, a.pendingDt);
+				poseTimed(l->actors, a, a.pendingDt, frame, group, poseUs);
+				g_worldPoses++;
 				a.pendingDt = 0.0f;
 				a.poses++;
 			}
 		}
 		l->cell.blockers.clear();
 	}
+	g_worldPartUs[WORLD_PART_POSE] += poseUs;
+	part(WORLD_PART_ACTORS);
 	for (int i : loadedDoors)
 	{
 		Ref& ref = refs[i];
@@ -1208,12 +1345,15 @@ void World::update(float dt)
 			}
 		}
 	}
+	part(WORLD_PART_DOORS);
 	for (int i : loadedActors)
 	{
 		if (refs[i].helloTimer > 0.0f)
 			refs[i].helloTimer -= dt;
 		refs[i].fitBox();          // however it moved (walking, scripts, a cell's state, a save)
 	}
+	g_worldPosedActors += (u32)loadedActors.size();
+	part(WORLD_PART_REST);
 }
 
 static bool isActivatable(const Ref& r);
@@ -1253,7 +1393,9 @@ float angleDelta(float a, float b)
 
 void World::rebuildLoadedLists()
 {
-	loadedActors.clear();
+	// (an actor new to the list has to stand on a floor again before it may fall: Session::actorGravity)
+	std::vector<int> was;
+	was.swap(loadedActors);
 	loadedDoors.clear();
 	loadedPickables.clear();
 	for (auto it = moverShapes.begin(); it != moverShapes.end();)
@@ -1270,7 +1412,16 @@ void World::rebuildLoadedLists()
 		if (r.hasBox && r.obj)
 			loadedPickables.push_back(i);        // whether it's usable right now is checked when picking
 	});
+	for (int i : loadedActors)
+		if (!refs[i].listed)
+			refs[i].settled = false;
+	for (int i : was)
+		if (i < (int)refs.size())
+			refs[i].listed = false;
+	for (int i : loadedActors)
+		refs[i].listed = true;
 	g_pickSerial++;
+	loadedListsSerial++;
 }
 
 static bool isActivatable(const Ref& r)

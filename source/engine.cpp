@@ -1,6 +1,9 @@
 // The game (Engine): start-up, the title screen, loading, input and the frame loop, shared by the Vita build and the PC
 // test build. Each build's entry file (source/platform/vita/main.cpp, tools/test/native/main_native.cpp) is a few lines:
 // what differs between them goes through platform/platform.hpp and the platform's headers, so the two can't drift apart.
+#include "mwbase/momentnote.hpp"
+#include "testdrive/benchmark.hpp"
+#include "version.hpp"
 #include "platform/sys.hpp"
 #include "platform/gpumem.hpp"
 #include "platform/pad.hpp"
@@ -25,6 +28,8 @@
 #include "platform/linear.hpp"
 #include "platform/memstat.hpp"
 #include "components/debug/debuglog.hpp"
+#include "components/debug/testswitch.hpp"
+#include "components/debug/measure.hpp"
 #include "components/debug/profile.hpp"
 #include "mwrender/renderingmanager.hpp"
 #include "platform/gamma.hpp"
@@ -34,6 +39,7 @@
 #include "testdrive/steprunner.hpp"
 #include "mwinput/inputmanagerimp.hpp"
 #include "mwgui/loadingscreen.hpp"
+#include "components/vfs/iostats.hpp"
 #include "components/vfs/manager.hpp"
 
 // Game data: the memory card's copy wins (the converter's output, copied over), else a copy packed into the VPK
@@ -48,6 +54,7 @@ static const char* kOpenMwDataFilesDir = "ux0:data/openmw/Data Files";
 // first (it writes to the log), the log, then the screen and the GPU's memory it is drawn in
 static void platformDown()
 {
+	Vfs::stopBackground();       // (already stopped on each way here: the last guard, before the log it writes to closes)
 	watchdogStop();
 	logExit();
 	diagExit();
@@ -107,15 +114,34 @@ bool Engine::prepare()
 	// The log first (ux0:data/vitawind/log.txt): everything after it says how it went
 	logInit();
 	crashHandlerInstall(0);
+	// (#38) the log describes the launch: how long the Vita had been on (a launch straight after a restart reads every
+	// file from the card again: the first load is slower), then the comparison switches on
+	{
+		const u64 up = sysUptimeMs();
+		logf("launch: the Vita on for %llu min %02llu s before this start%s", (unsigned long long)(up / 60000),
+			(unsigned long long)(up / 1000 % 60), up < 180000 ? " (just restarted: the first load reads all from the card)" : "");
+	}
+	testSwitchesInit();
 	// What this console can do (platform/console.hpp)
 	consoleProfileInit(sysHeapBytes());
 	// Morrowind's Data Files indexed, then the GPU's memory, and the diagnostic screen in it: from here on the Vita shows
 	// the log as it grows
 	struct stat st;
+#ifdef __vita__
+	// (#36: files read in 64 KB pieces, platform/vita/stdio.cpp; ux0:data/vitawind/smallreads present, the C library's own
+	// 1 KB as before, for comparison runs. Before anything is read)
+	{
+		extern bool g_bigReads;
+		g_bigReads = !testSwitch("smallreads");
+		logf(g_bigReads ? "card: files read in 64 KB pieces (#36)"
+			: "diagnostic: files read in the C library's 1 KB pieces as before #36 (smallreads): loading slower");
+	}
+#endif
 	const char* dataFilesDir = kDataFilesDir;
 	if (stat(kDataFilesDir, &st) != 0 && stat(kOpenMwDataFilesDir, &st) == 0)
 		dataFilesDir = kOpenMwDataFilesDir;
 	Vfs::init(dataFilesDir);
+	Vfs::probeCard();                   // (the card measured once: how archives are read, BUILD_PERFORMANCE_HISTORY.md)
 	gpuMemInit();
 	diagInit();
 	padInit();
@@ -124,10 +150,49 @@ bool Engine::prepare()
 	C2D_Init(4096);
 	C2D_Prepare();
 	linearLockInit();
+	logf("Vita-Wind build %d (commit %s)", kVitaWindBuild, VITAWIND_COMMIT);
 	logf("Vita-Wind start, heap %lu KB, GPU memory %lu KB, CDRAM %lu KB", (unsigned long)(sysHeapBytes() / 1024),
 		(unsigned long)(gpuMemTotal() / 1024), (unsigned long)(cdramTotal() / 1024));
 	logf("console: %s CPU, %s heap (%d objects, %u KB of sounds kept)", g_profile.slowCpu ? "slow" : "fast",
 		g_profile.smallHeap ? "small" : "large", g_profile.refBudget, g_profile.soundCacheBytes / 1024);
+	// (the check of the threads' C library state, sys.cpp: more threads than its table holds, made before anything else
+	// runs; ux0:data/vitawind/threadtest present)
+	if (testSwitch("threadtest"))
+		sysThreadTableTest(600);
+	// (#34: the attack on sight's shortcut checked against the full sum each time it's taken, disagreements logged;
+	// ux0:data/vitawind/fightcheck present. The check costs what the shortcut saves. #40: and the side check's list of
+	// those fighting, and the rays that pass a cell by: mwmechanics/actors.cpp, mwphysics/physicssystem.cpp)
+	{
+		extern bool g_fightCheck;
+		g_fightCheck = testSwitch("fightcheck");
+		if (g_fightCheck)
+			logf("diagnostic: the attack on sight's shortcut checked against the full sum, and #40's side check and rays the "
+				"long way too (fightcheck): fights cost more");
+		// (#35: the corner map's marker sizes worked out the way before #35 too, ux0:data/vitawind/mapcheck present: that
+		// run keeps the pause after a load)
+		extern bool g_mapCheck;
+		g_mapCheck = testSwitch("mapcheck");
+		if (g_mapCheck)
+			logf("diagnostic: the map's marker sizes checked against the way before #35 (mapcheck): the pause after a load stays");
+		// (#36: the cells in front and nearest first, mwworld/scene.cpp; ux0:data/vitawind/fixedcellorder present, the
+		// order as before #36, for comparison runs)
+		extern bool g_facingCellOrder;
+		g_facingCellOrder = !testSwitch("fixedcellorder");
+		logf(g_facingCellOrder ? "world: cells read nearest and in front first (#36)"
+			: "diagnostic: cells read in the order before #36 (fixedcellorder): north, east, south, west, then the corners");
+		// (#35's test, the normal way from #36, whatever the People's movement setting: the bones of those not on screen
+		// left behind their clock, which moves on as ever; mwrender/animation.hpp. Its safety counts stay in the log.
+		// ux0:data/vitawind/nooffscreenposes present: every actor's bones at its own rate as before #36, for comparison)
+		// (#36: textures kept after their last cell lets them go, up to 32 MB while 40 MB of graphics memory stays free,
+		// mwrender/objects.cpp; ux0:data/vitawind/nokeeptextures present, let go at once as before #36)
+		g_keepTextures = !testSwitch("nokeeptextures");
+		logf(g_keepTextures ? "textures: kept after their last cell lets them go, up to 32 MB while 40 MB of graphics memory "
+			"stays free (#36)" : "diagnostic: textures let go as soon as no cell holds them, as before #36 (nokeeptextures)");
+		g_offscreenPoses = !testSwitch("nooffscreenposes");
+		logf(g_offscreenPoses ? "world: the bones of those out of view left behind their animation's clock (offscreenposes, "
+			"normal from #36), brought up to it before anything shows or reads them; the clocks themselves as ever"
+			: "diagnostic: every actor's bones worked out at its own rate as before #36 (nooffscreenposes)");
+	}
 	gammaInit();
 	// The cells' collision and all a cell's read builds in an arena of their own, set aside while the heap is still whole
 	// (platform/cellarena.hpp): about 1.1 MB a cell, nine and to spare
@@ -142,6 +207,7 @@ bool Engine::prepare()
 	C3D_FrameEnd(0);
 	rendererInit();
 	uiInit();
+	gpuPrewarmShaders();
 	dataDir = stat(kCardDataDir, &st) == 0 ? kCardDataDir : kAppDataDir;
 	logf("data dir %s", dataDir);
 	Vfs::addLooseRoot(std::string(dataDir) + "/files");       // (the Vita converter's: tools/convert/vita.py)
@@ -153,6 +219,7 @@ bool Engine::prepare()
 	// (what is missing said on the screen, and what to do about it)
 	if (!setupReady(dataDir, dataFilesDir))
 	{
+		Vfs::stopBackground();
 		uiExit();
 		rendererExit();
 		C2D_Fini();
@@ -169,6 +236,25 @@ bool Engine::prepare()
 	session = new Session();
 	autoinput = loadAutoinput();
 	session->autotest = !autoinput.empty();
+	// The title's Options: the game's own Options screen, on the settings as saved (Session::start reads them again).
+	// Each change is saved as it's made, as in play. ([this]: the session in use, also after a save that wouldn't load)
+	g_titleOptions = [this](bool first) {
+		if (first)
+		{
+			session->loadSettings();
+			audioSetScales(session->effectsVolume / 100.0f, session->musicVolume / 100.0f);
+			session->atTitle = true;
+			session->openScreen(SCR_OPTIONS);
+		}
+		// (#37: the brightness moved on here too, as in play: only a loaded game moved it, so the Brightness bar's dark to
+		// light preview stood still on the title's Options. A title frame is a sixtieth of a second, near enough)
+		gammaUpdate(1.0f / 60.0f);
+		session->drawWideOptions();
+		if (session->screen != SCR_NONE)
+			return true;
+		session->atTitle = false;
+		return false;
+	};
 	// (a scripted run makes each crosshair pick the long way too, and the two must agree: worldPick)
 	g_pickCheck = session->autotest;
 	logBuffered(!session->autotest);          // play: the log written every 2 s, tests every line
@@ -213,8 +299,26 @@ bool Engine::prepare()
 		startTitleMusic(dataDir);
 		startupMovie(top, bottom, dataDir, "mw_logo", kMwLogoZoom, true);
 		startSave = titleScreen(top, bottom, dataDir);
+		// (#38) Options > Testing > Run the benchmark: a copy of the chosen save, played by itself (testdrive/benchmark.hpp)
+		while (startSave == kBenchmarkStart)
+		{
+			g_benchmarkAsked = false;
+			const std::string copy = benchmarkBegin();
+			if (!copy.empty())
+			{
+				startSave = copy;
+				benchmarkRun = true;
+				break;
+			}
+			startSave = titleScreen(top, bottom, dataDir, "The benchmark couldn't start: choose a save and record a route on "
+				"Options > Testing first (the log says which was missing).");
+		}
 		if (startSave == "quit")
 		{
+			// The background Data Files check ended first: it reads the file tables to the end, and #30 tore them down
+			// under it (the title's Quit crashed in mw-vfscheck)
+			logf("title: quit");
+			Vfs::stopBackground();
 			delete session;
 			audioExit();
 			uiExit();
@@ -238,6 +342,7 @@ bool Engine::prepare()
 		{
 			logf("heap: session %d KB", mallinfo().uordblks / 1024);
 			session->vm.load(session->w);
+			session->vm.readAhead(session->w);          // (#34: the arms read on a thread while the load goes on)
 			session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
 			logf("heap: + view model %d KB", mallinfo().uordblks / 1024);
 			uiLoadTheme(dataDir, session->w.game.ui);
@@ -247,6 +352,8 @@ bool Engine::prepare()
 	}
 	if (!testRun && !retryFromTitle(loaded))
 	{
+		logf("title: quit");
+		Vfs::stopBackground();
 		delete session;
 		audioExit();
 		uiExit();
@@ -258,6 +365,15 @@ bool Engine::prepare()
 	}
 	session->savePath = kSavePath;      // test runs still save (at the end of scripted input)
 	session->adoptOpenmw();
+	if (benchmarkRun && loaded)
+	{
+		// (#38) the benchmark's steps, run as play runs: real frame times, the buffered log (not a test's autotest)
+		benchmarkSteps(autoinput);
+		inputIndex = 0;
+		inputTime = 0.0f;
+		session->autotest = false;
+		logf("benchmark: %d steps", (int)autoinput.size());
+	}
 	memoryReserveTake();
 	logf("load %s in %llu ms, linear free %lu KB, heap used %d KB", loaded ? "ok" : "FAILED",
 		sysTimeMs() - loadStart, gpuMemAvail() / 1024, mallinfo().uordblks / 1024);
@@ -299,6 +415,7 @@ bool Engine::retryFromTitle(bool& loadedOut)
 		if (loadedOut)
 		{
 			session->vm.load(session->w);
+			session->vm.readAhead(session->w);          // (#34: the arms read on a thread while the load goes on)
 			session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
 			uiLoadTheme(dataDir, session->w.game.ui);
 			g_splashes = session->w.game.art.splash;
@@ -318,7 +435,12 @@ bool Engine::frame()
 		return false;
 
 	u64 now = sysTick();
-	float dt = fminf((float)(now - lastTick) / kSysTickHz, 0.1f);
+	// (#38: each frame's own time, for the always-on checks' cost line and the last 10 s Note this moment keeps)
+	measureFrame((float)(now - lastTick) * 1000.0f / kSysTickHz, loaded && !session->menuOpen());
+	if (loaded)
+		benchmarkFrame(*session, (float)(now - lastTick) * 1000.0f / kSysTickHz);
+	// (capped, the step the frame's refreshes take, so motion is even on the screen: platform/vita/gxm.cpp paceDt)
+	float dt = fminf(displayPacedDt((float)(now - lastTick) / kSysTickHz), 0.1f);
 	lastTick = now;
 	t += dt;
 
@@ -334,7 +456,9 @@ bool Engine::frame()
 	PlayerInput in = readInput(held, down, up, dt);
 	bool autoShotNow = false;
 
-	if (inputIndex < autoinput.size() && loaded)
+	if (loaded && g_benchmarkGuard && (down & KEY_START))
+		benchmarkStop(*session);           // (#38: Start stops the benchmark: its results so far)
+	if (inputIndex < autoinput.size() && loaded && !benchmarkHandsBack())
 	{
 		runScriptedStep(session, autoinput, inputIndex, inputTime, dt, in, down, held, ui, touching, autoShotNow, driver, chainMode, stepBlocking, stepShot);
 	}
@@ -406,14 +530,17 @@ bool Engine::frame()
 			bool classDesc = session->wantText == Session::TEXT_CLASSDESC;  // the made class's description (may be empty)
 			bool offer = session->wantText == Session::TEXT_OFFER;          // the gold offered in a barter: the number pad
 			bool count = session->wantText == Session::TEXT_BARTERCOUNT;  // how many of a stack: the number pad, no more digits than the stack has
-			std::string countHint = "How many? At most " + std::to_string(session->barterCountMax);
+			bool note = session->wantText == Session::TEXT_MAPNOTE;       // a map note (left empty: an edited one goes)
+			std::string countHint = "How many? (up to " + std::to_string(session->barterCountMax) + ")";
 			int maxChars = offer ? 6 : count ? (int)std::to_string(session->barterCountMax).size()
-				: console || classDesc ? 200 : 31;
-			const char* hint = offer ? "Your offer (gold)" : count ? countHint.c_str() : console ? "Script line, e.g. Player->AddItem gold_001 100" : search ? "Search"
+				: console || classDesc || note ? 200 : 31;
+			// (short: the Vita's keyboard shows it as its title, beside its own close button, and a long one ran under it)
+			const char* hint = offer ? "Your offer (gold)" : count ? countHint.c_str() : console ? "Script line" : search ? "Search"
+				: note ? "Map note"
 				: classDesc ? "Describe your class" : session->wantText == Session::TEXT_CLASSNAME ? "Name your class"
 				: session->screen == SCR_ENCHANT ? "Name the item" : "Name the spell";
 			bool confirmed = textInput(text, sizeof(text), hint, session->textNow().c_str(),
-				offer || count ? TEXT_INPUT_NUMBER : TEXT_INPUT_NORMAL, maxChars, !search && !console && !classDesc && !offer);
+				offer || count ? TEXT_INPUT_NUMBER : TEXT_INPUT_NORMAL, maxChars, !search && !console && !classDesc && !offer && !note);
 			session->setText(confirmed, text);
 			lastTick = sysTick();
 		}
@@ -460,6 +587,12 @@ bool Engine::frame()
 		MARK("session update");
 		session->frameDt = dt;         // (the frame's own time: a menu's panning goes on while the world stands still)
 		session->update(in, session->worldPaused() || g_halt ? 0.0f : dt);      // (a menu stops the world; the test driver keeps its own clock)
+		{
+			extern void activityMarks(Session&);
+			activityMarks(*session);       // (#38: "mark:" lines, the report's parts of a session)
+			benchmarkRecordTick(*session);  // (#38: Options > Testing > Record the route)
+			noteTick(*session);             // (#38: the game menu's Note this moment)
+		}
 		MARK("after update");
 		extern float g_profWorldMs;
 		g_profWorldMs += (sysTick() - updStart) * 1000.0f / kSysTickHz;
@@ -476,6 +609,7 @@ bool Engine::frame()
 		int gammaKept = g_gammaPct, autoGammaKept = g_autoGamma;     // (the new session reads settings.txt)
 		drawLoading(top, bottom, "Loading...");
 		std::string path = session->reloadPath.empty() ? kSavePath : session->reloadPath;
+		const u64 reloadStart = sysTimeMs();
 		logf("reload from %s, heap used %d KB", path.c_str(), mallinfo().uordblks / 1024);
 		session->shutdown();
 		logf("reload: after shutdown, heap used %d KB", mallinfo().uordblks / 1024);
@@ -489,6 +623,7 @@ bool Engine::frame()
 			if (loaded)
 			{
 				session->vm.load(session->w);
+				session->vm.readAhead(session->w);          // (#34: the arms read on a thread while the load goes on)
 				session->warmWeapon();          // (the first draw reads nothing: behind this loading screen)
 				uiLoadTheme(dataDir, session->w.game.ui);
 		g_splashes = session->w.game.art.splash;
@@ -499,7 +634,7 @@ bool Engine::frame()
 		session->savePath = kSavePath;
 		session->adoptOpenmw();
 		// a test reload: still a test (and still invincible if it was), its Display settings kept as the case set them
-		session->autotest = !autoinput.empty();
+		session->autotest = !autoinput.empty() && !g_benchmarkGuard;      // (#38: the benchmark's reload stays play)
 		// (a scripted run makes each crosshair pick the long way too, and the two must agree: worldPick)
 		g_pickCheck = session->autotest;
 		if (session->autotest)
@@ -511,6 +646,7 @@ bool Engine::frame()
 		session->testGod = testGodKept;
 		session->testGodBlows = testGodBlowsKept;
 		session->testLegit = testLegitKept;
+		benchmarkLoadTook((int)(sysTimeMs() - reloadStart));
 		lastTick = sysTick();
 		return true;
 	}
@@ -521,7 +657,9 @@ bool Engine::frame()
 		std::string text = "Loading " + session->w.cells[session->travelCell].name + "...";
 		drawLoading(top, bottom, text.c_str());
 		LoadingProgress progress(top, bottom, text);
+		const u64 travelStart = sysTimeMs();
 		session->finishTravel();
+		benchmarkLoadTook((int)(sysTimeMs() - travelStart));
 		lastTick = sysTick();
 		return true;
 	}
@@ -702,7 +840,10 @@ bool Engine::frame()
 		session->w.sunLook(sunDir, sunRgb, glare);
 		rendererSetSunLook(sunDir, sunRgb, glare);
 		rendererSetWaterBlack(session->w.game.waterBlack, session->w.game.waterGain);
-		rendererSetWaterPlane(here.hasWater() && !underwater, here.waterZ);
+		// (#42) The surface as drawn: the converter lays the open sea kSeaDrawnUnder under the water level outside
+		// (convert_cell.py SEA_DRAWN_UNDER; an interior's water at it). The sun road lay at the level itself, over shore
+		// ground between the two where no water shows: light patches on Seyda Neen's beach that changed with the view
+		rendererSetWaterPlane(here.hasWater() && !underwater, here.waterZ - (here.flags & CELL_INTERIOR ? 0.0f : kSeaDrawnUnder));
 		if (outdoors)
 			clear = ((u32)(dayFog[0] * 255) << 24) | ((u32)(dayFog[1] * 255) << 16) | ((u32)(dayFog[2] * 255) << 8) | 0xFF;
 		u32 curved = 0xFF;
@@ -785,6 +926,7 @@ bool Engine::frame()
 			session->aimShift = rendererStereoPixels(aimDepth, eye ? shift : -shift) - (eye ? -hudShift : hudShift);
 		extern int g_uiDraws;
 		g_uiDraws = 0;
+		const float saveBefore = g_profSaveMs;
 		if (loaded)
 		{
 			if (!g_hudOff && kOneScreen && displayPlaying)
@@ -820,6 +962,7 @@ bool Engine::frame()
 		C2D_Flush();
 		C2D_ViewReset();
 		drawProfAdd(DRAWP_HUD, drawSince);
+		g_profDraw[DRAWP_HUD] -= g_profSaveMs - saveBefore;      // (a save from a menu: shown as "save", not as the HUD)
 		uiPeakTop = std::max(uiPeakTop, g_uiDraws);
 	}
 	// The HUD (no menu, no message up) is drawn every third frame, and then only what changed, over its picture kept on
@@ -876,7 +1019,7 @@ bool Engine::frame()
 		logf("frame %d: submitted", traced++);
 	// The frame rate the session asks for (an Old 3DS: 30 or 20, Session::adaptView)
 	static int capNow = 60;
-	int capWant = session->autotest && !g_testFrameCap ? 60 : pausedBoost ? 60 : session->frameCap;
+	int capWant = session->autotest && !g_testFrameCap ? 60 : pausedBoost ? 60 : std::min(session->frameCap, g_picture.fpsCap);
 	if (loaded && capWant != capNow)
 	{
 		capNow = capWant;
@@ -887,7 +1030,7 @@ bool Engine::frame()
 		session->noteRenderCost(C3D_GetProcessingTime(), C3D_GetDrawingTime(), stereoOn, eyeCmd);
 		float updateMs = (float)(workEnd - now) * 1000.0f / kSysTickHz;
 		// (not while a script runs: its steps would change the view by chance; GPUMODEL:on is a test of just that)
-		if ((poseIndex >= autocam.size() && inputIndex >= autoinput.size()) || g_testGpuModel)
+		if ((poseIndex >= autocam.size() && (inputIndex >= autoinput.size() || g_benchmarkGuard)) || g_testGpuModel)
 			session->adaptView(fmaxf(updateMs + C3D_GetProcessingTime(), C3D_GetDrawingTime()));
 	}
 
@@ -898,7 +1041,7 @@ bool Engine::frame()
 			"greet", "sound", "tail", "screens", "controls", "scene", "aim", "viewmodel", "gravity", "effects" };
 		static const char* const kDraws[DRAWP_COUNT] = { "wait", "sky", "cull", "opaque", "distant", "layers", "blend", "extras",
 			"hud", "bottom", "map" };
-		static float partsWere[PROF_COUNT], drawsWere[DRAWP_COUNT];
+		static float partsWere[PROF_COUNT], drawsWere[DRAWP_COUNT], saveWas = 0.0f;
 		static u64 told = 0, frameWas = 0;
 		static float toldMs = 0.0f;
 		const float total = (float)(sysTick() - now) * 1000.0f / kSysTickHz, between = (float)(now - frameWas) * 1000.0f / kSysTickHz;
@@ -918,12 +1061,18 @@ bool Engine::frame()
 				snprintf(part, sizeof(part), " %s%s %.1f", draw ? "draw " : "", draw ? kDraws[k] : kParts[k], ms);
 				line += part;
 			}
+			if (g_profSaveMs - saveWas >= 1.5f)
+			{
+				snprintf(part, sizeof(part), " save %.1f", g_profSaveMs - saveWas);
+				line += part;
+			}
 			logf("slow frame: %.1f ms (update %.1f, %.1f since the last began, memory back %.1f):%s", total,
 				(float)(workEnd - now) * 1000.0f / kSysTickHz, between, retireMs, line.c_str());
 		}
 		frameWas = now;
 		memcpy(partsWere, g_profParts, sizeof(partsWere));
 		memcpy(drawsWere, g_profDraw, sizeof(drawsWere));
+		saveWas = g_profSaveMs;
 	}
 
 	frames++;
@@ -944,22 +1093,108 @@ bool Engine::frame()
 			(pp[PROF_AI] - pp[PROF_DETECT] - pp[PROF_FX]) / frames, pp[PROF_SCRIPTS] / frames, pp[PROF_OTHER] / frames,
 			pp[PROF_DETECT] / frames, pp[PROF_FX] / frames, pp[PROF_GREET] / frames, pp[PROF_SOUND] / frames,
 			pp[PROF_TAIL] / frames, g_profActorsMs / frames, g_drawnBatches, g_culledBatches, stereoOn ? "on" : "off");
+		// (#33: the world update's parts, and a fixed sum timed on the main thread: the same work every second, so a
+		// slower console or a busier main core shows there and not only in the game's own parts)
+		{
+			extern u64 g_worldPartUs[WORLD_PART_COUNT];
+			extern u32 g_worldPoses, g_worldPosedActors;
+			volatile float acc = 0.0f;
+			const u64 c0 = sysTick();
+			for (int i = 0; i < 1000; i++)
+				acc = acc + sinf((float)i * 0.001f) * 0.5f;
+			const u64 checkUs = sysTick() - c0;
+			const float f = frames > 0 ? (float)frames : 1.0f;
+			logf("profile world: weather %.2f choosing %.2f actors %.2f (posing %.2f: %.1f poses a frame, %.1f us each) doors %.2f "
+				"the rest %.2f ms a frame; %.1f actors near; cpu check %llu us", g_worldPartUs[WORLD_PART_WEATHER] / 1000.0f / f,
+				g_worldPartUs[WORLD_PART_CHOOSE] / 1000.0f / f, g_worldPartUs[WORLD_PART_ACTORS] / 1000.0f / f,
+				g_worldPartUs[WORLD_PART_POSE] / 1000.0f / f, g_worldPoses / f,
+				g_worldPoses ? (float)g_worldPartUs[WORLD_PART_POSE] / g_worldPoses : 0.0f, g_worldPartUs[WORLD_PART_DOORS] / 1000.0f / f,
+				g_worldPartUs[WORLD_PART_REST] / 1000.0f / f, g_worldPosedActors / f, (unsigned long long)checkUs);
+			for (auto& u : g_worldPartUs)
+				u = 0;
+			{
+				const u64* sp = g_soundPartTicks;
+				auto ms = [&](int k) { return (float)sp[k] * 1000.0f / kSysTickHz / f; };
+				logf("profile sound: voices and mouths %.2f steps %.2f animation keys %.2f idle %.2f water and loops %.2f "
+					"weather and music %.2f region %.2f mixer %.2f ms a frame", ms(SOUND_PART_VOICES), ms(SOUND_PART_STEPS),
+					ms(SOUND_PART_ANIM), ms(SOUND_PART_IDLE), ms(SOUND_PART_LOOPS), ms(SOUND_PART_WEATHER), ms(SOUND_PART_REGION),
+					ms(SOUND_PART_MIXER));
+				for (auto& u : g_soundPartTicks)
+					u = 0;
+			}
+			g_worldPoses = g_worldPosedActors = 0;
+			// (#34, measurement only: the posing's people and creatures, drawn on screen the frame before or out of view;
+			// near: those near enough to be posed, a frame)
+			static const char* const kGroups[POSE_GROUP_COUNT] = { "people on screen", "people out of view",
+				"creatures on screen", "creatures out of view" };
+			std::string line;
+			for (int g = 0; g < POSE_GROUP_COUNT; g++)
+			{
+				const PoseGroupCounts& c = g_poseGroups[g];
+				char part[128];
+				snprintf(part, sizeof(part), "%s%s %.1f near, %.1f poses %.2f ms (%.0f us each: clock %.0f, bones %.0f)", g ? "; " : "",
+					kGroups[g], c.near / f, c.poses / f, c.us / 1000.0f / f, c.poses ? (float)c.us / c.poses : 0.0f,
+					c.poses ? (float)c.clockUs / c.poses : 0.0f, c.poses ? (float)c.bonesUs / c.poses : 0.0f);
+				line += part;
+				g_poseGroups[g] = PoseGroupCounts();
+			}
+			logf("profile poses a frame: %s", line.c_str());
+			// (#35, measurement only: the Motion setting's posing rates, and those the renderer drew that it didn't the
+			// frame before: a second, their bones' age then, and how many had bones from an earlier frame than that one)
+			const ViewEntryCounts& v = g_viewEntries;
+			logf("profile poses: motion setting %d (%.0f, %.0f and %.0f a second: the %d most in view, the rest ahead, the rest); "
+				"came into view %u times (%u not posed by the world yet), their bones %.0f ms old on average (most %u ms), %u of "
+				"them from before that frame", g_picture.motion, g_profile.poseHz[0], g_profile.poseHz[1], g_profile.poseHz[2],
+				g_profile.poseFull, v.came, v.unposed, v.came > v.unposed ? (float)v.ageMs / (v.came - v.unposed) : 0.0f, v.maxMs,
+				v.notThisFrame);
+			g_viewEntries = ViewEntryCounts();
+			if (g_offscreenPoses)
+			{
+				const OffscreenPoseCounts& o = g_offscreenCounts;
+				logf("offscreenposes: bones left behind %u times, worked out again a quarter of a second on %u times; brought up to "
+					"the clock %u times before the view test, %u after it (none expected), %u for effects; %u checked for being left "
+					"out wrongly, %u were (none expected)", o.left, o.refreshed, o.beforeView, o.afterView, o.forEffects, o.checked,
+					o.wronglyHidden);
+				g_offscreenCounts = OffscreenPoseCounts();
+			}
+		}
 		logf("profile other: screens %.2f controls %.2f scene %.2f aim %.2f viewmodel %.2f gravity %.2f effects %.2f ms",
 			pp[PROF_O_SCREENS] / frames, pp[PROF_O_CONTROLS] / frames, pp[PROF_O_SCENE] / frames, pp[PROF_O_AIM] / frames,
 			pp[PROF_O_VIEWMODEL] / frames, pp[PROF_O_GRAVITY] / frames, pp[PROF_O_EFFECTS] / frames);
 		const float* pd = g_profDraw;
 		logf("profile draw: wait %.2f sky %.2f cull %.2f opaque %.2f distant %.2f layers %.2f actors %.2f blend %.2f "
 			"extras %.2f hud %.2f bottom %.2f map %.2f ms, ui draws top %d bottom %d, "
-			"calls disp %d rays %d floors %d steps %d objects %d, replay %d/%d",
+			"calls disp %d rays %d floors %d steps %d objects %d, replay %d/%d, rays past a cell %d",
 			pd[DRAWP_WAIT] / frames, pd[DRAWP_SKY] / frames, pd[DRAWP_CULL] / frames, pd[DRAWP_OPAQUE] / frames,
 			pd[DRAWP_DISTANT] / frames, pd[DRAWP_LAYERS] / frames, g_profActorsMs / frames, pd[DRAWP_BLEND] / frames,
 			pd[DRAWP_EXTRAS] / frames, pd[DRAWP_HUD] / frames, pd[DRAWP_BOTTOM] / frames, pd[DRAWP_MAP] / frames,
 			uiPeakTop, uiPeakBottom, g_profCalls[PCALL_DISPOSITION] / frames, g_profCalls[PCALL_RAYS] / frames,
 			g_profCalls[PCALL_FLOORS] / frames, g_profCalls[PCALL_STEPS] / frames, g_profCalls[PCALL_OBJECTS] / frames,
-			g_replayCount, g_replayMissed);
+			g_replayCount, g_replayMissed, g_profCalls[PCALL_RAYS_PASSED] / frames);
 		g_replayCount = g_replayMissed = 0;
-		logf("view distance %d%%, frame work %.2fms, gpu work %u draws %u triangles a frame", (int)(session->viewScale * 100.0f),
-			session->workCost, secDraws / (frames ? frames : 1), secTris / (frames ? frames : 1));
+		extern void hudPartsLog(float hudMs);
+		hudPartsLog(pd[DRAWP_HUD] / frames);      // (the HUD's parts, when it was costly: mwgui/playhud.cpp)
+		// (viewScale is the controller's, which moves in every mode; what is drawn is viewNow: #29's "40, full view" log
+		// showed 60-300% here while it drew the whole view)
+		// (#36: the view no longer closes in by itself, so the setting is the frame rate limit's: "40, full view" as before,
+		// "60, full view" for none; a log before #36 can say "60, view adapts")
+		{
+			const int vm = session->viewMode;
+			char setting[24];
+			snprintf(setting, sizeof(setting), "%d, full view", g_picture.fpsCap >= 60 ? 60 : g_picture.fpsCap);
+			logf("view distance %d%% (drawn %d%%, %s, limit %d, %s), frame work %.2fms, gpu work %u draws %u triangles a frame",
+				(int)(session->viewScale * 100.0f), (int)(session->viewNow() * 100.0f),
+				vm == Session::VIEW_AUTO ? "adapts" : vm == Session::VIEW_MAX ? "full" : vm == Session::VIEW_MIN ? "shortest" : "middle", g_picture.fpsCap,
+				vm == Session::VIEW_AUTO ? "test, view adapts" : setting, session->workCost, secDraws / (frames ? frames : 1),
+				secTris / (frames ? frames : 1));
+		}
+		{
+			extern int g_distantSwaps, g_distantPartFrames, g_distantFrames;
+			if (g_distantFrames)         // (outdoors, the distant land drawn: zeros too, so a log without the line is older)
+				logf("distant: far cells swapped for their square %d times; a far cell drawn past the near view's end in %d of "
+					"%d frames", g_distantSwaps, g_distantPartFrames, g_distantFrames);
+			g_distantSwaps = g_distantPartFrames = g_distantFrames = 0;
+		}
 		secDraws = secTris = 0;
 		g_profActorsMs = g_profWorldMs = 0.0f;
 		for (auto& p : g_profParts)
@@ -987,13 +1222,38 @@ bool Engine::frame()
 		// a spurious out-of-memory that purged far cells and churned the heap it was watching
 		if (walkHeap)
 			heapNote(heapInUse());      // (the arenas' spare room counted free, as the room checks count it)
-		static int heapSecs = 0;
+		// The heap line at every walk (the Vita: once a minute, to follow memory through a long session, the distant block
+		// with it); the biggest-block probe only every fifth, as before #30 (every 5 minutes on the Vita, 5 s on the PC):
+		// it holds nearly all the free heap for a moment, and #30 had made it five times as often. Between probes the line
+		// gives the last probe's answer and its age
+		static int heapSecs = 4;         // (the first walk probes: a line from the first minute on)
+		static size_t biggest = 0;
+		static u64 biggestAt = 0;
 		if (walkHeap && ++heapSecs >= 5 && !session->w.streamJob)
 		{
 			heapSecs = 0;
-			logf("heap: %dKB used, %uKB peak, %uKB in the biggest free block, %dKB in holes, %d objects in memory (%d slots)",
-				mallinfo().uordblks / 1024, (unsigned)(heapHighWater() / 1024), (unsigned)(heapLargestBlock() / 1024),
-				mallinfo().fordblks / 1024, session->w.refsInMemory(), (int)session->w.refs.size());
+			biggest = heapLargestBlock();
+			biggestAt = sysTimeMs();
+		}
+		if (walkHeap && (kOneScreen || heapSecs == 0) && biggestAt)
+		{
+			const auto mi = mallinfo();
+			const unsigned ageS = (unsigned)((sysTimeMs() - biggestAt) / 1000);
+			char age[32] = "";
+			if (ageS > 1)
+				snprintf(age, sizeof(age), " (probed %u s ago)", ageS);
+			logf("heap: %dKB used, %uKB peak, %uKB in the biggest free block%s, %dKB in holes, %d objects in memory "
+				"(%d slots), distant block %uKB", mi.uordblks / 1024, (unsigned)(heapHighWater() / 1024),
+				(unsigned)(biggest / 1024), age, mi.fordblks / 1024, session->w.refsInMemory(), (int)session->w.refs.size(),
+				(unsigned)(distantKeptBytes() / 1024));
+			logf("threads: %d made so far, %d given no C library state at first", sysThreadsMade(), sysLibcStateRetries());
+		}
+		static int ioSecs = 0;
+		if (++ioSecs >= 10)
+		{
+			ioSecs = 0;
+			ioLogSummary();               // card reads by thread, and how busy each thread was (components/vfs/iostats.hpp)
+			textureRereadLog(session->w.textures);      // textures read again after being let go (mwrender/objects.cpp)
 		}
 		uiCheckTheme();                   // the UI's textures still as loaded (a monitor)
 		uiArtIdle();                      // pictures not shown for a while give their memory back
@@ -1021,6 +1281,9 @@ void Engine::shutdown()
 		stepStart = now;
 		MARK(mark);
 	};
+	exitStep("exit: data files check");
+	Vfs::stopBackground();
+	logf("threads: %d made this session, %d given no C library state at first", sysThreadsMade(), sysLibcStateRetries());
 	exitStep("exit: sensors");
 	gyroStop();
 	// A background autosave still writing stops between blocks (the last good save stays); Save and quit wrote

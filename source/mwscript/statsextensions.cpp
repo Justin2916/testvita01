@@ -317,7 +317,9 @@ std::optional<float> statsExtensions(Ctx& c, const Node& n, World& w, bool onPla
 			return f[0] >= r->boxMin[0] && f[0] <= r->boxMax[0] && f[1] >= r->boxMin[1] && f[1] <= r->boxMax[1]
 				&& f[2] > top - 20.0f && f[2] < top + 70.0f;
 		};
-		if (over(w.player.feet) && w.player.onGround)
+		// (only one standing on it: OpenMW 0.52's #9257, movementsolver.cpp, a flying or levitating actor is never
+		// "standing on" what it touches, as in Morrowind, where Levitate carries you over lava unhurt)
+		if (over(w.player.feet) && w.player.onGround && w.player.levitate <= 0.0f && !w.player.flying)
 		{
 			if (rate > 0.0f)
 				c.host.hurtPlayer(rate * c.dt);
@@ -326,7 +328,9 @@ std::optional<float> statsExtensions(Ctx& c, const Node& n, World& w, bool onPla
 		}
 		w.forLoadedActors([&](int i) {
 			Ref& a = w.refs[i];
-			if (i == ref || a.dead || !a.visible() || a.actor < 0 || !over(a.pos))
+			if (i == ref || a.dead || !a.visible() || a.actor < 0 || !over(a.pos) || a.falling)
+				return;
+			if ((a.recType == REC_CREA && (w.game.actors[a.actor].afloat & 0x20)) || w.actorLevitating(a))
 				return;
 			a.health = fminf(a.healthMax > 0.0f ? a.healthMax : a.health, a.health - rate * c.dt);
 			if (a.health <= 0.0f)

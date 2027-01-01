@@ -145,6 +145,10 @@ struct Actor
 	float poseDue = -1.0f;             // ConsoleProfile::poseHz: time toward the next pose (-1: not started); its rate now
 	float poseHz = 0.0f;
 	u32 poses = 0;                     // poses made (tests)
+	u32 drawnFrame = 0;                // World::frame when the renderer last drew it (#34's pose counts: on screen or not)
+	u32 bonesFrame = 0, bonesMs = 0;   // World::frame and sysTimeMs when World::update last worked out its bones (#35)
+	bool bonesBehind = false;          // offscreenposes: its clock moved on without its bones (actorBonesCatchUp)
+	u32 hideCheckMs = 0;               // ... and when the renderer last checked it wasn't left out wrongly
 	float fallFor = 0.0f;              // dead, world time its death has stood short of its end (World::update's check)
 	u32 groupStarts = 0;               // groups started (tests: a fighter flipping between running and standing)
 	int legGroup = -1;                 // a blow going while the actor walks on: the legs play this movement group on their own
@@ -156,7 +160,11 @@ struct Actor
 	float headYaw = 0.0f;             // head turned this far (radians, around the actor's up axis)
 	float headPitch = 0.0f;           // and tilted (radians, up positive), after the turn
 	float rate = 1.0f;                 // animation speed: walk / run cycles follow how fast the actor moves
+	float playRate = 1.0f;             // (#40) ... any other group's: a blow at its weapon's speed (actorPlay sets 1)
 	float lastXY[2] = { 1e9f, 1e9f };  // where it stood last frame
+	float lastZ = 0.0f;                // ... and how high (#39: a flier's climb and dive count toward its pace)
+	float wantDist = 0.0f;             // (#39) the way the AI asked it to go since it was last posed (Session::npcStep)
+	float pace = 0.0f;                 // (#39) the speed its walk / run cycle follows: moved or asked, the more
 	bool showWeapon = false;
 	bool torchOut = false;             // holds its torch out (night, out of a fight: World::actorTorchOut)
 	bool torchSprites = false;         // its torch's fire and smoke are particles now (Session::updateTorchFx): not its quads
@@ -237,6 +245,23 @@ void actorsFree(ActorSet& set);
 // Advances the idle animation and blinking, and poses the skeleton.
 bool sprayRises(const std::string& texName);   // a torch's fire or smoke quad, by its picture
 void actorAnimate(ActorSet& set, Actor& a, float dt);
+// actorAnimate's two halves (#35): the clock (what plays and how far in: the game reads it) and the bones for it (only
+// drawing and spells' effects on a bone read them)
+void actorAdvance(ActorSet& set, Actor& a, float dt);
+void actorPoseBones(ActorSet& set, Actor& a);
+// #35's offscreenposes, the normal way from #36 (g_offscreenPoses; ux0:data/vitawind/nooffscreenposes turns it off): World::update moves every
+// actor's clock on as ever but leaves the bones of one not drawn the frame before (worked out again four times a second
+// all the same: its box for the view test stays near its shape). Whatever reads the bones calls this first, so none is
+// read behind its clock: the renderer before it decides on an actor near the view and before it draws one, a spell's
+// effect on a bone, a creature's sprays, the tests. True when it had to. frame: World::frame
+extern bool g_offscreenPoses;
+bool actorBonesCatchUp(ActorSet& set, Actor& a, u32 frame);
+// (its counts, logged each second while it's on: engine.cpp)
+struct OffscreenPoseCounts
+{
+	unsigned left = 0, refreshed = 0, beforeView = 0, afterView = 0, forEffects = 0, wronglyHidden = 0, checked = 0;
+};
+extern OffscreenPoseCounts g_offscreenCounts;
 // Rewrites animated vertex positions (skinned meshes, morphing heads). Call after C3D_FrameBegin.
 void actorDeform(ActorSet& set, Actor& a);
 // How rarely (in frames) an actor squared-distance-from-the-camera away is posed and re-skinned: the far ones less

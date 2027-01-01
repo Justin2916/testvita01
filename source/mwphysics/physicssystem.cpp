@@ -6,6 +6,8 @@
 #include "platform/memstat.hpp"
 #include "components/debug/profile.hpp"
 #include "components/misc/planes.hpp"
+#include "components/debug/debuglog.hpp"
+#include "mwmechanics/fightterm.hpp"
 
 // Reads n indices stored as u16 (width 2) or u32 (width 4), padded to 4 bytes; planes of
 // differences in format 7. These arrays are a cell's single biggest heap blocks: tryResize, so a
@@ -385,11 +387,51 @@ bool collisionFootFloor(CollisionMesh& m, float x, float y, float reach, float z
 // the grid cells along the segment
 static const float kEdgeSlack = 1e-3f;
 
-bool collisionRaycast(CollisionMesh& m, const float a[3], const float b[3], float* tOut)
+static bool raycastWalk(CollisionMesh& m, const float a[3], const float b[3], float* tOut, float* nOut);
+
+// (#40) A segment that passes by the mesh's grid altogether, a cell or more off every side of it, meets none of its
+// triangles: the walk below looks at the grid cells round each point along it, and none of those is the grid's. Told so
+// without the walk, the same answer: a line of sight is asked of every loaded cell (World::lineOfSight), and most of
+// them it never comes near; it walked each of them a step at a time, checking the 9 cells round every step. (Two cells'
+// margin: rounding can't put a point the walk tests inside what this leaves out)
+static bool raycastPassesBy(const CollisionMesh& m, const float a[3], const float b[3])
+{
+	const float lo[2] = { fminf(a[0], b[0]), fminf(a[1], b[1]) }, hi[2] = { fmaxf(a[0], b[0]), fmaxf(a[1], b[1]) };
+	const float margin = 2.0f * m.cellSize;
+	return hi[0] < m.originX - margin || lo[0] > m.originX + m.nx * m.cellSize + margin || hi[1] < m.originY - margin
+		|| lo[1] > m.originY + m.ny * m.cellSize + margin;
+}
+
+bool collisionRaycast(CollisionMesh& m, const float a[3], const float b[3], float* tOut, float* nOut)
 {
 	if (m.nx == 0)
 		return false;
 	g_profCalls[PCALL_RAYS]++;
+	if (raycastPassesBy(m, a, b))
+	{
+		g_profCalls[PCALL_RAYS_PASSED]++;
+		// (ux0:data/vitawind/fightcheck: walked all the same, and told if it met anything)
+		if (g_fightCheck)
+		{
+			float t = 2.0f;
+			g_fightCounts.raysCompared++;
+			if (raycastWalk(m, a, b, &t, nullptr))
+			{
+				static unsigned told = 0;
+				g_fightCounts.raysDisagreed++;
+				if (++told <= 20)
+					logf("fightcheck: DISAGREE on a ray from %.0f %.0f %.0f to %.0f %.0f %.0f: passed by a mesh it meets at %.3f "
+						"(the walk is used)", a[0], a[1], a[2], b[0], b[1], b[2], t);
+				return raycastWalk(m, a, b, tOut, nOut);
+			}
+		}
+		return false;
+	}
+	return raycastWalk(m, a, b, tOut, nOut);
+}
+
+static bool raycastWalk(CollisionMesh& m, const float a[3], const float b[3], float* tOut, float* nOut)
+{
 	nextQuery(m);
 	float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
 	float len = sqrtf(d[0] * d[0] + d[1] * d[1]);
@@ -441,7 +483,16 @@ bool collisionRaycast(CollisionMesh& m, const float a[3], const float b[3], floa
 						continue;
 					float tt = dot(e2, qv) * inv;
 					if (tt >= 0.0f && tt <= 1.0f && tt < best)
+					{
 						best = tt;
+						if (nOut)
+						{
+							float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+							float l = sqrtf(dot(n, n));
+							float k = l > 0.0f ? (dot(n, d) > 0.0f ? -1.0f : 1.0f) / l : 0.0f;
+							nOut[0] = n[0] * k, nOut[1] = n[1] * k, nOut[2] = n[2] * k;
+						}
+					}
 				}
 			}
 		if (best <= f)

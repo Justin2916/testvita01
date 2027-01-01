@@ -28,8 +28,12 @@ void backdrop(float dim = 0.0f);
 
 // Text with a soft shadow: what lies over the world. align: -1 left of x on, 0 centred on it, 1 ending there
 void text(float x, float y, float scale, u32 color, const std::string& s, int align = -1);
+// Text cut to fit room (pixels at that scale) with "..." after it (UI_QUALITY.md)
+std::string fitted(const std::string& s, float scale, float room);
 // A dark plate text or bars sit on
 void plate(float x, float y, float w, float h, float a = 0.62f);
+// One more hint after hints()'s, for the Select button ("SELECT  Search"); true when it is tapped
+bool selectHint(const std::string& what);
 // A choice in a list or a menu: its words, and while it has the focus a bronze stroke under them. True: tapped
 bool choice(float x, float y, float w, float h, const std::string& label, const std::string& note, bool focused, bool enabled = true);
 
@@ -49,11 +53,14 @@ void heading(const std::string& title, const std::string& note);
 int tabs(const std::vector<std::string>& names, int at);
 // A row of filters under them. `focused`: the D-pad is on the row (left / right go along it). Returns the one now chosen
 int filters(const std::vector<std::string>& names, int at, float x, float y, float w, bool focused);
+// A question over everything, with two answers: Cross (or a touch) for yes, Circle for no. 1 yes, 0 no, -1 not yet
+// (mwgui/menus.cpp: the game's menus and the title's Load game ask with it)
+int confirm(const std::string& question, const std::string& yes, const std::string& no);
 struct Hint { Button b; std::string what; };
 void hints(const std::vector<Hint>& list, const std::string& right = "");
 
 // A list. mark: a gold dot before the row (the spell that is ready); note: smaller, at the right
-struct Row { std::string text, note; int icon = -1; bool mark = false, dim = false; };
+struct Row { std::string text, note; int icon = -1; bool mark = false, dim = false; std::string sub; };   // sub: a dim line under the text
 // Both: the D-pad moves while keys is set; up from the first row sets *above (the filters take the focus). Returns the one
 // chosen: Cross on it, or a touch on the one already selected (a first touch selects)
 int rows(UiList& list, float x, float y, float w, float h, float rowH, const std::vector<Row>& items, bool keys, bool* above = nullptr);

@@ -36,6 +36,9 @@ def wanted(folder):
         sources[p.stem] = p.read_bytes()
     for name, text in sources.items():
         out[f"{name}-{fnv1a(text):08x}.gxp"] = (name, text)
+        if name.endswith("_f"):
+            # (and compiled the fast way, filed under another hash: gxm.cpp programFrom)
+            out[f"{name}-{fnv1a(text) ^ 0x5ad0f457:08x}.gxp"] = (name, text)
     return out
 
 

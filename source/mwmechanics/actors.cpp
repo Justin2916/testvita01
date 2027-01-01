@@ -13,6 +13,8 @@
 #include <malloc.h>
 #include <array>
 #include <functional>
+
+#include "mwmechanics/fightterm.hpp"
 #include <sys/stat.h>
 #include <tex3ds.h>
 #include <citro2d.h>
@@ -23,6 +25,9 @@ void Session::makeHostile(int ri)
 	if (r.dead || r.ai == AI_COMBAT)
 		return;
 	r.ai = AI_COMBAT;
+	// (#40: on this frame's list of those in a fight, when it is made and this one is among the loaded actors)
+	if (fightingNowFrame == w.frame && fightingNowLists == w.loadedListsSerial && r.listed)
+		fightingNow.push_back(ri);
 	r.attackTimer = 0.3f + frand() * 0.5f;
 	r.castTimer = 1.0f + frand() * 2.0f;
 	r.hitAt = -1.0f;
@@ -207,24 +212,71 @@ bool Session::sidesInPlayersFight(int i)
 	const Ref& r = w.refs[i];
 	if (r.dead || r.ally || w.followsPlayer(i))
 		return false;
-	int leader = sideLeader(w, i), side = -1;
-	bool alone = leader == i;
-	for (int a : w.loadedActors)
+	// (#40) Those in a fight, from this frame's list of them (made once, a fight started since added: makeHostile): the
+	// same actors the walk over every loaded actor found, the same tests on each, so the same answer. Every idle actor
+	// asks each frame: up to 132 at once near Ebonheart (#39's log), each looking at every loaded actor, over 17,000
+	// looks a frame. Its side is worked out only once someone is in a fight (sideLeader only looks: who it follows)
+	if (fightingNowFrame != w.frame || fightingNowLists != w.loadedListsSerial)
 	{
-		const Ref& o = w.refs[a];
-		if (a == i || o.dead || o.ai != AI_COMBAT || o.duelFoe >= 0 || !w.active(a))
-			continue;
-		// (one with no leader is a side only with those who follow it)
-		int theirs = sideLeader(w, a);
-		if (theirs == leader && !(alone && theirs == a))
+		fightingNowFrame = w.frame;
+		fightingNowLists = w.loadedListsSerial;
+		fightingNow.clear();
+		for (int a : w.loadedActors)
+			if (w.refs[a].ai == AI_COMBAT)
+				fightingNow.push_back(a);
+	}
+	int leader = -2;
+	// 2: one of its side in a fight was struck by the player; 1: one of its side is in a fight; 0: none
+	auto sideIn = [&](const std::vector<int>& among) {
+		int found = 0;
+		for (int a : among)
 		{
-			side = a;
-			if (o.attacked)
-				return true;
+			if (a >= (int)w.refs.size())
+				continue;
+			const Ref& o = w.refs[a];
+			if (a == i || o.dead || o.ai != AI_COMBAT || o.duelFoe >= 0 || !w.active(a))
+				continue;
+			if (leader == -2)
+				leader = sideLeader(w, i);
+			// (one with no leader is a side only with those who follow it)
+			int theirs = sideLeader(w, a);
+			if (theirs == leader && !(leader == i && theirs == a))
+			{
+				found = 1;
+				if (o.attacked)
+					return 2;
+			}
+		}
+		return found;
+	};
+	const int side = sideIn(fightingNow);
+	// (ux0:data/vitawind/fightcheck: the walk over every loaded actor too, each time, and any disagreement told)
+	if (g_fightCheck)
+	{
+		g_fightCounts.sidesCompared++;
+		const int all = sideIn(w.loadedActors);
+		if (all != side)
+		{
+			static unsigned told = 0;
+			g_fightCounts.sidesDisagreed++;
+			if (++told <= 20)
+				logf("fightcheck: DISAGREE on %s's side: the list of those fighting found %d, every loaded actor %d (the "
+					"walk over every one is used)", r.id.c_str(), side, all);
+			return all == 2 || (all == 1 && creatureCanFight(w, i) && sidesSeePlayer(i));
 		}
 	}
-	if (side < 0)
-		return false;
+	if (side == 2)
+		return true;
+	// (#40) one of its side merely in a fight: it joins only where it could fight the player (OpenMW's engageCombat asks
+	// canFight first; one struck by the player is joined at once, above). It joined, and a fish that couldn't, or one
+	// under a levitating player, gave the fight up again the next frame
+	return side == 1 && creatureCanFight(w, i) && sidesSeePlayer(i);
+}
+
+// (sidesInPlayersFight: one whose side is in a fight with the player joins it once aware of the player and in sight of them)
+bool Session::sidesSeePlayer(int i)
+{
+	const Ref& r = w.refs[i];
 	float head[3] = { r.pos[0], r.pos[1], r.pos[2] + 110.0f }, eye[3] = { w.player.feet[0], w.player.feet[1], playerEyeZ(w.player) };
 	return npcAware(i) && w.lineOfSight(head, eye);
 }
@@ -435,22 +487,32 @@ void Session::npcDuel(int ri, float dt)
 		if (!attacking && r.attackTimer <= 0.0f && fabsf(diff) < 0.6f)
 		{
 			float windup = 0.35f, length = 1.0f;
-			if (a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE))
+			const bool played = a && actorPlay(*set, *a, blowGroup(*set, *a, r, wpn).c_str(), ANIM_ONCE);
+			float releaseIn = -1.0f;
+			if (played)
 			{
 				const AnimGroup& g = actorSkeleton(*set, a->skeleton).groups[a->group];
 				windup = g.loopStart - g.start;
 				length = g.stop - g.start;
+				// (#41, #7: the wind-up held by the blow's strength, OpenMW's: Session::blowWindup)
+				blowWindup(ri, *set, *a, windup, length, releaseIn);
 			}
+			else
+				r.blowStrength = -1.0f;
+			// (#40: at its weapon's speed, and OpenMW's pause: Session::blowTiming)
+			r.attackTimer = blowTiming(ri, played ? a : nullptr, wpn, windup, length);
 			r.hitAt = w.time + windup;
-			r.attackTimer = length + 0.4f + frand() * 0.8f / fmaxf(0.5f, wpn ? wpn->speed : 1.0f);
+			if (releaseIn >= 0.0f)
+				r.releaseAt = w.time + releaseIn / a->playRate;
 		}
 	}
+	blowRelease(ri);
 	if (r.hitAt >= 0.0f && w.time >= r.hitAt)
 	{
 		r.hitAt = -1.0f;
 		if (dist < reach && fabsf(f.pos[2] - r.pos[2]) < meleeAt && fabsf(angleDiff(atan2f(dx, dy), r.rot[2])) < hitAngle(w))
 		{
-			float charge = frand();
+			float charge = blowStrengthNow(ri);         // (#41: the strength its wind-up was let go at)
 			r.fatigue -= w.game.gmstf("ffatigueattackbase", 2.0f) + (wpn ? wpn->weight : 0.0f) * charge * w.game.gmstf("fweaponfatiguemult", 0.25f);
 			float chance = roundf(attackTermOf(attackSkill(w, ri, wpn), w.actorAttribute(ri, ATTR_AGILITY), w.actorAttribute(ri, ATTR_LUCK),
 				r.fatigue, r.fatigueMax, w.actorEffect(ri, 117), w.actorEffect(ri, 47))
@@ -501,7 +563,10 @@ void Session::npcDuel(int ri, float dt)
 			}
 		}
 		else if (a)
-			attackFollowThrough(*set, *a, frand());
+		{
+			blowStrengthNow(ri);                   // (#41: a blow at nothing follows through as the weakest, OpenMW's)
+			attackFollowThrough(*set, *a, 0.0f);
+		}
 		if (f.dead)
 		{
 			r.duelFoe = -1;

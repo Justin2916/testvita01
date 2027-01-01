@@ -78,6 +78,9 @@ buffer comes out of CDRAM first, so `Gxm::startLibrary` runs before the pools ar
    GOG. The Steam version is recommended: it is the one this is tested with.
 2. Copy the `vitawind` folder it makes into `ux0:data`. It holds all the game needs, about 2 GB: `data`, what the converter
    made, and `Data Files`, Morrowind's own archives, sounds and music (and any loose files mods added), read as they are.
+   From #39 the loose pictures (Textures, Icons, BookArt) come packed in `vitawind-pictures.bsa`, as the card opens a file in a
+   folder of thousands slowly. Over an older conversion, delete `ux0:data/vitawind/data` first (old files left in its
+   folders are still searched), and the old `Textures`, `Icons` and `BookArt` in `Data Files` can go.
 3. Install `vitawind.vpk` with VitaShell and start it. When something is missing, cut short or a folder too deep, it says what
    and what to do (`mwgui/setupscreen.cpp`). The first start counts the converted files, about four seconds.
 
@@ -111,6 +114,9 @@ back. One that is missing all the same is drawn plainly, not left out.
 To start straight in a place, put its name in `ux0:data/vitawind/start.txt` (`Seyda Neen`). Options >
 Game > Performance shows the frame rate, the CPU's work, its waits and the memory left over the game.
 
+On the title, Load game lists the saves; Square on one asks "Delete ...?" as the game menu's Saves page does (from #37).
+Starting points, and a save being written, can't be deleted.
+
 The log is `ux0:data/vitawind/log.txt`. A stall writes `watchdog.txt` next to it. Saves and settings live in
 `ux0:data/vitawind/` too. A crash leaves the system's own report (`.psp2dmp` under `ux0:data`): attach it with the log.
 
@@ -124,8 +130,9 @@ The autosave there was is kept among the saves first, then the character brought
 What comes over: the character with custom class, skills and level progress, what they carry and wear, potions, spells and
 items made in play, quests, journal, topics, factions, crimes, kills, the mark, and what changed in the world (containers,
 the dead, doors, locks, things dropped or taken, scripts), the objects of the plugins the data was converted with included
-(a plugin's fort cleared, its doors opened). What doesn't: things of plugins the data wasn't converted with, spell effects
-still running, the map of interiors. Creatures from levelled lists are rolled again. Format 37 (OpenMW 0.49) is what it was
+(a plugin's fort cleared, its doors opened), and from #39 the explored parts of interiors' maps (each made the game's own
+the first time you're in it, never over a map the game already has of it). What doesn't: things of plugins the data
+wasn't converted with, spell effects still running. Creatures from levelled lists are rolled again. Format 37 (OpenMW 0.49) is what it was
 made for; format 16 (OpenMW 0.48, which wrote ids as plain names, cells as SPAC and CIDX, counts as COUN and effects by number)
 reads too.
 
@@ -156,24 +163,44 @@ In the menus L and R change tabs, and Triangle on an item or a spell puts it on 
 
 ### Picture
 
-Options > Picture (`PictureDials` in `platform/console.hpp`), in hundredths of the 3DS version's distances. Measured in
-Balmora on a Vita, all with 4x antialiasing (2026-12-16):
+Options > Picture (`PictureDials` in `platform/console.hpp`). From #36 each of the three distances is a share of the
+original game's farthest view, 7,168 units, which drew everything that far: 100% is the original's for all three.
 
-| Quality | View | Small things | People | Movement | Frames a second |
-|---|---|---|---|---|---|
-| Light | 100% | 100% | 100% | Light | not measured with antialiasing |
-| Balanced | 140% | 150% | 150% | Smooth | not measured |
-| High | 200% | 200% | 200% | Smooth | 59.9 |
-| Very high (the default) | 300% | 300% | 300% | Smoothest | 50 to 60 |
-| Ultra | 600% | 300% | 300% | Smoothest | about 51 |
+- **View distance** (60% to 400%) is the master. Moving it sets Small things and People to its own value (from #37; in
+  #36 they moved in proportion and kept their share). Either of the two can still be set on its own afterwards. Past
+  the nine loaded cells (8,192 units or more away) the view is the distant land.
+- **Small things** (20% to 400%): the smallest clutter is drawn to 7,168 x this, bigger things (carts, houses) farther,
+  as their size allows. Before #36 it was also multiplied by View behind the scenes (300% and 300% drew clutter to
+  22,500 units); now it isn't. Only the fog of the weather shortens it.
+- **People** (50% to 400%): people are drawn to 7,168 x this, but never past the loaded cells, which they stand in:
+  8,000 units, reached at about 112%. Above that the dial sets how far their hands and faces stay in full detail
+  (1,800 units x the dial), as it did above 133% before #36.
+
+| Quality | View | Small things | People | Movement |
+|---|---|---|---|---|
+| Light | 100% | 40% | 90% | Light |
+| Balanced | 140% | 70% | 150% | Smooth |
+| High | 200% | 140% | 200% | Smooth |
+| Very high (the default) | 300% | 300% | 300% | Smoothest |
+| Ultra | 400% | 400% | 400% | Smoothest |
+
+Balanced, High and Very high draw what they did in #35; Light and Ultra changed (Ultra's View was 600%, more than the
+original game's farthest view by six). A settings file from before #36 is put in these terms once, at the first start,
+the picture kept the same (`pictureFromBefore36`: 300/300/300 becomes 300/310/300), and the file then says
+`pictureversion=36`. From #37 Very high is 300/300/300, and a file with #36's 300/310/300 is moved to it once
+(`pictureFrom36`; the file then says `pictureversion=37`); any other setting is left as it is.
+
+**The view never closes in by itself (#36).** Keep it smooth and the Frame rate line ("60, view adapts", "40, full view")
+are gone: what is set is what is drawn, and **Frame rate limit** (20, 30, 40, 45, 50 or 60 a second) alone holds the
+speed. The 3DS's View distance Min / Mid / Max / Auto stays only in the 3DS's own menu.
 
 Far detail, off unless asked for and not part of Quality, brings one or two more rings of cells in at full detail, to be seen
 only (`World::scenery`: no people, scripts or collision; their batches joined, `cellMerge`). Measured with 300% near Seyda
-Neen: 58 frames a second with it off, 51 with one ring, 50 with two. Keep it smooth takes it away first. What the hills hide is
-never drawn (`horizonHides`): that alone saved 4 ms of a frame there.
+Neen: 58 frames a second with it off, 51 with one ring, 50 with two. Small things there keep their distance from before
+#36. What the hills hide is never drawn (`horizonHides`): that alone saved 4 ms of a frame there.
 
-Otherwise, past the nine loaded cells, the view is the distant land: coarse terrain and the big buildings. Small things and people stop
-at the loaded cells, so more than 300% would change nothing for them. Antialiasing is read as the game starts.
+The build number (`source/version.hpp`) shows on the title screen and in the game menu, and the log's first line names
+it with its commit. Antialiasing is read as the game starts.
 
 ### While developing
 
@@ -191,6 +218,9 @@ python tools/vita/crash.py <file>.psp2dmp       # a crash dump (ux0:data) read b
 
 ## Measuring
 
+TESTING.md (from #38) is how a build is tested on the Vita: the logs kept per launch, the Testing page, Note this moment,
+the automatic benchmark, and Pack logs' one file to send.
+
 The log has the numbers each second (`display: 59.9 fps, cpu 8.9 ms ...`, then what the frame's time went to), and a `slow
 frame` line names the parts of any frame over 24 ms. On a Vita at 444 MHz: Seyda Neen and Balmora hold 60 fps with 9 to 14 ms
 of CPU work, a room inside takes 5. If GXM or its shaders can't start, the CPU draws a plain screen that says why.
@@ -205,6 +235,41 @@ With `--scan "<Morrowind>/Data Files"` it also reads a real install whole: every
 music track streamed against its whole decode, and some sounds' lengths compared with ffmpeg's. The Steam Morrowind
 with both add-ons has 20,946 files, 6,256 pictures (4,181 DXT1, 1,971 DXT3, 104 uncompressed; 271 DXT without mip
 levels) and 7,174 sounds, and all of them decode.
+
+`python tools/test/fightterm_check.py` (#34, run by CI) builds `tools/test/native/fightterm_check.cpp` with zig's and
+the host's compilers, floating-point fusing off and on, and checks the attack on sight's shortcut
+(`source/mwmechanics/fightterm.hpp`) against the full sum over every input: whenever it says a person can't reach 100,
+no disposition 0 to 100 may reach it. It also checks the full sum is the one used before #34.
+
+`python tools/test/maplabels_check.py` (#35, run by CI) checks the world map's marker sizes, counted once
+(`source/mwgui/maplabels.hpp`), against the count before #35 over awkward cell names and made-up worlds.
+`python tools/test/posecheck.py` (#35, run by CI, after `tools/test/native/build.py`) runs the game's own animation code
+on made-up skeletons twice, posing as before and leaving the bones behind their clock as offscreenposes does (normal play
+from #36), and requires every clock and every read of the bones to come out the same. From #36 it runs at each posing
+rate the People's movement settings use (60, 30, 15 and 10 a second) as well as at the frame rate, so the saving is
+checked for Light, Smooth and Smoothest alike.
+
+`python tools/test/canfight_check.py` (#36, run by CI) checks the rule for creatures and the water
+(`source/mwmechanics/canfight.hpp`) against OpenMW's own, written out in the script, over all 256 movement flags a
+creature's record can carry and every place the player can be: dry land, wading, swimming, standing on the water.
+
+`python tools/test/picturecheck.py` (#36, run by CI) checks the Picture dials (`source/platform/console.cpp`): every
+setting #35's menu could hold put in #36's terms with the same clutter distance, View setting the other two (#37), #36's
+Very high moved to 300/300/300 and every other setting left alone, and the distances they come to.
+
+From #37, all run by CI:
+- `python tools/test/actordata_check.py`: the converter (`build_game.npc_info`) and the game together, on 96 made-up
+  creature records written in Morrowind's own format: what the converter records of a creature's movement and what the
+  game then decides about the water, against OpenMW's rule, on #36's data and #37's.
+- `python tools/test/swimcheck.py` (after `tools/test/native/build.py`): the game's own animation code asked for each
+  movement the way a fight asks for it, every weapon kind, in the water and out: a swimming group in the water.
+- `python tools/test/report_check.py`: the report tool against real lines from a #36 log and #37's line formats (which
+  it also looks for in `source/`).
+- `python tools/test/uipreview.py` (after `tools/test/native/build.py`): the interface preview, UI_QUALITY.md.
+
+From #38: `report_check.py` also checks #38's lines (launch, switches, `measure:`, `mark:`, `benchmark:`), and
+`uipreview.py` draws Options > Testing and presses Pack logs. Testing on the Vita itself (the Testing page, Note this
+moment, the benchmark, Pack logs) is described in TESTING.md.
 
 ## The PC test build
 

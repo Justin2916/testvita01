@@ -49,6 +49,7 @@
 #include "platform/sys.hpp"
 #include "platform/textinput.hpp"
 #include "components/debug/debuglog.hpp"
+#include "components/debug/logkeep.hpp"
 
 // ---- the system: one thread, the host's clock
 
@@ -65,6 +66,24 @@ size_t sysHeapBytes()
 	return bytes;
 }
 void sysInit() {}
+bool sysListDirStat(const char* path, const std::function<void(const SysDirEntry&)>& fn)
+{
+	std::string dir = nativePath(path);
+	DIR* d = ::opendir(dir.c_str());
+	if (!d)
+		return false;
+	while (dirent* e = ::readdir(d))
+	{
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		struct stat st;
+		std::string full = dir + "/" + e->d_name;
+		const bool got = ::stat(full.c_str(), &st) == 0;
+		fn(SysDirEntry{ e->d_name, got && S_ISDIR(st.st_mode), got ? (u64)st.st_size : 0, got ? (u64)st.st_mtime : 0 });
+	}
+	::closedir(d);
+	return true;
+}
 bool sysListDir(const char* path, const std::function<void(const char*, bool)>& fn)
 {
 	std::string dir = nativePath(path);
@@ -83,11 +102,23 @@ bool sysListDir(const char* path, const std::function<void(const char*, bool)>& 
 	return true;
 }
 bool sysIsMainThread() { return true; }
+ThreadSlot& sysThreadSlot() { static thread_local ThreadSlot s; return s; }
+int sysThreadBusy(SysThreadBusy*, int) { return 0; }
+void gpuPrewarmShaders() {}
+float displayPacedDt(float measured) { return measured; }
 uintptr_t sysThreadSelf() { return 1; }
 // (as the Vita counts: microseconds)
 u64 sysTick()
 {
 	return (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+void sysStayAwake() {}
+// (#38: VITAWIND_UPTIME_MS stands in for the console's time since it was switched on, for the tests)
+u64 sysUptimeMs()
+{
+	if (const char* e = getenv("VITAWIND_UPTIME_MS"))
+		return strtoull(e, nullptr, 10);
+	return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 // (from 1900 as the console counts: saves turn it into a date)
 u64 sysTimeMs()
@@ -112,14 +143,75 @@ void sysEventFree(SysEvent*) {}
 // One thread only: a thread can't be made, and the game then does that work on the spot (mwworld/scene.cpp streaming)
 SysThread* sysThreadCreate(void (*)(void*), void*, size_t, int, SysCore, const char*) { return nullptr; }
 bool sysThreadJoin(SysThread*, s64) { return true; }
+bool sysThreadEnded(SysThread*) { return true; }
+int sysThreadsMade() { return 0; }
+int sysLibcStateRetries() { return 0; }
+void sysThreadTableTest(int) {}
 void sysThreadFree(SysThread*) {}
 
 // ---- the pad: nothing pressed (the scripted steps press the buttons), the system keyboard answers for the tester
 
+// (#37) The interface preview (tools/test/uipreview.py, UI_QUALITY.md): VITAWIND_PREVIEW_KEYS presses buttons on the
+// screens outside the scripted runs (the title, its menus), one step after so many frames: "30 A; 10 DOWN; 5 SHOT:name.bmp;
+// 5 QUIT" (A B X Y L R START SELECT UP DOWN LEFT RIGHT; SHOT saves the next frame drawn, to NATIVE_SD's folder; QUIT ends the
+// run). The game itself is the Vita's build, as ever
+bool screenshotSave(const char* path);
+bool screenshotSaveLast(const char* path)
+{
+	return screenshotSave(path);
+}
+static u32 s_previewDown = 0;
+static void previewStep()
+{
+	static const char* keys = getenv("VITAWIND_PREVIEW_KEYS");
+	static int wait = -1;
+	if (!keys)
+		return;
+	s_previewDown = 0;
+	for (;;)
+	{
+		while (*keys == ' ' || *keys == ';')
+			keys++;
+		if (!*keys)
+			return;
+		if (wait < 0)
+			wait = atoi(keys);
+		if (wait-- > 0)
+			return;
+		wait = -1;
+		while (*keys >= '0' && *keys <= '9')
+			keys++;
+		while (*keys == ' ')
+			keys++;
+		std::string step;
+		while (*keys && *keys != ';')
+			step += *keys++;
+		static const std::map<std::string, u32> kKeys = { { "A", KEY_A }, { "B", KEY_B }, { "X", KEY_X }, { "Y", KEY_Y },
+			{ "L", KEY_L }, { "R", KEY_R }, { "START", KEY_START }, { "SELECT", KEY_SELECT }, { "UP", KEY_DUP },
+			{ "DOWN", KEY_DDOWN }, { "LEFT", KEY_DLEFT }, { "RIGHT", KEY_DRIGHT } };
+		if (step.compare(0, 5, "SHOT:") == 0)
+		{
+			const std::string path = "ux0:data/vitawind/" + step.substr(5);
+			logf("preview: shot %s", path.c_str());
+			screenshotSave(path.c_str());
+		}
+		else if (step == "QUIT")
+		{
+			logf("preview: done");
+			logExit();
+			exit(0);
+		}
+		else if (kKeys.count(step))
+			s_previewDown |= kKeys.at(step);
+		else
+			logf("preview: step '%s' not known", step.c_str());
+	}
+}
+
 void padInit() {}
-void padScan() {}
-u32 padDown() { return 0; }
-u32 padHeld() { return 0; }
+void padScan() { previewStep(); }
+u32 padDown() { return s_previewDown; }
+u32 padHeld() { return s_previewDown; }
 u32 padUp() { return 0; }
 PadStick padLeftStick() { return { 0, 0 }; }
 PadStick padRightStick() { return { 0, 0 }; }
@@ -302,7 +394,17 @@ void logInit()
 	sysMkdir(sdRoot().c_str());
 	sysMkdir((sdRoot() + "/data").c_str());
 	sysMkdir((sdRoot() + "/data/vitawind").c_str());
+	// (#38) the Vita keeps each launch's log in logs/ (logkeep.cpp); here only when asked (VITAWIND_LOGKEEP=1, the
+	// logkeep check), so test runs that use one card folder over and over don't gather logs
+	const bool keep = getenv("VITAWIND_LOGKEEP") != nullptr;
+	if (keep)
+		logKeepStart();
 	s_log = ::fopen((sdRoot() + "/data/vitawind/log.txt").c_str(), "w");
+	if (keep)
+	{
+		logf("log: this launch is %s (this build's launch %d)", logLaunchName(), logLaunchNumber());
+		logKeepReport();
+	}
 }
 void logSetHook(void (*hook)(const char*)) { s_hook = hook; }
 void logBuffered(bool) {}          // (native runs are tests: the flush below)
@@ -341,6 +443,11 @@ void monitorOnce(const char* key, const char* fmt, ...)
 	vsnprintf(line, sizeof(line), fmt, args);
 	va_end(args);
 	logf("monitor: %s", line);
+}
+void logFlush()
+{
+	if (s_log)
+		fflush(s_log);
 }
 void logExit()
 {

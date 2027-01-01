@@ -1,5 +1,31 @@
 #pragma once
 
+struct cJSON;
+
+// World::update's parts, timed (worldimp.cpp, logged by engine.cpp): the weather, choosing who is posed how often, the
+// actors' loop (posing inside it, also counted alone as POSE), doors and movers, the rest
+enum { WORLD_PART_WEATHER, WORLD_PART_CHOOSE, WORLD_PART_ACTORS, WORLD_PART_POSE, WORLD_PART_DOORS, WORLD_PART_REST,
+	WORLD_PART_COUNT };
+// (#34, measurement only: who the posing is for. People and creatures, each drawn on screen the frame before or not:
+// those near enough to be posed, the poses made, their time; logged each second as "profile poses")
+enum { POSE_GROUP_PEOPLE_SHOWN, POSE_GROUP_PEOPLE_UNSEEN, POSE_GROUP_CREATURES_SHOWN, POSE_GROUP_CREATURES_UNSEEN,
+	POSE_GROUP_COUNT };
+struct PoseGroupCounts
+{
+	unsigned near = 0, poses = 0;
+	unsigned long long us = 0;
+	unsigned long long clockUs = 0, bonesUs = 0;     // (#35: us split, the animation's clock and the bones for it)
+};
+extern PoseGroupCounts g_poseGroups[POSE_GROUP_COUNT];
+// (#35, measurement only: the actors the renderer draws that it didn't draw the frame before, and how old their bones
+// were then: frames and ms since the world update last worked them out. Logged each second with the poses)
+struct ViewEntryCounts
+{
+	unsigned came = 0, unposed = 0, notThisFrame = 0, maxMs = 0;
+	unsigned long long ageMs = 0;
+};
+extern ViewEntryCounts g_viewEntries;
+
 #include <algorithm>
 #include <functional>
 #include <string>
@@ -76,6 +102,10 @@ struct World
 	float sceneryRetryAt = -1e9f;   // World::time from when scenery may come in again (memory ran short)
 	bool streamAhead = false;
 	std::unordered_map<long long, int> gridIndex;   // exterior grid -> index into cells
+	// cellIndex's: a cell's lower-case name and its file -> its index (the first with it), made on the first call. A scan
+	// lowering every cell's name was most of loading an OpenMW save that named 2400 cells
+	mutable std::unordered_map<std::string, int> nameIndex;
+	mutable size_t nameIndexOf = 0;
 	// every cell's references. A deque: it grows without moving them (a vector's doubling needed one
 	// block twice the size, tens of MB, and ran the heap out after many cells were visited)
 	std::deque<Ref> refs;
@@ -128,6 +158,20 @@ struct World
 	// name (saved)
 	static constexpr int kMapFog = 32;
 	std::unordered_map<std::string, std::vector<u8>> mapFog;
+	// (#39) The map of an interior an OpenMW save brought over, not entered since: OpenMW's own fog pictures (its local map's
+	// segments of 8192 units, turned by the cell's north marker), made ours (mapFog) the first time the player is in it, as
+	// the area our map covers is only known then (mapwindow.cpp revealLocalMap). Never over a map the game already has of
+	// it. Saved as "map_fog_openmw" till then (the import writes the same)
+	struct OmwFog
+	{
+		float bounds[4] = {}, angle = 0.0f, center[2] = {};
+		int res = 0;
+		std::vector<int> at;                       // each picture's segment: x, y
+		std::vector<std::vector<u8>> tex;          // ... and its squares, res x res from the top row, fog 0 (clear) to 15
+	};
+	std::unordered_map<std::string, OmwFog> mapFogOpenmw;
+	static cJSON* omwFogJson(const OmwFog& f);
+	static bool omwFogRead(const cJSON* j, OmwFog& f);
 	std::unordered_map<std::string, int> factionReactions;       // "a|b" -> ModFactionReaction total
 	int scriptCell = -1;          // the player's cell when scripts last ran (CellChanged)
 	bool forceSneak = false;      // ForceSneak: the player crouches (scripts)
@@ -171,6 +215,8 @@ struct World
 	// Outdoors: follows the player across grid cells and loads missing neighbours (all at once, or one
 	// per call to spread the work over frames).
 	void streamExterior(bool all);
+	void terrainWatchLoaded();     // (#36: how soon the land comes in, scene.cpp; a load or a door's arrival starts one)
+	void terrainWatchArrived();
 	int loadCellsNear(const float pos[3], float reach);   // the unloaded neighbours within reach of pos, now (behind a loading screen)
 	void retryMissingTextures(float dt);    // loaded cells' textures that failed, tried again every few seconds
 	float retryTimer = 0.0f;
@@ -319,7 +365,30 @@ struct World
 	// changed id (refsChanged)
 	mutable std::vector<std::pair<const char*, int>> refIndex;
 	mutable bool refIndexStale = true;
-	void refsChanged() { refIndexStale = true; }
+	// Slots filled since it was built (a cell's objects read, one spawned or placed): looked through by findRef rather
+	// than the index sorted again at once (each cell streamed in Vivec sorted all 100,000 again, 10-16 ms); rebuilt once
+	// they add up
+	mutable std::vector<std::pair<int, int>> refIndexAdded;
+	mutable int refIndexAddedSlots = 0;
+	// (#42) ... taken into this table at the next lookup, once each: they were looked through one by one at every lookup,
+	// up to 6000 slots, 0.13 ms for each object a script named (ScrollSales asked two of them every frame; boneScript's
+	// frames reached 26 ms)
+	mutable std::unordered_multimap<const char*, int> refIndexExtra;
+	// (#42) Slots let go of since it was built: their entries are passed over (a freed slot's id is empty, and one filled
+	// again is in the table above), so a cell going no longer sorts all 10,000-20,000 again (9-20 ms, every 30-40 s in
+	// #41's Mournhold); built again once these and the table add up to half of it
+	mutable int refIndexDead = 0;
+	void refsFreed(int count) { refIndexDead += count; }
+	void refsChanged(int first = -1, int count = 0)
+	{
+		if (first < 0)
+			refIndexStale = true;
+		else if (count > 0)
+		{
+			refIndexAdded.push_back({ first, count });
+			refIndexAddedSlots += count;
+		}
+	}
 	u32 useTick = 0;
 	bool heapShort = false;              // the cells near the player wait for room in the heap (scene.cpp)
 	// References placed while playing (PlaceAtPC / PlaceAtMe): outside any cell's range, drawn while
@@ -337,9 +406,10 @@ struct World
 	std::vector<PendingSpawn> pendingSpawns;
 	// Dropped items: references drawn with the item's own mesh (fp pieces) while their cell is in memory;
 	// kept here (and in saves) while it isn't
-	struct DroppedItem { InventoryItem item; std::string cell; float pos[3], yaw; };
+	// tilt: -90 degrees for one set against a wall (it lies flat on it, turned by spin there), else 0
+	struct DroppedItem { InventoryItem item; std::string cell; float pos[3], yaw; float tilt = 0.0f, spin = 0.0f; };
 	std::vector<DroppedItem> droppedWaiting;
-	int dropItem(const InventoryItem& it, const float pos[3], float yaw, int cell = -1);
+	int dropItem(const InventoryItem& it, const float pos[3], float yaw, int cell = -1, float tilt = 0.0f, float spin = 0.0f);
 	// In front of a spot on the floor there (dist units along yaw)
 	int dropItemAt(const InventoryItem& it, const float base[3], float yaw, float dist);
 	int spawnActor(const std::string& id, const float pos[3], float yaw, int cell = -1, const std::vector<ContentItem>* kept = nullptr);
@@ -405,6 +475,7 @@ struct World
 	// (per-frame loops use these instead of every loaded reference)
 	std::vector<int> loadedActors, loadedDoors, loadedPickables;
 	void rebuildLoadedLists();
+	u32 loadedListsSerial = 0;            // (#40) one more each time they are rebuilt (lists made from them know they are old)
 	// Moved / turned objects' shapes as boxes where the level placed them (World::update moves them with the object;
 	// worked out again for another object in that slot or a new scale), while their cell is loaded
 	struct MoverShape { int cell = -1, mesh = -1; float scale = 0.0f; std::vector<CollisionBox> boxes; };
@@ -439,12 +510,17 @@ struct World
 	// old saves still load)
 	// background: the file is built now and handed to the save writer thread (SAVE_QUEUED), which puts it on the
 	// card while play goes on: the door's autosave. Synchronous saves return SAVE_WRITTEN / SAVE_FAILED
-	SaveOutcome saveGame(const char* path, bool legacy = false, bool background = false) const;
+	// background: built here, packed and written by the writer thread (SAVE_QUEUED). keep: a save the player made, which
+	// the writer neither replaces with a later autosave nor drops at quitting
+	SaveOutcome saveGame(const char* path, bool legacy = false, bool background = false, bool keep = false) const;
 	static std::string savedCell(const char* path);     // "" when there is no usable save
 	bool applySave(const char* path);                   // after load(dataDir, savedCell(path))
+	void logPlacedReport(int placedNow) const;          // (the waiting creatures summed up in the log: reads only)
 	std::string saveMissingAddon(const char* path) const;   // the add-on the save needs that the data lacks, or ""
-	int findRef(const std::string& id) const;            // by object id, case-insensitive; loaded cells first
-	int findRefAnywhere(const std::string& id);          // also reads cells that hold it (scripts)
+	// By object id, case-insensitive; loaded cells first. near: a script's own reference, whose space (its interior, or
+	// outdoors) is looked in first when there are more of that id loaded
+	int findRef(const std::string& id, int near = -1) const;
+	int findRefAnywhere(const std::string& id, int near = -1);   // also reads cells that hold it (scripts)
 	bool ensureRefs(int cell);                           // reads a cell's objects if not yet
 	// A cell's doors that lead somewhere: (outdoors, the spot there, the interior cell index or -1), read from its objects
 	// when they are in memory, else from its file without keeping them (a search through many cells: the Interventions)
@@ -530,3 +606,6 @@ void doorSwing(const Ref& r, float angle, const float in[3], float out[3]);
 // Whether the crosshair can find an actor where it stands: a look from 100 units off (on the player's side)
 // at its middle (worked out from its position) meets its box; what stands in front of it doesn't count
 bool actorAimable(const World& w, int ri);
+// (#39, mapwindow.cpp) An OpenMW save's map of an interior laid onto ours (World::kMapFog squares over the square from
+// localMin, localSize wide), only ever making squares clearer; how many came out of the fog
+int fogFromOpenmw(const World::OmwFog& o, const float localMin[2], float localSize, std::vector<u8>& fog);

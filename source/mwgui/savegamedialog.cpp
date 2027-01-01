@@ -1,3 +1,4 @@
+#include "components/debug/measure.hpp"
 #include "mwgui/savegamedialog.hpp"
 #include "mwstate/omwsave.hpp"
 #include "platform/pad.hpp"
@@ -65,6 +66,8 @@ static u32 s_autosaveWrites = 0, s_importWrite = 0;
 
 static void appendIndex(const std::string& line)
 {
+	if (g_benchmarkGuard)                // (#38: the player's list of saves is left as it was)
+		return;
 	if (FILE* f = fopen(kSaveIndex, "a"))
 	{
 		fputs(line.c_str(), f);
@@ -142,6 +145,8 @@ void writeSaveMeta(const char* savePath, const std::string& name, const std::str
 
 void addSaveToList(std::vector<SaveInfo>& list)
 {
+	// (a save made over another: its old row goes, the new one goes to the top)
+	list.erase(std::remove_if(list.begin(), list.end(), [](const SaveInfo& s) { return s.path == g_lastSaveInfo.path; }), list.end());
 	// newest of the player's own saves: right after the autosave row when there is one
 	size_t at = 0;
 	while (at < list.size() && list[at].autosave)
@@ -360,6 +365,8 @@ std::string saveNewPath()
 		snprintf(path, sizeof(path), "%s/save_%03d.json", kSaveDir, i);
 		if (s_saveCacheOk && std::any_of(s_saveCache.begin(), s_saveCache.end(), [&](const SaveInfo& s) { return s.path == path; }))
 			continue;
+		if (saveWriterHolds(path))
+			continue;                      // (a New save still on its way to the card: its number is taken)
 		struct stat st;
 		if (stat(path, &st) != 0)
 			return path;
@@ -513,22 +520,51 @@ bool uiSaveFilter(SaveFilter& f, UiList& rows, const std::vector<SaveInfo>& save
 }
 
 // Save a new game or load any save (autosave, your saves, bundled starting points)
+bool deleteSaveFiles(const SaveInfo& s)
+{
+	// (not one that came with the game, nor one the writer still has on its way to the card)
+	if (s.bundled || s.path.empty() || saveWriterHolds(s.path))
+	{
+		logf("saves: not deleted %s (%s)", s.path.c_str(), s.bundled ? "it came with the game" : "it is still being written");
+		return false;
+	}
+	remove(s.path.c_str());
+	remove((s.path + ".meta").c_str());
+	logf("saves: deleted %s", s.path.c_str());
+	forgetSave(s.path);
+	appendIndex("-\t" + fileOf(s.path) + "\n");
+	return true;
+}
+
 void Session::deleteSave(int at)
 {
-	remove(saveList[at].path.c_str());
-	remove((saveList[at].path + ".meta").c_str());
-	logf("saves: deleted %s", saveList[at].path.c_str());
-	forgetSave(saveList[at].path);
-	appendIndex("-\t" + fileOf(saveList[at].path) + "\n");
+	if (!deleteSaveFiles(saveList[at]))
+	{
+		notify("That save can't be deleted now.");
+		return;
+	}
 	saveList = savesList(dataDir);        // (the selection is kept within the list next frame)
 	notify("Save deleted.");
 }
 
-bool Session::makeSave()
+bool Session::makeSave(const std::string& over)
 {
-	std::string path = saveNewPath();
-	if (!w.saveGame(path.c_str()))
+	// (over a save: the same path. The writer writes the new one to <path>.tmp and renames it over the old only once it
+	// is whole, so a save cut short leaves the old one as it was)
+	std::string path = over.empty() ? saveNewPath() : over;
+	if (!over.empty())
+		logf("saves: saving over %s", path.c_str());
+	// (built here, packed and written by the writer thread as the autosaves are: the Saves screen held for 1.7 s in
+	// #28's log; it joins the list, and says "Game saved.", once on the card: pollSaveWriter)
+	const SaveOutcome out = w.saveGame(path.c_str(), false, true, true);
+	if (out == SAVE_QUEUED)
+	{
+		lastSaveMs = sysTimeMs();
+		return true;
+	}
+	if (out != SAVE_WRITTEN)
 		return false;
+	lastSaveMs = sysTimeMs();
 	notify("Game saved.");
 	addSaveToList(saveList);
 	// (the list shows the save just made: on another character's saves it goes to this one's)

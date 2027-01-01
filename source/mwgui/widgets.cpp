@@ -1,17 +1,24 @@
+#include "components/debug/measure.hpp"
 #include "platform/sys.hpp"
 #include "platform/display.hpp"
 #include "mwgui/widgets.hpp"
 #include "platform/gpumem.hpp"
 #include "platform/pad.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <memory>
+#include <sys/stat.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "platform/linear.hpp"
 #include "components/debug/debuglog.hpp"
+#include "components/debug/testswitch.hpp"
 
 // 2D draws since the counter was last read (main.cpp compares the two eyes' HUD passes)
 int g_uiDraws = 0;
@@ -107,8 +114,94 @@ static void sumDraw(const void* what, size_t n, float a, float b, float c, float
 	sumBytes(&e, sizeof(e));
 }
 
+// The buttons drawn this frame and the last (their labels: tests ask what a screen offers)
+static std::vector<std::string> s_buttons, s_lastButtons;
+
+// (#37) layoutcheck, a testing file (ux0:data/vitawind/layoutcheck; on the PC VITAWIND_LAYOUTCHECK=1): every piece of
+// text a frame draws is noted with the box it takes (its width, a line's height), and at the next frame's start two that
+// cross each other by more than a third of a line, or one past the screen's edge, are logged ("layoutcheck: ..."), each
+// once a session. A rough check: it can't see a frame, a picture or what scrolling hides. UI_QUALITY.md
+// (#38) Always on: each frame's texts are summed as they are drawn (their words, places and sizes, a few operations each),
+// and only a frame whose sum differs from the last one looked at is noted whole and looked at, the frame after (a screen
+// that stays a while: what shows for one frame only is missed). VITAWIND_LAYOUTCHECK=1 (the PC's preview) every frame
+struct LayoutText { float x, y, w, h; std::string s; };
+static int s_layoutOn = 0;
+static bool s_layoutEvery = false, s_layoutNoteThis = false;
+static u32 s_layoutSum = 2166136261u, s_layoutLastSum = 0;
+static std::vector<LayoutText> s_layoutTexts;
+static std::unordered_set<std::string> s_layoutTold;
+int g_layoutProblems = 0;                // (tests: EXPECT layoutproblems)
+
+static void layoutCheck()
+{
+	if (!s_layoutEvery)
+	{
+		// (the frame just drawn: noted whole if the one before it differed from what was last looked at)
+		const bool noted = s_layoutNoteThis;
+		// (at most twice a second: numbers that change every frame, a fight's, don't make it look every other frame)
+		static u32 s_notedAt = 0;
+		s_layoutNoteThis = s_layoutOn && !g_measureQuiet && s_layoutSum != s_layoutLastSum && s_frame - s_notedAt >= 15;
+		if (s_layoutNoteThis)
+			s_notedAt = s_frame;
+		if (s_layoutNoteThis)
+			s_layoutLastSum = s_layoutSum;
+		s_layoutSum = 2166136261u;
+		if (!noted)
+		{
+			s_layoutTexts.clear();
+			return;
+		}
+	}
+	if (!s_layoutOn || s_layoutTexts.empty())
+		return;
+	MeasureScope cost(MEASURE_LAYOUT);
+	auto box = [](const LayoutText& t) {
+		char b[64];
+		snprintf(b, sizeof(b), "at %.0f,%.0f %.0f x %.0f", t.x, t.y, t.w, t.h);
+		return std::string(b);
+	};
+	auto tell = [&](const std::string& key, const std::string& line) {
+		if (s_layoutTold.size() >= 400 || !s_layoutTold.insert(key).second)
+			return;
+		g_layoutProblems++;
+		std::string on;
+		for (size_t i = 0; i < s_buttons.size() && i < 4; i++)
+			on += (i ? ", " : "") + s_buttons[i];
+		logf("layoutcheck: %s%s%s", line.c_str(), on.empty() ? "" : "; this screen's buttons: ", on.c_str());
+	};
+	const size_t n = std::min<size_t>(s_layoutTexts.size(), 400);
+	for (size_t i = 0; i < n; i++)
+	{
+		const LayoutText& a = s_layoutTexts[i];
+		if (kOneScreen && (a.x < -1.0f || a.y < -1.0f || a.x + a.w > 961.0f || a.y + a.h > 545.0f))
+			tell("edge|" + a.s, "\"" + a.s.substr(0, 60) + "\" " + box(a) + " goes past the screen's edge (960 x 544)");
+		for (size_t j = i + 1; j < n; j++)
+		{
+			const LayoutText& b = s_layoutTexts[j];
+			const float ox = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x), oy = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+			if (ox <= 2.0f || oy <= std::min(a.h, b.h) / 3.0f)
+				continue;
+			// (the same words a few pixels apart: a shadow or an outline, drawn so)
+			if (a.s == b.s && fabsf(a.x - b.x) <= 4.0f && fabsf(a.y - b.y) <= 4.0f)
+				continue;
+			char by[48];
+			snprintf(by, sizeof(by), " by %.0f x %.0f", ox, oy);
+			tell(a.s + "|" + b.s, "\"" + a.s.substr(0, 60) + "\" " + box(a) + " and \"" + b.s.substr(0, 60) + "\" " + box(b) + " cross" + by);
+		}
+	}
+	s_layoutTexts.clear();
+}
+
 void uiInit()
 {
+	{
+		struct stat st;
+		s_layoutEvery = getenv("VITAWIND_LAYOUTCHECK") != nullptr;
+		s_layoutOn = 1;
+		(void)st;
+		if (s_layoutEvery)
+			logf("layoutcheck: on: text over text and past the screen's edge are logged");
+	}
 	fontEnsureMapped();
 	s_buf = C2D_TextBufNew(8192);
 	s_lineFeed = fontGetInfo(nullptr)->lineFeed;
@@ -120,8 +213,6 @@ void uiExit()
 	C2D_TextBufDelete(s_buf);
 }
 
-// The buttons drawn this frame and the last (their labels: tests ask what a screen offers)
-static std::vector<std::string> s_buttons, s_lastButtons;
 
 const std::vector<std::string>& uiLastButtons()
 {
@@ -169,6 +260,7 @@ void uiBeginFrame(const UiInput& in)
 	keyRepeat();
 	s_frame++;
 	C2D_TextBufClear(s_buf);
+	layoutCheck();                       // (#37: the frame just drawn's, before its buttons go)
 	s_lastButtons.swap(s_buttons);
 	s_buttons.clear();
 }
@@ -286,36 +378,63 @@ static u32 themeColor(const char* key, u32 fallback)
 	return it != s_def.colors.end() ? it->second : fallback;
 }
 
-// The Vita's icon pages, read once by a thread of their own while the game starts: s_iconsIn[0 .. s_iconsRead) are done, and
-// the main thread takes them over as it draws (iconsTake). No thread (the PC build): each is read when first drawn
-struct IconIn { C3D_Tex tex; bool ok = false; };
-static std::vector<IconIn> s_iconsIn;
+// The Vita's icon pages, read once by a thread of their own while the game starts, and the main thread takes each over as it
+// draws (iconsTake). (#37) In page order, but a page something is drawing from and doesn't have yet (the HUD's weapon, its
+// spell, the magic at work) is read next (s_iconWant): #36 read all 19 in order, the HUD's last. No thread (the PC build):
+// each is read when first drawn
+struct IconIn { C3D_Tex tex; bool ok = false; std::atomic<bool> done{ false }; bool taken = false; };
+static std::unique_ptr<IconIn[]> s_iconsIn;
 static std::vector<std::string> s_iconFiles;
-static std::atomic<int> s_iconsRead{ 0 };
+static std::atomic<int> s_iconWant{ -1 };
 static std::atomic<bool> s_iconsStop{ false };
 static SysThread* s_iconThread = nullptr;
-static int s_iconsTaken = 0;
+static int s_iconsLeft = 0;              // (not taken over yet)
 
 static void iconThread(void*)
 {
-	for (size_t i = 0; i < s_iconFiles.size() && !s_iconsStop; i++)
+	const int n = (int)s_iconFiles.size();
+	for (int next = 0, read = 0; read < n && !s_iconsStop; read++)
 	{
+		int i = s_iconWant.exchange(-1);
+		if (i < 0 || i >= n || s_iconsIn[i].done.load(std::memory_order_relaxed))
+		{
+			while (next < n && s_iconsIn[next].done.load(std::memory_order_relaxed))
+				next++;
+			if (next >= n)
+				break;
+			i = next;
+		}
 		s_iconsIn[i].ok = loadTex(s_iconFiles[i], &s_iconsIn[i].tex, GPU_LINEAR);
-		s_iconsRead.store((int)i + 1, std::memory_order_release);
+		s_iconsIn[i].done.store(true, std::memory_order_release);
 	}
 }
 
 static void iconsTake()
 {
-	for (const int ready = s_iconsRead.load(std::memory_order_acquire); s_iconsTaken < ready; s_iconsTaken++)
+	if (s_iconsLeft <= 0)
+		return;
+	for (size_t i = 0; i < s_iconFiles.size() && i < s_iconPages.size(); i++)
 	{
-		IconIn& in = s_iconsIn[s_iconsTaken];
-		IconPage& pg = s_iconPages[s_iconsTaken];
+		IconIn& in = s_iconsIn[i];
+		if (in.taken || !in.done.load(std::memory_order_acquire))
+			continue;
+		in.taken = true;
+		s_iconsLeft--;
+		IconPage& pg = s_iconPages[i];
 		if (in.ok && !pg.loaded)
 			pg.tex = in.tex, pg.loaded = true;
 		else if (in.ok)
 			C3D_TexDelete(&in.tex);
 	}
+}
+
+// (#37) Whether a page is still on its way from the thread (asked for next if so)
+static bool iconOnItsWay(int page)
+{
+	if (!s_iconThread || page >= (int)s_iconFiles.size() || s_iconsIn[page].taken)
+		return false;
+	s_iconWant.store(page, std::memory_order_relaxed);
+	return true;
 }
 
 static void iconsStop()
@@ -336,8 +455,8 @@ static void iconsStart()
 	s_iconFiles.clear();
 	for (auto& p : s_def.iconPages)
 		s_iconFiles.push_back(s_dataDir + "/" + p.first);
-	s_iconsIn.assign(s_iconFiles.size(), IconIn());
-	s_iconsRead = 0, s_iconsTaken = 0, s_iconsStop = false;
+	s_iconsIn.reset(new IconIn[s_iconFiles.size()]);
+	s_iconsLeft = (int)s_iconFiles.size(), s_iconWant = -1, s_iconsStop = false;
 	s_iconThread = sysThreadCreate(iconThread, nullptr, 96 * 1024, 4, CORE_AUDIO, "mw-icons");
 }
 
@@ -358,14 +477,30 @@ void uiFreeTheme()
 	s_wrapCache.clear();
 }
 
+// (#37) The theme in memory is this one's files (the title's, then every game loaded from the same folder): kept, its icon
+// pages too, the thread reading any it hasn't yet. #36 let all of them go and read them again at every load: 19 pages, 4.75
+// MB, 2.5 to 5.8 s, and the HUD's icons came in last. ux0:data/vitawind/reloadicons present: read again, as #36 did
+static bool themeIsInMemory(const char* dataDir, const UiThemeDef& def)
+{
+	if (testSwitch("reloadicons"))
+		return false;
+	return s_dataDir == dataDir && s_def.fontFile == def.fontFile && s_def.fontLine == def.fontLine && s_def.atlasFile == def.atlasFile
+		&& s_def.iconPages == def.iconPages && s_def.iconSize == def.iconSize && s_def.iconPage == def.iconPage
+		&& s_fontOn == (!def.fontFile.empty() && def.fontLine > 0.0f) && s_atlasOn == !def.atlasFile.empty()
+		&& s_iconPages.size() == def.iconPages.size() && uiThemeIntact();     // (its memory changed: read again)
+}
+
 void uiLoadTheme(const char* dataDir, const UiThemeDef& def)
 {
-	uiFreeTheme();
+	const bool kept = themeIsInMemory(dataDir, def);
+	if (!kept)
+		uiFreeTheme();
 	s_def = def;
 	s_artDir = dataDir;
 	s_dataDir = dataDir;
+	s_wrapCache.clear();
 	std::string dir = std::string(dataDir) + "/";
-	if (!def.fontFile.empty() && def.fontLine > 0.0f && loadTex(dir + def.fontFile, &s_fontTex, GPU_LINEAR, true))
+	if (kept ? s_fontOn : (!def.fontFile.empty() && def.fontLine > 0.0f && loadTex(dir + def.fontFile, &s_fontTex, GPU_LINEAR, true)))
 	{
 		s_fontOn = true;
 		memset(s_asciiHas, 0, sizeof(s_asciiHas));
@@ -376,10 +511,21 @@ void uiLoadTheme(const char* dataDir, const UiThemeDef& def)
 				s_asciiHas[g.first] = true;
 			}
 	}
-	if (!def.atlasFile.empty())
-		s_atlasOn = loadTex(dir + def.atlasFile, &s_atlasTex, GPU_NEAREST, true);
-	s_iconPages.resize(def.iconPages.size());
-	iconsStart();
+	if (!kept)
+	{
+		if (!def.atlasFile.empty())
+			s_atlasOn = loadTex(dir + def.atlasFile, &s_atlasTex, GPU_NEAREST, true);
+		s_iconPages.resize(def.iconPages.size());
+		iconsStart();
+	}
+	else
+	{
+		int in = 0;
+		for (auto& p : s_iconPages)
+			in += p.loaded;
+		logf("ui: the theme kept from before (font, frames, %d of %d icon pages in memory%s)", in, (int)s_iconPages.size(),
+			s_iconThread && s_iconsLeft > 0 ? ", the rest on their way" : "");
+	}
 	// Morrowind.ini colours
 	col::text = themeColor("normal", col::text);
 	col::textOver = themeColor("normal_over", col::textOver);
@@ -603,6 +749,22 @@ void uiText(float x, float y, float scale, u32 color, const std::string& s)
 	if (s.empty())
 		return;
 	sumDraw(s.data(), s.size(), x, y, scale * s_textMult, 0.0f, color);
+	if (s_layoutOn && (color >> 24) > 0x20)
+	{
+		if (s_layoutEvery || s_layoutNoteThis)
+		{
+			if (s_layoutTexts.size() < 400)
+				s_layoutTexts.push_back({ x, y, uiTextWidth(s, scale), uiLineHeight(scale), s });
+		}
+		else if (!g_measureQuiet)
+		{
+			// (the words' length, the first few and the last, the place: a changed text changes these)
+			const u32 k[4] = { (u32)s.size(), (u32)(s[0] | s[s.size() / 2] << 8 | s.back() << 16), (u32)(x * 4.0f) ^ (u32)(y * 4.0f) << 16,
+				(u32)(scale * 256.0f) };
+			for (u32 v : k)
+				s_layoutSum = (s_layoutSum ^ v) * 16777619u;
+		}
+	}
 	if (s_fontOn)
 	{
 		float k = fontScale(scale);
@@ -654,6 +816,11 @@ void uiTextRight(float rx, float y, float scale, u32 color, const std::string& s
 
 void uiRect(float x, float y, float w, float h, u32 color)
 {
+	// (#37, layoutcheck: what an opaque box covers isn't seen, a question's box over the screen under it)
+	if (s_layoutOn && (color >> 24) >= 0xF0 && !s_layoutTexts.empty())
+		s_layoutTexts.erase(std::remove_if(s_layoutTexts.begin(), s_layoutTexts.end(), [&](const LayoutText& t) {
+			return t.x < x + w && t.x + t.w > x && t.y < y + h && t.y + t.h > y;
+		}), s_layoutTexts.end());
 	sumDraw("r", 1, x, y, w, h, color);
 	g_uiDraws++;
 	C2D_DrawRectSolid(x, y, 0.5f, w, h, color);
@@ -866,8 +1033,8 @@ bool uiIcon(int icon, float x, float y, float size)
 	IconPage& pg = s_iconPages[page];
 	if (!pg.loaded)
 	{
-		if (s_iconThread && page >= s_iconsTaken)
-			return false;                 // (on its way)
+		if (iconOnItsWay(page))
+			return false;                 // (on its way: read next)
 		// (one that couldn't load, linear memory full, is tried again every 60 frames, 2 or 3 s: it stayed an icon-less box
 		// all session)
 		if (pg.failedAt && s_frame - pg.failedAt < 60)
@@ -1177,7 +1344,14 @@ int uiLinkTextBox(UiLinkText& t, long revision, float x, float y, float w, float
 			while (e < text.size() && text[e] != ' ' && text[e] != '\n' && linkAt[e] == linkAt[i])
 				e++;
 			std::string word = text.substr(i, e - i);
-			float ww = uiTextWidth(word, scale);
+			// (the words' widths kept: a long journal page, rewrapped as a quest was picked, measured every word anew,
+			// 100 ms of a frame. Its words come again and again)
+			static std::unordered_map<std::string, float> s_widths;
+			static float s_widthsScale = -1.0f;
+			if (s_widthsScale != scale || s_widths.size() > 20000)
+				s_widths.clear(), s_widthsScale = scale;
+			auto known = s_widths.find(word);
+			const float ww = known != s_widths.end() ? known->second : (s_widths[word] = uiTextWidth(word, scale));
 			bool joined = i > 0 && text[i - 1] != ' ' && text[i - 1] != '\n';    // the rest of a word a link split
 			if (!joined && cx > 0.0f && cx + ww > w - 8)
 			{
@@ -1249,7 +1423,7 @@ int uiLinkTextBox(UiLinkText& t, long revision, float x, float y, float w, float
 			continue;
 		if (inChosen)
 			uiRect(x + 3 + wd.x, wy, wd.w + 2, lh, col::select);
-		uiText(x + 4 + wd.x, wy, scale, inChosen ? col::textOver : wd.link >= 0 ? col::link : col::text, wd.text);
+		uiText(x + 4 + wd.x, wy, scale, inChosen ? col::textOver : wd.link >= 0 ? col::link : wd.link == kUiDimText ? col::textDim : col::text, wd.text);
 		if (wd.link >= 0 && wy >= y && uiHit(x + 4 + wd.x, wy, wd.w, lh))
 			hit = wd.link;
 	}

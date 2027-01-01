@@ -1,4 +1,5 @@
 // Moving the player and actors through the world: collision, steps, slopes, swimming, gravity
+#include <unordered_set>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include "components/debug/debuglog.hpp"
 #include "components/debug/profile.hpp"
 #include "mwbase/session.hpp"
+#include "mwmechanics/canfight.hpp"
 #include "mwmechanics/combathelpers.hpp"
 
 static const float kNpcSwimDepth = 95.0f;          // as the player's: feet below the surface
@@ -43,11 +45,58 @@ static float actorRoomOver(Cell* const* cells, int count, float x, float y, floa
 	return room;
 }
 
+// (#39) Creatures kept to the water or out of it, as OpenMW keeps them: one that only swims (a slaughterfish, a dreugh)
+// never moves out of it (OpenMW's movement solver refuses a pure water creature's move that would take its body out of
+// the water), one that only walks (a guar, a kagouti, a rat) never goes in deeper than wading (OpenMW's paths for an
+// actor that can't swim keep out of water it would swim in). #38's player saw dreughs and fish on the shore and land
+// creatures running along the sea bed. The depths are the game's own: a swimmer keeps 50 under the surface
+// (zMoverTop), and a walker wades to half a person's height. A step back toward where it belongs is never refused
+// (one an old save or a push left out of place)
+static const float kSwimmerDepth = 50.0f, kWalkerWade = 64.0f;
+
+static float floorAt(Cell** around, int aroundCount, float x, float y, float zTop)
+{
+	float best = -1e9f;
+	for (int k = 0; k < aroundCount; k++)
+	{
+		float z;
+		if (collisionFootFloor(around[k]->collision, x, y, kActorFootReach, zTop, zTop - 6000.0f, &z) && z > best)
+			best = z;
+	}
+	return best;
+}
+
+static bool creatureStepRefused(World& w, const Ref& r, const Cell& cell, Cell** around, int aroundCount, float fz, bool found)
+{
+	if (r.recType != REC_CREA || r.actor < 0 || r.dead || !cell.hasWater())
+		return false;
+	const unsigned flags = creatureMoveFlags(w.game.actors[r.actor].afloat);
+	const float water = cell.waterZ;
+	if (creatureMovesOnlyBy(flags, 0x10u))
+	{
+		// (nothing under the step: open water as far down as the floor test looks)
+		if (!found || fz <= water - kSwimmerDepth)
+			return false;
+		const float here = floorAt(around, aroundCount, r.pos[0], r.pos[1], r.pos[2] + 40.0f);
+		return here < -1e8f || fz >= here - 0.5f;          // (up out of shallows it is already in: still refused)
+	}
+	if (creatureMovesOnlyBy(flags, 0x40u))
+	{
+		if (!found || fz >= water - kWalkerWade)
+			return false;
+		return fz < r.pos[2] - 0.5f;                        // (deeper than it stands: refused; shallower, the way out)
+	}
+	return false;
+}
+
 bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 {
 	g_profCalls[PCALL_STEPS]++;
 	Ref& r = w.refs[ri];
 	float body[3] = { r.pos[0] + dirX * step, r.pos[1] + dirY * step, r.pos[2] + 70.0f };
+	// (#39) the way it was asked to go, whether it gets there or not: its walk's pace (actorAdvance)
+	if (Actor* a = w.actorOf(ri))
+		a->wantDist += step;
 	// Another person's or creature's body is in the way (OpenMW's actors collide with each other: an actor's collision
 	// mask holds CollisionType_Actor while its collision is on). Without it a pack of wolves under a levitating player
 	// stood in one spot, five in one body, and bit as one. A step into one slides round it: never closer than the two
@@ -66,7 +115,7 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 		for (int j : w.loadedActors)
 		{
 			const Ref& o = w.refs[j];
-			if (j == ri || o.dead || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
+			if (j == ri || o.dead || !o.visible() || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
 				continue;
 			float reach = mine + halfWidth(o);
 			float nx = body[0] - o.pos[0], ny = body[1] - o.pos[1];
@@ -98,7 +147,7 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 		for (int j : w.loadedActors)
 		{
 			const Ref& o = w.refs[j];
-			if (j == ri || o.dead || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
+			if (j == ri || o.dead || !o.visible() || fabsf(o.pos[2] - r.pos[2]) > 128.0f)
 				continue;
 			float reach = mine + halfWidth(o) - 0.5f;
 			float nx = body[0] - o.pos[0], ny = body[1] - o.pos[1], ox = r.pos[0] - o.pos[0], oy = r.pos[1] - o.pos[1];
@@ -219,6 +268,8 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 	float top = zMoverTop(w, r, cell);
 	if (top > -1e8f)
 	{
+		if (creatureStepRefused(w, r, cell, around, aroundCount, fz, found))
+			return false;
 		float mx = body[0] - r.pos[0], my = body[1] - r.pos[1];
 		r.pos[0] = body[0];
 		r.pos[1] = body[1];
@@ -256,6 +307,9 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 		fz = swimZ;
 	}
 	fz = fmaxf(fz, swimZ);
+	// (#39) one that only walks, wading no deeper; one that only swims, stranded on land, only down toward the water
+	if (creatureStepRefused(w, r, cell, around, aroundCount, fz, true))
+		return false;
 	// A step goes down stairs and slopes, not over an edge: dropping more than a stair's height in one
 	// step (the prison ship's guard walked into the stairwell opening and ended up inside the stairs)
 	// (a follower held up outdoors, going where the player went, steps down a ledge as the player did: OpenMW's
@@ -366,6 +420,9 @@ bool Session::npcStep(int ri, Cell& cell, float dirX, float dirY, float step)
 // ---- Gravity for people and creatures
 
 static const float kActorGravity = 627.0f;      // as the player's (mwworld/player.cpp)
+// Morrowind's fastest fall (OpenMW 0.52's #9409, Constants::MaxFallSpeed): it was 3000 here. Fall damage goes by the
+// height fallen (fallTop), so only how soon a long fall lands changes
+static const float kMaxFallSpeed = 4005.5f;
 
 // Outdoors: a neighbouring exterior cell (of the 8 round the actor's) that exists but isn't loaded, with the actor
 // within 2048 units of the edge it shares. Nothing is known about the ground there, so nobody starts to fall
@@ -391,8 +448,87 @@ static bool actorFloorMaybeUnloaded(World& w, const Ref& r)
 	return false;
 }
 
+// (#39) Outdoors: one of the 8 cells round the actor's that exists, isn't loaded and is on its way in, however far the
+// actor is from it. A Vivec bridge's deck can be another cell's: an ordinator standing on it when his own cell came in
+// first found no floor under him but the sea bed, fell, and was caught by the floor inside the deck as the bridge's cell
+// came, 53 units under the walkway (logged: "falls from 2048 (floor -95)"); another fell into the water.
+// (#41) On its way in: one of the 3 x 3 round the player's cell, the ones the scene loads (Scene's "wanted"). Any cell
+// not loaded held a guar at the edge of the loaded ones in the air for a minute ("guar_feral held at 16293 -94958 1139"):
+// the cells past its far side weren't coming while the player stayed where they were
+static bool actorNeighbourComing(World& w, const Ref& r)
+{
+	if (w.current < 0 || w.cells[w.current].interior)
+		return false;
+	const LevelCell& here = w.cells[w.current];
+	const int gx = (int)floorf(r.pos[0] / 8192.0f), gy = (int)floorf(r.pos[1] / 8192.0f);
+	for (int dx = -1; dx <= 1; dx++)
+		for (int dy = -1; dy <= 1; dy++)
+		{
+			const int g = w.gridCell(gx + dx, gy + dy);
+			if (g >= 0 && !w.cells[g].live && abs(gx + dx - here.gx) <= 1 && abs(gy + dy - here.gy) <= 1)
+				return true;
+		}
+	return false;
+}
+
+// (#41) Outdoors: the cell the actor stands in, by where it is (not the cell it was listed in), exists and isn't loaded.
+// OpenMW moves an actor into the cell it walks into, and one in a cell that isn't loaded is out of the scene, still
+// (World::moveObject). Ours stays listed in its first cell: an ordinator listed in Vivec, Redoran (3, -11) but standing
+// 70 units into (4, -11) fell from the bridge's walkway as the player went west and (4, -11) went ("falls from 2048
+// (floor -95) at 32838 -87942"): the cell his own was, his floor's, was never looked at
+static bool actorCellUnloaded(World& w, const Ref& r)
+{
+	if (w.current < 0 || w.cells[w.current].interior)
+		return false;
+	const int g = w.gridCell((int)floorf(r.pos[0] / 8192.0f), (int)floorf(r.pos[1] / 8192.0f));
+	return g >= 0 && !w.cells[g].live;
+}
+
+// (#41) The longest an actor is held for a cell on its way in: past it, it falls as ever (the slowest "around you" in the
+// logs is about 6 s)
+static const float kHoldForCellMax = 15.0f;
+
+// (#39) A walkable surface through the body (from a little over the feet to about the middle, as the clipping check
+// measures it) at the height the level placed the actor, with room to stand on it: the actor is put back on it, as
+// that is where it was meant to be. The saved games hold the Vivec ordinator in the bridge (feet 1994, the walkway 2047,
+// placed at 2048). Only at the level it was placed at: a merchant placed behind a counter is never put on top of it
+static bool liftToPlacedLevel(World& w, int i)
+{
+	Ref& r = w.refs[i];
+	const float s = r.scale > 0.0f ? r.scale : 1.0f;
+	const float up = r.start[2] - r.pos[2];
+	if (r.spawnedRef || up < 15.0f || up > 64.0f * s + 24.0f)
+		return false;
+	float inside = -1e9f;
+	for (LoadedCell* l : w.loaded)
+	{
+		float z;
+		if (collisionFootFloor(l->cell.collision, r.pos[0], r.pos[1], kActorFootReach, r.pos[2] + 64.0f * s, r.pos[2] + 15.0f, &z))
+			inside = fmaxf(inside, z);
+	}
+	if (inside < -1e8f || fabsf(inside - r.start[2]) > 24.0f)
+		return false;
+	// (room over it: nothing between a step over the surface and the top of a head)
+	const float a[3] = { r.pos[0], r.pos[1], inside + 34.0f }, b[3] = { r.pos[0], r.pos[1], inside + 128.0f * s };
+	for (LoadedCell* l : w.loaded)
+	{
+		float t;
+		if (collisionRaycast(l->cell.collision, a, b, &t))
+			return false;
+	}
+	logf("world: %s stood %.0f under a floor at %.0f %.0f %.0f, the height it was placed at: put back on it", r.id.c_str(),
+		inside - r.pos[2], r.pos[0], r.pos[1], inside);
+	r.pos[2] = inside;
+	r.falling = false;
+	r.fitBox();
+	r.moved = true;
+	w.syncActor(i);
+	return true;
+}
+
 void Session::actorGravity(float dt)
 {
+	gravityClock += dt;
 	for (int i : w.loadedActors)
 	{
 		Ref& r = w.refs[i];
@@ -470,6 +606,12 @@ void Session::actorGravity(float dt)
 		{
 			if (best > r.pos[2] - 40.0f)
 			{
+				// (#39) on a floor: anything over it at the placed height looked at as it first stands, and while it is
+				// below that height by less than its own (liftToPlacedLevel)
+				const bool wasSettled = r.settled;
+				r.settled = true;
+				if ((!wasSettled || r.start[2] - r.pos[2] > 15.0f) && liftToPlacedLevel(w, i))
+					continue;
 				// standing; placed a little above the floor (Ganciele Douar), or a step down: onto it. The dead too (OpenMW's
 				// physics drops them like anyone): the bodies the game places in Shishi hung a foot above the floor
 				float dz = best - r.pos[2];
@@ -499,13 +641,50 @@ void Session::actorGravity(float dt)
 			// neighbours within reach of the actor is missing
 			if (r.pos[2] - best > 400.0f && actorFloorMaybeUnloaded(w, r))
 				continue;
+			// (#41) Standing in a cell that isn't loaded: still, as OpenMW leaves an actor out of the scene there, till the
+			// player comes back and the cell with it (more than a step down, 62: a step down is a step)
+			if (r.pos[2] - best > 62.0f && actorCellUnloaded(w, r))
+			{
+				static std::unordered_set<int> s_toldOut;   // (once an actor, 20 in all)
+				if (s_toldOut.size() < 20 && s_toldOut.insert(i).second)
+					logf("world: %s held at %.0f %.0f %.0f: the cell it stands in isn't loaded (no floor under it nearer than "
+						"%.0f)", r.id.c_str(), r.pos[0], r.pos[1], r.pos[2], r.pos[2] - best);
+				continue;
+			}
+			// (#39) Not on a floor yet since its cell came in, and a cell round it on its way in: held where it is, as
+			// OpenMW keeps an actor still while what's under it isn't loaded (more than OpenMW's step down, 62). (#41) Not
+			// for longer than kHoldForCellMax: a cell slower than that, and it falls as ever
+			if (!r.settled && r.pos[2] - best > 62.0f && actorNeighbourComing(w, r))
+			{
+				auto h = gravityHold.find(i);
+				if (h == gravityHold.end() || gravityClock - h->second.second > 1.0f)    // (not held a moment ago: anew)
+					h = gravityHold.insert_or_assign(i, std::make_pair(gravityClock, gravityClock)).first;
+				h->second.second = gravityClock;
+				static std::unordered_set<int> s_told;      // (once an actor, 20 in all)
+				if (gravityClock - h->second.first <= kHoldForCellMax)
+				{
+					if (s_told.size() < 20 && s_told.insert(i).second)
+						logf("world: %s held at %.0f %.0f %.0f till the cells round it are in (no floor under it nearer than "
+							"%.0f)", r.id.c_str(), r.pos[0], r.pos[1], r.pos[2], r.pos[2] - best);
+					continue;
+				}
+				logf("world: %s waited %.0f s for the cells round it; falls", r.id.c_str(), kHoldForCellMax);
+				r.settled = true;           // (once: it isn't held again till its cell comes in anew)
+			}
+			gravityHold.erase(i);
 			r.falling = true;
 			r.fallVz = 0.0f;
 			r.fallTop = r.pos[2];
+			// (#40: where, as well: a second ordinator by the Vivec bridge fell, and where from wasn't told)
 			if (r.pos[2] - best > 200.0f)
-				logf("world: %s falls from %.0f (floor %.0f)", r.id.c_str(), r.pos[2], best);
+			{
+				const LevelCell* c = r.cell >= 0 && r.cell < (int)w.cells.size() ? &w.cells[r.cell] : nullptr;
+				logf("world: %s falls from %.0f (floor %.0f) at %.0f %.0f in \"%s\"%s", r.id.c_str(), r.pos[2], best, r.pos[0],
+					r.pos[1], c ? c->name.c_str() : "?", c && !c->interior ? (" (" + std::to_string(c->gx) + ", "
+					+ std::to_string(c->gy) + ")").c_str() : "");
+			}
 		}
-		r.fallVz = fmaxf(r.fallVz - kActorGravity * dt, -3000.0f);
+		r.fallVz = fmaxf(r.fallVz - kActorGravity * dt, -kMaxFallSpeed);
 		float z = r.pos[2] + r.fallVz * dt;
 		bool landed = z <= best;
 		if (landed)
@@ -952,7 +1131,7 @@ void playerUpdate(Player& p, Scene& scene, const PlayerInput& inRaw, float dt)
 			p.jumpedNow = true;
 			p.jumpFlight = true;
 		}
-		p.vz = p.slowFall ? fmaxf(p.vz - kGravity * 0.25f * dt, -200.0f) : fmaxf(p.vz - kGravity * dt, -3000.0f);
+		p.vz = p.slowFall ? fmaxf(p.vz - kGravity * 0.25f * dt, -200.0f) : fmaxf(p.vz - kGravity * dt, -kMaxFallSpeed);
 		float newZ = p.feet[2] + p.vz * dt;
 		// (on the ground, the feet follow it down a step's height a frame, or as much as a walkable slope drops over this
 		// frame's move if that is more: a fast runner, 50 units a frame, went airborne off every dip and over the edge)
@@ -1097,6 +1276,9 @@ void playerUpdate(Player& p, Scene& scene, const PlayerInput& inRaw, float dt)
 		p.feet[2] -= fminf(before - head[2], kRadius);
 		p.vz = fminf(p.vz, 0.0f);
 	}
+	// (#42) The eye is 4 under the head sphere's top (PLAYER_EYE_HEIGHT 124, kHeight 128) and 22 from a wall, and the view
+	// starts 1 ahead as OpenMW's (renderingmanager.cpp kNear; its corners 1.54 away), so no roof or wall the body stops
+	// at is cut through. #41 kept the eye 10 under a roof instead, for #40's near plane 5 ahead (corners 7.7 away)
 
 	// Never through a surface: the chest and the head go straight from where they were (a push out of
 	// something the legs slipped into can otherwise throw the body through the wall behind it)

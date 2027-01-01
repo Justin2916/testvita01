@@ -76,6 +76,7 @@ struct RenderState
 	// it is the fog's reach moved with it: the walkways' edges in the fog flashed frame by frame); in two views the same
 	// as viewScale (tests set either)
 	float viewDrawn = g_profile.viewScaleMax;
+	float viewOutside = -1.0f;        // the eased view when the player went indoors (-1: none): back at it outside
 	float viewWindowMs = 0.0f;        // the frame rate measured a second at a time: the time so far, and the frames
 	int viewWindowFrames = 0;
 	float viewRetryIn = 0.0f;         // at the middle view: seconds until the longest is tried again

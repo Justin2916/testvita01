@@ -188,7 +188,15 @@ void Session::finishTravel()
 	fade = 1.0f;
 	fadeRate = 1.0f;                     // (back over a second, as OpenMW's TravelWindow: fadeScreenIn(1))
 	if (!autotest)
-		autosave();
+	{
+		// (a trip's own setting; a door's, or a spell's or a script's move, by the time since the last save)
+		const u64 now = sysTimeMs();
+		if (!lastSaveMs)
+			lastSaveMs = now;
+		if (w.pcTraveling > 0 ? autosaveTravel
+			: autosaveDoor == 1 || (autosaveDoor > 1 && now - lastSaveMs >= (u64)autosaveDoor * 60000))
+			autosave();
+	}
 	logf("travel: %s in %llu ms, feet %.0f %.0f %.0f", w.cellName().c_str(), sysTimeMs() - start,
 		w.player.feet[0], w.player.feet[1], w.player.feet[2]);
 }

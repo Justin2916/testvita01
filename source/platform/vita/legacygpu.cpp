@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstring>
+#include <sys/stat.h>
 #include <new>
 #include <string>
 #include <unordered_map>
@@ -137,9 +138,18 @@ const VertexProgram* vertexProgram()
 	const bool skin = s_attr.count >= 5;
 	u32 key = (skin ? 1 : 0) | (s_gammaOn ? 2 : 0) | (s_buf.data2 ? 4 : 0) | (u32)s_buf.stride << 8 | (u32)s_buf.stride2 << 16
 		| (s_attr.format[0] == GPU_FLOAT ? 8 : 0);
+	// (the last draw's, most of the time: no lookup. The map's entries stay where they are)
+	static u32 lastKey = ~0u;
+	static const VertexProgram* last = nullptr;
+	if (last && key == lastKey)
+		return last;
 	auto it = s_vertexPrograms.find(key);
 	if (it != s_vertexPrograms.end())
-		return it->second.program ? &it->second : nullptr;
+	{
+		lastKey = key;
+		last = it->second.program ? &it->second : nullptr;
+		return last;
+	}
 	VertexProgram v;
 	v.key = key;
 	SceGxmShaderPatcherId id = nullptr;
@@ -222,6 +232,34 @@ u32 envKey(bool rampFog)
 	return h;
 }
 
+// The combiner states met so far on this console, kept on the card (ux0:data/vitawind/shaders/states.bin) and made ready
+// at startup (gpuPrewarmShaders): a state first met in play cost a card read of its program and, after a build that
+// changed the shaders' text, a compile (~300 ms each in #28's log: frames of 1-2 s on arriving somewhere). One record a
+// state: the alpha test, the fog ramp, and the six stages less their colours
+const char* const kStatesPath = "ux0:data/vitawind/shaders/states.bin";
+struct StateRecord
+{
+	u8 test, ramp, pad[2];
+	u8 env[6][offsetof(C3D_TexEnv, color)];
+};
+bool s_prewarming = false;
+int s_playMade = 0;                      // states first met in play this session (the log's count)
+
+void rememberState(bool rampFog)
+{
+	StateRecord r = {};
+	r.test = s_alphaTestOn ? 1 + (s_alphaFunc == GPU_GEQUAL) : 0;
+	r.ramp = rampFog;
+	for (int i = 0; i < 6; i++)
+		memcpy(r.env[i], &s_env[i], sizeof(r.env[i]));
+	mkdir("ux0:data/vitawind/shaders", 0777);
+	if (FILE* f = fopen(kStatesPath, "ab"))
+	{
+		fwrite(&r, sizeof(r), 1, f);
+		fclose(f);
+	}
+}
+
 const FragmentShader* fragmentShader()
 {
 	const bool rampFog = s_units[1] && s_units[1]->alphaIsU;
@@ -244,6 +282,7 @@ const FragmentShader* fragmentShader()
 	auto it = s_fragmentShaders.find(key);
 	if (it == s_fragmentShaders.end())
 	{
+		const u64 madeFrom = sysTick();
 		FragmentShader f;
 		auto make = [&](const C3D_TexEnv env[6], bool alphaTest, bool ramp) {
 			Combiner::CombinerUse use;
@@ -268,9 +307,74 @@ const FragmentShader* fragmentShader()
 			make(plain, s_alphaTestOn && pictured, false);
 		}
 		it = s_fragmentShaders.emplace(key, f).first;
+		if (!s_prewarming)
+		{
+			// (not made ready at startup: this console hadn't met it, or its record is from a build whose stages hashed
+			// otherwise. Kept for the next start, and said: how long a state met in play holds the frame up)
+			rememberState(rampFog);
+			s_playMade++;
+			logf("gxm: a combiner state first met in play (%d this session), ready in %.0f ms", s_playMade,
+				sysTicksToMs(sysTick() - madeFrom));
+		}
 	}
 	last = it->second.shader ? &it->second : nullptr;
 	return last;
+}
+
+// Every state in states.bin made ready (its program read from the card, or compiled), while the start's screens show
+int prewarmStates(int& compiled, int& kept)
+{
+	FILE* f = fopen(kStatesPath, "rb");
+	if (!f)
+		return 0;
+	std::vector<StateRecord> all;
+	StateRecord r;
+	while (fread(&r, sizeof(r), 1, f) == 1 && all.size() < 4096)
+		all.push_back(r);
+	fclose(f);
+	C3D_TexEnv was[6];
+	memcpy(was, s_env, sizeof(was));
+	const bool wasTest = s_alphaTestOn;
+	const int wasFunc = s_alphaFunc;
+	s_prewarming = true;
+	int made = 0;
+	std::vector<StateRecord> unique;
+	for (const StateRecord& rec : all)
+	{
+		for (int i = 0; i < 6; i++)
+			memcpy(&s_env[i], rec.env[i], sizeof(rec.env[i]));
+		s_alphaTestOn = rec.test != 0;
+		s_alphaFunc = rec.test == 2 ? GPU_GEQUAL : GPU_GREATER;
+		const u32 key = envKey(rec.ramp != 0);
+		if (s_fragmentShaders.count(key))
+			continue;
+		unique.push_back(rec);
+		const int before = Gxm::compiledCount();
+		Combiner::CombinerUse use;
+		const std::string source = Combiner::combinerSource(s_env, s_alphaTestOn, rec.ramp != 0, use);
+		FragmentShader fs;
+		fs.tex[0] = use.tex[0], fs.tex[1] = use.tex[1];
+		fs.constants = use.constants;
+		fs.shader = Gxm::programFrom(Combiner::combinerName(source).c_str(), source.c_str(), &fs.id);
+		if (!fs.shader)
+			continue;                     // (left to the frame that meets it: its fallback needs that frame's pictures)
+		s_fragmentShaders.emplace(key, fs);
+		made++;
+		compiled += Gxm::compiledCount() - before;
+	}
+	memcpy(s_env, was, sizeof(was));
+	s_alphaTestOn = wasTest;
+	s_alphaFunc = wasFunc;
+	s_prewarming = false;
+	kept = (int)unique.size();
+	// (the file kept to the states it holds once each: it is only ever added to)
+	if (unique.size() < all.size())
+		if (FILE* o = fopen(kStatesPath, "wb"))
+		{
+			fwrite(unique.data(), sizeof(StateRecord), unique.size(), o);
+			fclose(o);
+		}
+	return made;
 }
 
 SceGxmBlendFactor factor(int f)
@@ -756,6 +860,20 @@ bool C3D_Init(size_t)
 }
 void C3D_Fini() {}
 
+void gpuPrewarmShaders()
+{
+	if (!Gxm::ready())
+		return;
+	const u64 t0 = sysTick();
+	int compiled = 0, kept = 0;
+	const int made = prewarmStates(compiled, kept);
+	if (kept)
+		logf("gxm: %d of %d known combiner states made ready at the start in %.0f ms (%d compiled, the rest read from the card)",
+			made, kept, sysTicksToMs(sysTick() - t0), compiled);
+	else
+		logf("gxm: no combiner states known yet (they are kept from this session on)");
+}
+
 bool C3D_FrameBegin(u8)
 {
 	if (!Gxm::ready())
@@ -1021,16 +1139,26 @@ bool C3D_TexFromPicture(C3D_Tex* tex, const char* key)
 	std::vector<u8> file;
 	Image img;
 	std::string error;
+	LoadSplit& split = loadSplit();
+	const u64 at0 = sysTick();
 	if (!Vfs::read(key, file))
 		return false;
+	const u64 at1 = sysTick();
+	split.texRead += at1 - at0;
+	split.texBytes += file.size();
+	split.textures++;
 	if (!imageDecode(file.data(), file.size(), key, img, &error))
 	{
 		logf("gpu: %s: %s", key, error.c_str());
 		return false;
 	}
 	std::vector<u8>().swap(file);
+	const u64 at2 = sysTick();
+	split.texDecode += at2 - at1;
 	auto* g = new (std::nothrow) Gxm::Texture();
-	if (!g || !Gxm::textureCreate(*g, img, key))
+	const bool made = g && Gxm::textureCreate(*g, img, key);
+	split.texMake += sysTick() - at2;
+	if (!made)
 	{
 		delete g;
 		return false;
@@ -1238,6 +1366,24 @@ void C3D_DrawElements(int, int count, int, const void* indices)
 	flush2d();
 	if (s_stagedTo)
 		takeStaged();
+	if (s_envDirty)
+	{
+		// Each batch sets its combiners from the start (C3D_TexEnvInit, then its own): the same state as the last draw's,
+		// most of the time, and then the fragment program and its colours sent are as they were
+		static C3D_TexEnv sentEnv[6];
+		static int sent[10];
+		static bool sentValid = false;
+		const int now[10] = { s_alphaTestOn, s_alphaFunc, s_alphaRef, s_blend[0], s_blend[1], s_blend[2], s_blend[3],
+			s_units[1] != nullptr, s_units[1] && s_units[1]->alphaIsU, (int)(intptr_t)s_scene };
+		if (sentValid && memcmp(now, sent, sizeof(now)) == 0 && memcmp(sentEnv, s_env, sizeof(sentEnv)) == 0)
+			s_envDirty = false;
+		else
+		{
+			memcpy(sent, now, sizeof(sent));
+			memcpy(sentEnv, s_env, sizeof(sentEnv));
+			sentValid = true;
+		}
+	}
 	const VertexProgram* v = vertexProgram();
 	static const FragmentProgram* f = nullptr;
 	static u32 fragmentFor = ~0u;
@@ -1262,7 +1408,27 @@ void C3D_DrawElements(int, int count, int, const void* indices)
 	setDepthRange(-s_zScale, s_zOffset);
 	for (int i = 0; i < 2; i++)
 		if (f->shader->tex[i])
-			setTexture(i, nativeOf(s_units[i]) ? sampled(s_units[i], false) : whiteTexture());
+		{
+			// (the sampler as it was made for the last draw if it is of the same texture, wrapped and filtered alike: four
+			// calls into GXM a draw less)
+			static SceGxmTexture made[2], from[2];
+			static int madeWith[2] = { -1, -1 };
+			C3D_Tex* t = s_units[i];
+			Gxm::Texture* n = nativeOf(t);
+			if (!n)
+			{
+				setTexture(i, whiteTexture());
+				continue;
+			}
+			const int with = t->wrapS + t->wrapT * 1000 + t->filter * 1000000;     // (the values are past 100)
+			if (madeWith[i] != with || memcmp(&from[i], &n->gxm, sizeof(SceGxmTexture)) != 0)
+			{
+				made[i] = sampled(t, false);
+				from[i] = n->gxm;
+				madeWith[i] = with;
+			}
+			setTexture(i, made[i]);
+		}
 	if (newVertex || s_unifDirty)
 	{
 		void* u = nullptr;

@@ -17,7 +17,11 @@ float npcClimbSlope(const World& w, const Ref& r);   // the steepest land an act
 // The save writer thread (mwstate/statemanagerimp.cpp): drain waits out a background autosave still on its way to
 // the card (before anything opens the file); stop also drops one between blocks (quitting)
 void saveWriterDrain();
+// True while the writer thread has a save waiting or being written to path (a New save's number stays taken)
+bool saveWriterHolds(const std::string& path);
 void saveWriterStop();
+
+static const float kPlaceTilt = -1.5707963f;      // a placed item set against a wall: on its back, against it
 
 struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, SoundState, TestState
 {
@@ -49,9 +53,10 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool drawLocalFog(float ox, float oy, float picture);
 	float frameDt = 1.0f / 30.0f;     // this frame's time, menus open or not (main.cpp; the map's D-pad panning)
 	bool ensureMapTile(int i);
+	void countMapLabelCells();                // the places' marker sizes (mapLabelCells), mapwindow.cpp
 	void freeMapTiles();
 	void updateLocalMap();            // inside a frame, before the screens are drawn
-	bool ensureMapTexture();
+	bool ensureMapTexture(bool wait = true);   // wait: read it now; else on a thread, false until it's in
 	void drawMapView(float x, float y, float vw, float vh, float zoom, bool full, bool local);
 	bool ended = false;
 	bool autotest = false;
@@ -69,6 +74,9 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	int hudEyes = 1;                  // passes this frame (2 in 3D)           // this eye's offset of the crosshair / target label (main.cpp, 3D)
 	float aimDepth();                 // how far away what the crosshair points at is
 	std::unordered_map<int, float> sayUntil;
+	// (#41) actorGravity's clock, and each actor held waiting for a cell still to come in: (since, last seen held) on it
+	float gravityClock = 0.0f;
+	std::unordered_map<int, std::pair<float, float>> gravityHold;
 	float fps = 0.0f, cpuMs = 0.0f, gpuMs = 0.0f;
 
 	// savePath: continue from that save when it exists (and no startCell is given)
@@ -134,6 +142,8 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	float playerSwing(float charge, const PlayerInput& in);   // the blow's strength for its follow-through (0: a miss)
 	void npcCombat(int ref, float dt);
 	void npcStrike(int ref);
+	float lastStrikeChance = 0.0f;      // (#37: the blow log's, aicombat.cpp: npcStrike's last chance and whether it landed)
+	bool lastStrikeLanded = false;
 	void npcWander(int ref, float dt);
 	bool npcTalkStand(int ref, float dt);
 	void npcPackage(int ref, float dt);          // travel / follow / escort / activate packages
@@ -147,6 +157,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool combatMove(int ref, Cell& cell, float dist, float facing, bool ranged, const Object* foeWeapon, float dt);
 	void makeHostile(int ref);
 	bool sidesInPlayersFight(int ref);   // one siding with someone fighting the player joins in (engageCombat)
+	bool sidesSeePlayer(int i);             // (#40) ... aware of the player and in sight of them (actors.cpp)
 	int sidesInActorsFight(int ref);     // ... or fighting another actor: the foe it takes up, or -1
 	// spell: a damage effect (health only, no hit recoil, hurt sound, blood or voice: OpenMW's applyMagicEffect)
 	void damageNpc(int ref, float dmg, bool fatigueOnly, bool spell = false);
@@ -170,6 +181,12 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool shieldBlocks(float blockSkill, float agility, float luck, float fatigue, float fatigueMax, bool still,
 		float attackSkill, float attackAgility, float attackLuck, float attackFatigue, float attackFatigueMax, float charge);
 	bool npcAware(int ref);
+	float blowTiming(int ref, Actor* a, const Object* wpn, float& windup, float& length);   // (#40) aicombat.cpp
+	// (#41, #7) aicombat.cpp: a blow's wind-up held by its strength, as OpenMW's AI holds it; letting it go; its strength
+	void blowWindup(int ref, const ActorSet& set, const Actor& a, float& windup, float& length, float& releaseIn);
+	void blowRelease(int ref);
+	float blowStrengthNow(int ref);
+	bool wouldAttackOnSight(int ref);       // (#40) creatureCanFight, counted for the AI's line (combat.cpp)
 	bool awarenessCheck(int ref, float* target = nullptr, bool roll = true);   // OpenMW's awarenessCheck of the player by this
 	                                               // observer (cached roll; target: the x - y it must reach; roll false: no new die, none yet is unaware)
 	float fatigueTermOf(float fatigue, float fatigueMax);
@@ -192,6 +209,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	float npcEffectsRating(int ref, const std::vector<SpellEffect>& effects, bool withEnemy, bool spellMult = true);   // OpenMW's rateEffects
 	bool npcDrinkPotion(int ref, float distance);
 	float fightTermOf(int ref, float distance);
+	bool fightReaches100(int ref, float distance);       // fightTermOf >= 100, the disposition only when it matters
 	float haggleChance(int merchantRef, int price, int offer, bool selling, int* dOut = nullptr);
 	float walkSpeedFor(int speed);
 	float runSpeedFor(int speed, int athletics);
@@ -230,6 +248,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void drawOptions();               // the Options tabs: Prefs, Audio, Video (SCR_DISPLAY), Controls (SCR_LOOK)
 	void drawControls();              // Options > Controls > Buttons: what each button does
 	void drawConsole();               // Options > Console: one MWScript line at a time (mwgui/console.cpp)
+	void consolePickNear();           // its list of what is near, for the object the lines act on
 	void saveSettings();
 	void viewModelUpdate(const PlayerInput& in, float dt);
 	// What the first press of X reads from the card, read now instead (behind a loading screen, on equipping): the
@@ -277,6 +296,7 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void wideStats(bool review = false);
 	void wideJournal();
 	void drawWideGameMenu();
+	void drawQuitAsk();
 	void drawWideOptions();
 	void drawWideMessage();
 	void drawWideContainer();
@@ -291,7 +311,8 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	int restHoursToHeal();
 	void drawWideSaves();
 	void deleteSave(int at);
-	bool makeSave();
+	// A new save, or over (empty: a new one) the player's save at that path
+	bool makeSave(const std::string& over = "");
 	void drawWideAlchemy();
 	void drawWideRace();              // (creation.cpp)
 	void drawWideBirth();
@@ -546,7 +567,29 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	bool npcShieldsBurn(int victim);        // an NPC's elemental shields on the player (false: the player died)
 	void castSpell();
 	void consume(const std::string& itemId);
-	void dropFromInventory(int sel, int count);   // the inventory's Drop: that many of the stack into the world
+	// the inventory's Drop: that many of the stack into the world; at: just there, turned to yaw (Place), else where the
+	// crosshair finds a surface, else at the feet
+	void dropFromInventory(int sel, int count, const float* at = nullptr, float yaw = 0.0f, float tilt = 0.0f, float spin = 0.0f);
+	// Place (hold Square on an item in the inventory, or keep Cross held on one taken from the world): the item seen where it
+	// would stand, turned with L / R, set down with Cross (mwgui/inventorywindow.cpp)
+	bool placing = false;
+	InventoryItem placeItem;              // what is placed; count: how many go down together
+	float placePos[3] = {}, placeYaw = 0.0f;
+	bool placeOk = false;                 // a surface there to stand it on
+	bool placeWall = false;               // ... and it is a wall: the item lies flat on it, facing out along placeWallYaw,
+	float placeWallYaw = 0.0f, placeSpin = 0.0f;   // turned there by placeSpin
+	bool placeSnap = true;                // turned in steps of 15 degrees (Triangle: freely)
+	std::string grabId;                   // taken from the world with Cross, which is still held: placed if it stays down
+	int grabCount = 0;
+	float grabHeld = -1.0f;
+	float invSquareHeld = -1.0f;          // the inventory's Square: let go soon, Drop; held, Place
+	std::string invSquareId;
+	// wallYaw: a wall will do too (*wallYaw: the way it faces; NAN for a surface to stand on)
+	bool placeSpotAhead(float reach, float out[3], float* wallYaw = nullptr);
+	void placeStart(const InventoryItem& item, int count);
+	void grabAfterPickUp(int ref);
+	bool updatePlacing(bool menu, float dt);
+	void drawPlacingHints();
 	// crime (mwmechanics/mechanicsmanagerimp.cpp)
 	void reportCrime(int victim, int bounty);
 	// The player's blow, shot or harmful spell on someone (OpenMW's actorAttacked): the assault, then the fight back
@@ -640,6 +683,10 @@ struct Session : ScriptHost, WindowManagerState, MechanicsState, RenderState, So
 	void cycleWeapon(int dir);                    // Next / Previous Weapon: -1 the previous, 1 the next (mwgui/inventorywindow.cpp)
 	void cycleSpell(int dir);                     // Next / Previous Spell (mwgui/spellwindow.cpp)
 	void drawRest();
+	void drawJail();
+	void serveJailDay();
+	void finishJail();
+	void startJailIfReady();
 	void restHour();
 	void finishRest();
 	void drawLevelUp();

@@ -20,6 +20,9 @@ bool init(const std::string& dataFilesDir);
 // A folder of loose files laid over all of Data Files, as a mod folder is: the converter's <data>/files (what the Vita
 // needs beyond Data Files: tools/convert/vita.py). False: no such folder
 bool addLooseRoot(const std::string& dir);
+// The background check of the kept file list (mw-vfscheck) stopped, and waited for until it has ended: called before
+// anything it reads is torn down (every way out of the game; #30's title Quit crashed in it). Safe to call again
+void stopBackground();
 void shutdown();
 bool ready();
 
@@ -36,6 +39,9 @@ u32 size(const std::string& path);
 
 // The files whose keys start with prefix and end with suffix, in key order, at most max of them (a texture test's pick)
 std::vector<std::string> list(const std::string& prefix, const std::string& suffix, size_t max);
+
+// The card measured once (the log's "vfs: card measured"), and the way archives are read this session chosen by it
+void probeCard();
 
 // For the log: how many files, from how many archives
 size_t fileCount();

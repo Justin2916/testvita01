@@ -63,7 +63,9 @@ def ordered(groups):
 def layered(base_nif, over_nif):
     over_groups = groups_of(over_nif)
     names = {g["name"] for g in over_groups}
-    base_groups = [g for g in groups_of(base_nif) if g["name"] not in names]
+    # (#41: a blow's wind-up marks, "Attack1hW", go with its own group: none from base_anim for a blow the file re-does)
+    base_groups = [g for g in groups_of(base_nif) if g["name"] not in names
+                   and not (g["name"].startswith("Attack") and g["name"].endswith("W") and g["name"][:-1] in names)]
     o = skeleton_export(over_nif, over_groups)
     b = skeleton_export(base_nif, base_groups)
     times = [k[0] for t in o["tracks"] for kind in ("rot", "trans", "scale") for k in t[kind]]

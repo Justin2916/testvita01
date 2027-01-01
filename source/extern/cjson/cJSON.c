@@ -229,9 +229,10 @@ CJSON_PUBLIC(void) cJSON_InitHooks(cJSON_Hooks* hooks)
         global_hooks.deallocate = hooks->free_fn;
     }
 
-    /* use realloc only if both free and malloc are used */
+    /* use realloc only if malloc is used (vita-wind #42: a free of its own is fine too, so long as it frees what
+       malloc gave as free does: components/misc/jsonarena.cpp's passes over its arenas' and frees the rest) */
     global_hooks.reallocate = NULL;
-    if ((global_hooks.allocate == malloc) && (global_hooks.deallocate == free))
+    if (global_hooks.allocate == malloc)
     {
         global_hooks.reallocate = realloc;
     }
@@ -574,6 +575,12 @@ static cJSON_bool print_number(const cJSON * const item, printbuffer * const out
 	{
 		length = sprintf((char*)number_buffer, "%d", item->valueint);
 	}
+    else if (d == (double)(float)d)
+    {
+        /* Vita Wind: a float's value (the game's positions, angles, stats). Nine digits give that float back exactly,
+         * without the 15-digit print and the read back to test it: most of a big save's printing on the Vita */
+        length = sprintf((char*)number_buffer, "%.9g", d);
+    }
     else
     {
         /* Try 15 decimal places of precision to avoid nonsignificant nonzero digits */
@@ -1178,6 +1185,42 @@ fail:
     }
 
     return NULL;
+}
+
+/* (vita-wind #42) A parse whose nodes and strings come from allocate of its own (an arena); free is not called on
+   them by the parse but by cJSON_Delete, through the global hooks, which must then pass over them
+   (components/misc/jsonarena.cpp). Only the calling thread uses hooks */
+CJSON_PUBLIC(cJSON *) cJSON_ParseWithHooks(const char *value, const cJSON_Hooks *hooks)
+{
+    parse_buffer buffer = { 0, 0, 0, 0, { 0, 0, 0 } };
+    cJSON *item = NULL;
+
+    global_error.json = NULL;
+    global_error.position = 0;
+    if (value == NULL || hooks == NULL || hooks->malloc_fn == NULL)
+    {
+        return NULL;
+    }
+    buffer.content = (const unsigned char*)value;
+    buffer.length = strlen(value) + sizeof("");
+    buffer.offset = 0;
+    buffer.hooks.allocate = hooks->malloc_fn;
+    buffer.hooks.deallocate = global_hooks.deallocate;
+    buffer.hooks.reallocate = NULL;
+
+    item = cJSON_New_Item(&buffer.hooks);
+    if (item == NULL)
+    {
+        return NULL;
+    }
+    if (!parse_value(item, buffer_skip_whitespace(skip_utf8_bom(&buffer))))
+    {
+        global_error.json = (const unsigned char*)value;
+        global_error.position = buffer.offset < buffer.length ? buffer.offset : buffer.length - 1;
+        cJSON_Delete(item);
+        return NULL;
+    }
+    return item;
 }
 
 /* Default options for cJSON_Parse */

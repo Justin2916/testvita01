@@ -3,7 +3,7 @@
 // Call counts of the engine's hot paths, summed over a second and logged by main with the profile lines (per
 // frame): how many times a second's frames asked for a disposition, cast a ray through a cell's collision, sampled
 // a floor, stepped an actor, looked an object up by id. Counts cost nothing and say what a slow bucket did.
-enum { PCALL_DISPOSITION, PCALL_RAYS, PCALL_FLOORS, PCALL_STEPS, PCALL_OBJECTS, PCALL_COUNT };
+enum { PCALL_DISPOSITION, PCALL_RAYS, PCALL_FLOORS, PCALL_STEPS, PCALL_OBJECTS, PCALL_RAYS_PASSED, PCALL_COUNT };
 extern int g_profCalls[PCALL_COUNT];
 
 // The per-frame work that runs on a cadence or a shortcut (the Old 3DS's frame): each can be put back to every frame

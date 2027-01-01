@@ -7,6 +7,7 @@
 #include <psp2/display.h>
 #include <psp2/kernel/sysmem.h>
 #include <vitashark.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,7 +33,9 @@ const size_t kPatcherBufferBytes = 256 * 1024, kPatcherVertexBytes = 128 * 1024,
 struct DisplayData
 {
 	void* address;
+	u32 frame;                        // its number (paceHold: how many refreshes it stays up when capped)
 };
+u32 s_framesQueued = 0;
 
 struct Program
 {
@@ -100,8 +103,36 @@ void displayCallback(const void* data)
 	fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
 	fb.width = Gxm::kScreenW;
 	fb.height = Gxm::kScreenH;
+	// Capped: each frame goes up on the refresh its place in the cap's pattern names, counted from the refresh the last
+	// one went up on, not from whenever it arrived (paceHold: 30 holds each two refreshes, 40 one and two by turns). The
+	// game's clock steps by the same pattern (paceDt), so what a frame shows is where things are when it is seen. Late
+	// (the frame came after its refresh) it goes up on the next one, and the pattern starts again from there
+	static u32 s_upAt = 0, s_hold = 0;
+	static bool s_had = false;
+	const int cap = g_frameCapFps;
+	if (cap <= 0 || cap >= 60)
+	{
+		s_had = false;
+		sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
+		sceDisplayWaitVblankStart();
+		return;
+	}
+	const u32 now = (u32)sceDisplayGetVcount(), target = s_upAt + s_hold;
+	if (s_had && (int)(target - now) > 1)
+		sceDisplayWaitVblankStartMulti(target - now - 1);       // (to the refresh before its own)
 	sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
 	sceDisplayWaitVblankStart();
+	const u32 up = (u32)sceDisplayGetVcount();
+	if (s_had)
+	{
+		const u32 held = up - s_upAt;               // (the last frame's time up, in refreshes)
+		g_pace.held[held <= 1 ? 0 : held >= 4 ? 3 : held - 1]++;     // (1, 2, 3, 4 and more)
+		if ((int)(up - target) > 0)
+			g_pace.late++;
+	}
+	s_upAt = up;
+	s_hold = Gxm::paceHold(d->frame, cap);
+	s_had = true;
 }
 
 void* patcherHostAlloc(void*, SceSize size)
@@ -166,6 +197,8 @@ u32 fnv1a(const char* s)
 	return h;
 }
 
+int s_compiled = 0;                 // programs compiled this session (compiledCount)
+
 SceGxmProgram* readProgram(const char* path)
 {
 	FILE* f = fopen(path, "rb");
@@ -209,13 +242,16 @@ bool compilerReady()
 	return s_compilerOk;
 }
 
-SceGxmProgram* compileProgram(const char* name, const char* source, bool fragment, const char* cachePath)
+SceGxmProgram* compileProgram(const char* name, const char* source, bool fragment, const char* cachePath, bool fast)
 {
 	if (!compilerReady())
 		return nullptr;
 	u32 size = (u32)strlen(source);                    // (in: the source's length; out: the program's)
+	// fast (pixel shaders): the compiler's boldest optimising, with its quicker maths and whole numbers, as GTA San Andreas's
+	// Vita port has them. Not its lower precision: the texture coordinates stay full floats (the land's textures repeat
+	// across thousands of units, and at half precision they'd crawl); the colour maths is half precision already
 	SceGxmProgram* out = shark_compile_shader_extended(source, &size, fragment ? SHARK_FRAGMENT_SHADER : SHARK_VERTEX_SHADER,
-		SHARK_OPT_DEFAULT, SHARK_DISABLE, SHARK_DISABLE, SHARK_DISABLE);
+		fast ? SHARK_OPT_UNSAFE : SHARK_OPT_DEFAULT, fast ? SHARK_ENABLE : SHARK_DISABLE, SHARK_DISABLE, fast ? SHARK_ENABLE : SHARK_DISABLE);
 	SceGxmProgram* copy = nullptr;
 	if (out && size)
 	{
@@ -236,6 +272,7 @@ SceGxmProgram* compileProgram(const char* name, const char* source, bool fragmen
 		fclose(f);
 	}
 	logf("gxm: %s compiled (%u bytes), kept as %s", name, (unsigned)size, cachePath);
+	s_compiled++;
 	return copy;
 }
 
@@ -500,6 +537,44 @@ SceGxmContext* context()
 	return s_ctx;
 }
 
+int compiledCount()
+{
+	return s_compiled;
+}
+
+u32 paceHold(u32 frame, int cap)
+{
+	if (cap <= 0 || cap >= 60)
+		return 1;
+	const u32 k = frame % (u32)cap;
+	return ((k + 1) * 60u) / (u32)cap - (k * 60u) / (u32)cap;
+}
+
+float paceDt(float measured)
+{
+	// The frame about to be built goes up a hold of the last one after it (gxm.cpp's displayCallback): the clock steps
+	// by that, a refresh 1/59.94 s, with what the wall clock says it is off by eased in (2 ms a frame at most) and taken
+	// whole when it is far off (a frame missed its refresh: a load, a hitch)
+	static float s_off = 0.0f;
+	const int cap = g_frameCapFps;
+	if (cap <= 0 || cap >= 60 || !s_ready || s_framesQueued == 0)
+	{
+		s_off = 0.0f;
+		return measured;
+	}
+	const float step = (float)paceHold(s_framesQueued - 1, cap) / 59.94f;
+	s_off += measured - step;
+	if (fabsf(s_off) > 0.05f)
+	{
+		s_off = 0.0f;
+		g_pace.resynced++;
+		return measured;
+	}
+	const float take = fmaxf(-0.002f, fminf(0.002f, s_off * 0.25f));
+	s_off -= take;
+	return step + take;
+}
+
 SceGxmShaderPatcher* patcher()
 {
 	return s_patcher;
@@ -531,13 +606,27 @@ const SceGxmProgram* programFrom(const char* name, const char* source, SceGxmSha
 			bool fragment = len >= 2 && strcmp(name + len - 2, "_f") == 0;     // (names end _v or _f)
 			u32 hash = fnv1a(source);
 			char shipped[96], cached[96];
+			// A pixel shader compiled the fast way (compileProgram) is filed under another hash: until those files are
+			// shipped too, a console with the compiler makes them once, and one without uses the plain ones shipped
+			if (fragment)
+			{
+				const u32 fastHash = hash ^ 0x5ad0f457u;
+				snprintf(shipped, sizeof(shipped), "app0:shaders/%s-%08x.gxp", name, (unsigned)fastHash);
+				snprintf(cached, sizeof(cached), "ux0:data/vitawind/shaders/%s-%08x.gxp", name, (unsigned)fastHash);
+				p.program = readProgram(shipped);
+				if (!p.program)
+					p.program = readProgram(cached);
+				if (!p.program)
+					p.program = compileProgram(name, source, fragment, cached, true);
+			}
 			snprintf(shipped, sizeof(shipped), "app0:shaders/%s-%08x.gxp", name, (unsigned)hash);
 			snprintf(cached, sizeof(cached), "ux0:data/vitawind/shaders/%s-%08x.gxp", name, (unsigned)hash);
-			p.program = readProgram(shipped);
+			if (!p.program)
+				p.program = readProgram(shipped);
 			if (!p.program)
 				p.program = readProgram(cached);
 			if (!p.program)
-				p.program = compileProgram(name, source, fragment, cached);
+				p.program = compileProgram(name, source, fragment, cached, false);
 			if (p.program && sceGxmShaderPatcherRegisterProgram(s_patcher, p.program, &p.id) < 0)
 			{
 				logf("gxm: %s wouldn't register", name);
@@ -638,7 +727,7 @@ void present()
 			monitorOnce("gxm-dialog", "gxm: sceCommonDialogUpdate failed (%08x)", (unsigned)r);
 	}
 	sceGxmPadHeartbeat(&s_surface[s_back], s_sync[s_back]);
-	DisplayData d = { s_fb[s_back] };
+	DisplayData d = { s_fb[s_back], s_framesQueued++ };
 	sceGxmDisplayQueueAddEntry(s_sync[s_front], s_sync[s_back], &d);
 	s_front = s_back;
 	s_back = (s_back + 1) % kBuffers;
@@ -647,6 +736,42 @@ void present()
 bool inFrame()
 {
 	return s_inFrame;
+}
+
+bool saveLastFrameHalf(const char* path)
+{
+	if (!s_fb[s_front])
+		return false;
+	finish();
+	const int w = kScreenW / 2, h = kScreenH / 2, row = w * 3;
+	std::vector<u8> out(54 + (size_t)row * h);
+	u8* hd = out.data();
+	auto put32 = [](u8* p, u32 v) { p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = (u8)(v >> 24); };
+	hd[0] = 'B', hd[1] = 'M';
+	put32(hd + 2, (u32)out.size());
+	put32(hd + 10, 54);
+	put32(hd + 14, 40);
+	put32(hd + 18, (u32)w);
+	put32(hd + 22, (u32)h);
+	hd[26] = 1, hd[28] = 24;
+	put32(hd + 34, (u32)(row * h));
+	const u32* fb = (const u32*)s_fb[s_front];
+	for (int y = 0; y < h; y++)
+	{
+		const u32* src = fb + (size_t)(y * 2) * kScreenW;
+		u8* dst = out.data() + 54 + (size_t)(h - 1 - y) * row;      // (a BMP's rows bottom up)
+		for (int x = 0; x < w; x++)
+		{
+			const u32 c = src[x * 2];                               // (A8B8G8R8: red in the low byte)
+			dst[x * 3 + 0] = (u8)(c >> 16), dst[x * 3 + 1] = (u8)(c >> 8), dst[x * 3 + 2] = (u8)c;
+		}
+	}
+	FILE* f = fopen(path, "wb");
+	if (!f)
+		return false;
+	const bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
+	fclose(f);
+	return ok;
 }
 
 void* frameAlloc(size_t size, size_t align)

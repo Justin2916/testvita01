@@ -42,6 +42,7 @@ from distant import build_distant
 from creature import resolve_leveled
 from firstperson import FirstPerson
 from particles import build_pieces
+from modelreport import report_items
 from mwfiles import CODEC, DATA_FILES, Archives, bloodmoon, cell_refs, game_path, load_db, load_order, read_game, safe_name, text, tribunal
 from npcstats import EQ_LEFT, npc_stats, worn_items
 from npclooks import looks_entry
@@ -505,6 +506,10 @@ def parallel_cells(db, conv, terrain, items, jobs, max_tex, walk, weather_name):
     for item in items:
         rec = db["CELL"].get(item[1] if item[0] == "i" else (item[1], item[2]))
         sizes.append(60 + (sum(tag == "FRMR" for tag, _ in rec.subs) if rec is not None else 0))
+    # (the biggest first: in the order of the game's cells the last few were big towns, one process at work on each while
+    # the rest had stopped. The main pass reads them back in its own order)
+    order = sorted(range(len(items)), key=lambda k: -sizes[k])
+    items, sizes = [items[k] for k in order], [sizes[k] for k in order]
     said = [0]
 
     def step(done, share, now):
@@ -552,11 +557,13 @@ def main():
     arch = Archives()
     ini = read_ini()
     print(f"ESM loaded in {time.time() - t0:.1f}s")
+    report_items(db, arch)       # (#41: Hopesfire's model described in the log, for #40's note 7; nothing changes)
     global START_CELL, OFFICE_CELL, TOWN
     START_CELL, OFFICE_CELL, TOWN = chargen_cells(db)
 
     textures = TextureSet(arch, args.max_tex, args.force, mips="none" if args.no_mips else args.mips)
     unshard_cells()              # the converter (and its cache) works on cells/<file>.*
+    unshard_fp()                 # (and on fp/<piece>.fpm)
     conv = Converter(db, arch, textures)
     towns = [t.strip() for t in args.towns.split(",") if t.strip()]
     chargen = TOWN.lower() in (t.lower() for t in towns) and args.interiors != "none"
@@ -1139,6 +1146,7 @@ def main():
         for name, err in failed:
             print(f"  {name}: {err}")
     shard_cells()
+    shard_fp()
     if vita.VITA:
         # (what the game needs to read the saves of the OpenMW port: without it everything else works)
         import refnums
@@ -1170,6 +1178,36 @@ def shard_cells():
             d = root / shard_dir(p.stem)
             d.mkdir(exist_ok=True)
             p.replace(d / p.name)
+
+
+
+def unshard_fp():
+    """fp's pieces back from their subfolders (fp/<xx>/<piece>.fpm) to fp/, where the converter writes and cleans them."""
+    root = OUT / "fp"
+    (root / "layout.txt").unlink(missing_ok=True)
+    for d in root.glob("[0-9a-f][0-9a-f]"):
+        if d.is_dir():
+            for p in d.iterdir():
+                p.replace(root / p.name)
+            d.rmdir()
+
+
+def shard_fp():
+    """fp's pieces into 64 subfolders by their name (source/components/files/datapath.hpp fpPath), with fp/layout.txt to
+    say so. The Vita's card opened a piece of the 3,537 in one folder in 86 ms (#38's benchmark), the cells' in about 12.
+    skeletons.skl stays where it is."""
+    root = OUT / "fp"
+    if not root.is_dir():
+        return
+    moved = 0
+    for p in list(root.iterdir()):
+        if p.is_file() and p.suffix == ".fpm":
+            d = root / shard_dir(p.stem)
+            d.mkdir(exist_ok=True)
+            p.replace(d / p.name)
+            moved += 1
+    if moved:
+        (root / "layout.txt").write_text("64 subfolders: fp/<xx>/<piece>.fpm, xx the name's crc32 & 63 in hex\n")
 
 
 if __name__ == "__main__":

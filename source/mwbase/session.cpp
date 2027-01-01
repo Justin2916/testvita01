@@ -21,6 +21,8 @@
 #include <malloc.h>
 #include "mwbase/sessionhelpers.hpp"
 
+u64 g_soundPartTicks[SOUND_PART_COUNT] = {};     // (#42, measurement: sessiontypes.hpp)
+
 
 void Session::shutdown()
 {
@@ -52,6 +54,17 @@ void Session::shutdown()
 	w.keepGame();
 	u64 t4 = sysTimeMs();
 	MARK("shutdown: map");
+	if (mapThread)
+	{
+		sysThreadJoin(mapThread, -1);
+		sysThreadFree(mapThread);
+		mapThread = nullptr;
+		if (mapReadOk)
+		{
+			LinearGuard guard;
+			C3D_TexDelete(&mapTex);
+		}
+	}
 	if (mapLoaded)
 	{
 		LinearGuard guard;
@@ -66,6 +79,7 @@ void Session::shutdown()
 // Per-frame time of each part of the update, summed until main logs them once a second; the hot paths' call counts
 // beside them (components/debug/profile.hpp)
 float g_profParts[PROF_COUNT];
+float g_profSaveMs = 0.0f;
 int g_profCalls[PCALL_COUNT];
 
 bool cadenceOn(int which)
@@ -96,7 +110,7 @@ bool Session::worldPaused() const
 	switch (screen)
 	{
 	case SCR_INVENTORY: case SCR_MAGIC: case SCR_SPELLS: case SCR_STATS: case SCR_MAP: case SCR_JOURNAL:
-	case SCR_SAVES: case SCR_OPTIONS: case SCR_AUDIO: case SCR_CONTROLS: case SCR_DISPLAY: case SCR_LOOK: case SCR_CONSOLE: case SCR_GAMEMENU: case SCR_BOOK: case SCR_CONTAINER:
+	case SCR_SAVES: case SCR_OPTIONS: case SCR_AUDIO: case SCR_CONTROLS: case SCR_DISPLAY: case SCR_LOOK: case SCR_TESTING: case SCR_CONSOLE: case SCR_GAMEMENU: case SCR_BOOK: case SCR_CONTAINER:
 		return true;
 	default:
 		return false;
@@ -154,6 +168,7 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	}
 
 	openPendingMenu();
+	startJailIfReady();
 	profAddOther(PROF_O_SCREENS, t);
 
 	bool menu = menuOpen() || wantName;
@@ -164,6 +179,17 @@ void Session::update(const PlayerInput& inRaw, float dt)
 		in = PlayerInput();
 		in.quick = -1;
 		in.sneak = sneaking;
+	}
+	// Place: only walking and looking get through; its own buttons turn, set down and cancel
+	if (updatePlacing(menu, dt))
+	{
+		PlayerInput keep = PlayerInput();
+		keep.moveX = in.moveX, keep.moveY = in.moveY, keep.lookX = in.lookX, keep.lookY = in.lookY;
+		keep.fast = in.fast, keep.sneak = in.sneak, keep.up = in.up, keep.down = in.down;
+		keep.gyroYaw = in.gyroYaw, keep.gyroPitch = in.gyroPitch, keep.stylusYaw = in.stylusYaw, keep.stylusPitch = in.stylusPitch;
+		keep.jump = keep.attack = keep.sheathe = keep.readyToggle = keep.cast = false;
+		keep.quick = -1;
+		in = keep;
 	}
 	playerControls(in, menu);
 	povUpdate(in, menu, dt);
@@ -189,9 +215,8 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	}
 	else if (in.quickSave && !menu && !playerDead && pendingMenus.empty())
 	{
-		// (save says so itself)
-		if (!save())
-			notify("The game couldn't be saved.");
+		// (written by the writer thread while play goes on, as the door's autosave: it says so itself when done)
+		autosave();
 	}
 	profAddOther(PROF_O_CONTROLS, t);
 	playerMove(in, dt, t);
@@ -276,13 +301,24 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	}
 	profAdd(PROF_GREET, t);
 
+	// (#42, measurement: the sounds' parts, "profile sound:" each second; #41's sound was 1.4 ms a frame, its parts unknown)
+	u64 soundAt = sysTick();
+	auto soundPart = [&](int k) {
+		const u64 now = sysTick();
+		g_soundPartTicks[k] += now - soundAt;
+		soundAt = now;
+	};
 	settleVoices();
 	updateMouths(dt);
+	soundPart(SOUND_PART_VOICES);
 
 	updateFootsteps(in, menu, dt);
+	soundPart(SOUND_PART_STEPS);
 	updateAnimationSounds();
+	soundPart(SOUND_PART_ANIM);
 	updateObjectSoundKeys();
 	updateIdleSounds();
+	soundPart(SOUND_PART_IDLE);
 	if (w.werewolfJustChanged)
 	{
 		w.werewolfJustChanged = false;
@@ -292,24 +328,49 @@ void Session::update(const PlayerInput& inRaw, float dt)
 	// (the loops' mixes every third frame: a lookup by name and trig per loop, and the ear can't tell)
 	if (w.frame % 3 == 0 || !cadenceOn(CAD_LOOPS))
 	{
+		soundAt = sysTick();
 		updateAmbience();
 		updateLoopSounds();
+		soundPart(SOUND_PART_LOOPS);
 	}
+	soundAt = sysTick();
 	updateWeatherEffects(dt);
 	updateMusic(dt);
+	soundPart(SOUND_PART_WEATHER);
 	profAdd(PROF_SOUND, t);
+	// (the tail's parts, told when they add up to a long frame: 588 ms of one as the player came out into Vivec)
+	u64 tailAt = sysTick();
+	float tailMs[6] = {};
+	auto tailPart = [&](int k) {
+		const u64 now = sysTick();
+		tailMs[k] = (float)(now - tailAt) * 1000.0f / kSysTickHz;
+		tailAt = now;
+	};
 	updateSky();
+	tailPart(0);
 	updateDress(dt);
+	tailPart(1);
 	profAdd(PROF_TAIL, t);
+	soundAt = sysTick();
 	updateRegionSounds(dt);
+	soundPart(SOUND_PART_REGION);
 	profAdd(PROF_SOUND, t);
+	tailAt = sysTick();
 	burnHeldLight(dt);
 	updateLights();
+	tailPart(2);
 	ageVfx(dt);
+	tailPart(3);
 	if (!playerDead && w.stats.health <= 0.0f)
 		playerDies();
 	updateFadeAndNotes(dt);
+	tailPart(4);
 	profAdd(PROF_TAIL, t);
+	if (tailMs[0] + tailMs[1] + tailMs[2] + tailMs[3] + tailMs[4] > 50.0f)
+		logf("slow tail: sky %.1f dress %.1f lights %.1f vfx %.1f fade and notes %.1f ms", tailMs[0], tailMs[1], tailMs[2],
+			tailMs[3], tailMs[4]);
+	soundAt = sysTick();
 	audioUpdate();
+	soundPart(SOUND_PART_MIXER);
 	profAdd(PROF_SOUND, t);
 }

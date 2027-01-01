@@ -1,4 +1,6 @@
 // The loaded cells: entering, streaming exterior cells, memory, eviction
+#include "components/debug/measure.hpp"
+#include "mwrender/objectpaging.hpp"
 #include "mwworld/worldimp.hpp"
 #include "mwrender/npcanimation.hpp"
 #include "platform/gpumem.hpp"
@@ -76,6 +78,8 @@ bool World::evictCell(int c)
 				d.cell = lc.file;
 				memcpy(d.pos, refs[i].pos, sizeof(d.pos));
 				d.yaw = refs[i].rot[2];
+				d.tilt = refs[i].rot[0];
+				d.spin = refs[i].rot[1];
 				droppedWaiting.push_back(d);
 			}
 		}
@@ -290,6 +294,8 @@ bool World::cellExits(int ci, std::vector<DoorExit>& out)
 	return true;
 }
 
+bool g_scriptRunning = false;          // (#36) a script is running (scriptsRun): what read a cell's objects, in the log
+
 bool World::ensureRefs(int cellIndex)
 {
 	if (cellIndex >= 0)
@@ -304,8 +310,11 @@ bool World::ensureRefs(int cellIndex)
 	LevelCell& lc = cells[cellIndex];
 	lc.reads++;
 	lc.askedBack |= time - lc.droppedAt < 60.0f;
-	logf("world: read %s objects (%d) in %llu ms%s", lc.file.c_str(), lc.refCount, sysTimeMs() - start,
-		lc.askedBack ? ", kept longer now (asked back soon after it went)" : "");
+	// (#36: the card's part and the text's: a script's first run in Vivec read two cells' objects for 0.3 s each, on
+	// the first frame after the load)
+	logf("world: read %s objects (%d) in %llu ms (card %.1f, text %.1f)%s%s", lc.file.c_str(), lc.refCount, sysTimeMs() - start,
+		p.readTicks * 1000.0f / kSysTickHz, p.parseTicks * 1000.0f / kSysTickHz,
+		g_scriptRunning ? ", for a script" : "", lc.askedBack ? ", kept longer now (asked back soon after it went)" : "");
 	return true;
 }
 
@@ -326,7 +335,9 @@ void World::syncActor(int ri)
 		CellActor& ca = c->actors[r.cellActor];
 		memcpy(ca.pos, r.pos, sizeof(ca.pos));
 		ca.yaw = r.rot[2];
-		ca.radius = r.dead ? 0.0f : 28.0f * r.scaleFactor;     // (SetScale: the cylinder grows with them)
+		// (SetScale: the cylinder grows with them. None while disabled: Siege at Firemoth's crew, switched off on the Seyda
+		// Neen dock until the quest, stood there as invisible walls, one where the player comes off the prison ship)
+		ca.radius = r.dead || !r.visible() ? 0.0f : 28.0f * r.scaleFactor;
 		// a creature's own box, at its size (a Grizzly's record makes it 1.5): a bear blocked only as a cylinder 28 across
 		// at its middle, and the player walked into its head and its back
 		const ActorDef& def = game.actors[r.actor];
@@ -383,11 +394,19 @@ void World::refreshHidden()
 
 int World::cellIndex(const std::string& name) const
 {
-	std::string l = lower(name);
-	for (size_t i = 0; i < cells.size(); i++)
-		if (lower(cells[i].name) == l || cells[i].file == l)
-			return i;
-	return -1;
+	if (nameIndexOf != cells.size() || nameIndex.empty())
+	{
+		nameIndex.clear();
+		nameIndex.reserve(cells.size() * 2);
+		for (size_t i = 0; i < cells.size(); i++)
+		{
+			nameIndex.emplace(lower(cells[i].name), (int)i);
+			nameIndex.emplace(cells[i].file, (int)i);
+		}
+		nameIndexOf = cells.size();
+	}
+	auto it = nameIndex.find(lower(name));
+	return it == nameIndex.end() ? -1 : it->second;
 }
 
 int World::gridCell(int gx, int gy) const
@@ -672,7 +691,39 @@ static bool readLevelCell(const char* dataDir, const std::string& file, TextureC
 {
 	g_heapProbeFailed = false;
 	CellScope scope;                  // (all it builds goes with the cell: the cells' arena, platform/cellarena.hpp)
-	if (!cellLoad(l->cell, dataDir, (file + ".cel").c_str(), cache) || (g_streamCancel && !sysIsMainThread()))
+	// (a slow one says where its time went: its pictures read, decoded and made textures, the rest of its .cel, its people)
+	loadSplit() = LoadSplit();
+	const u64 at0 = sysTick();
+	u64 at1 = 0, celTex = 0;
+	struct Said
+	{
+		const std::string& file;
+		const u64& at0;
+		const u64& at1;
+		const u64& celTex;
+		~Said()
+		{
+			const u64 end = sysTick(), cel = (at1 ? at1 : end) - at0;
+			const LoadSplit& s = loadSplit();
+			if (end - at0 < 300 * kSysTickHz / 1000)
+				return;
+			logf("cell: %s read in %.0f ms: pictures %d (%llu KB) read %.0f, decoded %.0f, made %.0f; the rest of the .cel %.0f; "
+				"people %.0f", file.c_str(), sysTicksToMs(end - at0), s.textures, (unsigned long long)(s.texBytes >> 10),
+				sysTicksToMs(s.texRead), sysTicksToMs(s.texDecode), sysTicksToMs(s.texMake),
+				sysTicksToMs(cel) - sysTicksToMs(at1 ? celTex : s.texRead + s.texDecode + s.texMake), at1 ? sysTicksToMs(end - at1) : 0.0f);
+			// (all of its card reads, pictures and its own files: the wait for an archive another thread was reading, the
+			// seeks, the reads, the opening of loose files; and how many shared the card with another thread's read)
+			const float io = sysTicksToMs(s.ioWait + s.ioSeek + s.ioRead + s.ioOpen);
+			logf("cell: %s card %d reads (%llu KB) %.0f ms: queue %.0f, seek %.0f, read %.0f, open %.0f; %.2f MB/s; %d while "
+				"another read ran", file.c_str(), s.ioReads, (unsigned long long)(s.ioBytes >> 10), io, sysTicksToMs(s.ioWait),
+				sysTicksToMs(s.ioSeek), sysTicksToMs(s.ioRead), sysTicksToMs(s.ioOpen),
+				io > 0.0f ? (s.ioBytes / 1048576.0f) / (io / 1000.0f) : 0.0f, s.ioOverlapped);
+		}
+	} said{ file, at0, at1, celTex };
+	const bool celOk = cellLoad(l->cell, dataDir, (file + ".cel").c_str(), cache);
+	at1 = sysTick();
+	{ const LoadSplit& ls = loadSplit(); celTex = ls.texRead + ls.texDecode + ls.texMake; }
+	if (!celOk || (g_streamCancel && !sysIsMainThread()))
 	{
 		cellFree(l->cell, cache);
 		return false;
@@ -706,17 +757,25 @@ static bool loadLevelCell(World& w, int index)
 	LevelCell& lc = w.cells[index];
 	if (lc.live)
 		return true;
+	const u64 t0 = sysTimeMs();
 	if (!w.ensureRefs(index))
 		return false;
 	LoadedCell* l = new LoadedCell();
 	l->index = index;
 	logf("world: loading %s", lc.file.c_str());
+	const u64 t1 = sysTimeMs();
 	if (!readLevelCell(w.dataDir, lc.file, w.textures, l))
 	{
 		delete l;
 		return false;
 	}
+	const u64 t2 = sysTimeMs();
 	integrateLevelCell(w, index, l);
+	const u64 t3 = sysTimeMs();
+	// (a load that held the game up a second or more: which part. Raven Rock's Factor's Estate took 7.5 s as a save came in)
+	if (t3 - t0 >= 1000)
+		logf("world: %s loaded in %llu ms (its objects %llu, its files %llu, joined %llu)", lc.file.c_str(),
+			(unsigned long long)(t3 - t0), (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1), (unsigned long long)(t3 - t2));
 	return true;
 }
 
@@ -1077,6 +1136,7 @@ bool World::enterCell(int index)
 	current = index;
 	if (!cells[index].interior)
 	{
+		terrainWatchArrived();
 		streamExterior(true);
 		// The arrival is in the cell under the feet, which streamExterior made the current one: a spot asked for in
 		// one cell but standing in the next (a Mark cast just over a border keeps the cell left) is whole once that
@@ -1086,6 +1146,8 @@ bool World::enterCell(int index)
 		// The neighbours whose ground is in clear sight of the arrival (nearer than the fog's start) load now too, behind
 		// the loading screen; the rest stream in, inside the fog. With the player's own cell alone, a silt strider stop or
 		// a door near a cell's edge showed the bare distant land beside the player until the next one came
+		// (the Vita: only those whose ground is within 800, a step or two away; the rest stream in in a second or two.
+		// User, 2026-12-21: two Vivec cells 1300 units off held the way out of the High Fane up 2.2 s of its 6)
 		if (in)
 			loadCellsNear(player.feet, kExteriorFogStart);
 		logf("world: outside in %s (%d cells loaded), linear free %lu KB", cells[current].name.c_str(),
@@ -1146,9 +1208,243 @@ static void handOverWalkers(World& w, int index, const LevelCell& here)
 	}
 }
 
+bool g_facingCellOrder = true;     // (#36: the cells in front first; ux0:data/vitawind/fixedcellorder, as before)
+
+// (#36) How soon the land comes in, three ways, after each load, each arrival through a door and each crossing into
+// another cell: the ground around the player (their own cell and the eight next to it, drawn in full: they are walked
+// on), what is in front (every cell of the view within 60 degrees of where the player faced when it started, in full
+// or as scenery past the loaded) and all the cells in view. Each counted from the moment it started: a load from its
+// "save: loaded" line, the rest from the frame the cell under the player changed. One line when all three are in, or
+// when the player went on before, or after 60 s. A load says what kind: the first of this run of the game, the place
+// the player was already in (a reload), or somewhere else. Read only: it changes nothing that loads
+namespace
+{
+struct TerrainWatch
+{
+	int centre = -1;              // the cell it is for; -1: none
+	u64 began = 0;
+	const char* kind = "";
+	std::vector<int> around, front, all;
+	u32 aroundMs = 0, frontMs = 0, allMs = 0;      // 0: not yet
+	float yaw = 0.0f;
+};
+TerrainWatch s_watch;
+const char* s_watchNext = nullptr;        // the kind of the next one, given by a load or an arrival
+u64 s_watchNextAt = 0;
+int s_watchLoads = 0;                     // loads of this run of the game
+int s_watchLastPlace = -1;                // the cell the player was in at the last frame played, indoors or out
+}
+
+static int s_watchSaidFor = -1;       // the cell whose line was written last (watchSay)
+
+static void watchSay(const World& w, const char* how)
+{
+	TerrainWatch& t = s_watch;
+	if (t.centre < 0 || t.centre >= (int)w.cells.size())
+		return;
+	auto ms = [](u32 v, char* b) { if (v) snprintf(b, 16, "%.1f s", v / 1000.0f); else snprintf(b, 16, "not yet"); return b; };
+	char a[16], f[16], l[16];
+	logf("terrain: %s %s: around you %s (9 cells), in front %s (%d), all in view %s (%d)%s", t.kind,
+		w.cells[t.centre].file.c_str(), ms(t.aroundMs, a), ms(t.frontMs, f), (int)t.front.size(), ms(t.allMs, l),
+		(int)t.all.size(), how);
+	s_watchSaidFor = t.centre;
+	t.centre = -1;
+}
+
+static void watchTick(const World& w, bool played)
+{
+	// (only the frames played: a load's own call and a door's are already in the place they go to, and the next frame
+	// starts its watch)
+	if (!played)
+		return;
+	TerrainWatch& t = s_watch;
+	const int here = w.current;
+	if (here >= 0)
+		s_watchLastPlace = here;
+	if (here < 0 || w.cells[here].interior)
+	{
+		if (t.centre >= 0)
+			watchSay(w, ", went indoors before");
+		s_watchSaidFor = -1;
+		return;
+	}
+	// (#37: a cell already told of isn't watched again until the player leaves it or a load comes: #36 started a new
+	// watch on the very next frame, everything already in, and wrote a 0.0 s line every frame)
+	if (t.centre != here && (here != s_watchSaidFor || s_watchNext))
+	{
+		if (t.centre >= 0)
+			watchSay(w, ", went on before");
+		const LevelCell& c = w.cells[here];
+		t = TerrainWatch();
+		t.centre = here;
+		t.kind = s_watchNext ? s_watchNext : "after crossing into";
+		t.began = s_watchNext && s_watchNextAt ? s_watchNextAt : sysTimeMs();
+		s_watchNext = nullptr;
+		t.yaw = w.player.yaw;
+		const float fx = sinf(t.yaw), fy = cosf(t.yaw);
+		const int r = std::max(1, g_profile.sceneryCells);
+		for (int dy = -r; dy <= r; dy++)
+			for (int dx = -r; dx <= r; dx++)
+			{
+				const int ci = w.gridCell(c.gx + dx, c.gy + dy);
+				if (ci < 0)
+					continue;
+				t.all.push_back(ci);
+				if (abs(dx) <= 1 && abs(dy) <= 1)
+					t.around.push_back(ci);
+				// (the cell's middle seen from the player's feet)
+				const float mx = (c.gx + dx) * 8192.0f + 4096.0f - w.player.feet[0];
+				const float my = (c.gy + dy) * 8192.0f + 4096.0f - w.player.feet[1];
+				const float d = sqrtf(mx * mx + my * my);
+				if ((dx || dy) && d > 1.0f && (mx * fx + my * fy) / d > 0.5f)
+					t.front.push_back(ci);
+			}
+	}
+	if (t.centre < 0)
+		return;                          // (told already: nothing watched until the player moves on)
+	const u32 now = (u32)(sysTimeMs() - t.began);
+	// (as the streaming's own test, and a cell with nothing to draw, open sea, is in once it was read)
+	auto in = [&](int ci) {
+		const LoadedCell* f = w.cells[ci].far;
+		return w.cells[ci].live || (f && (!f->merged.empty() || f->cell.batches.empty()));
+	};
+	auto allIn = [&](const std::vector<int>& v, bool live) {
+		for (int ci : v)
+			if (live ? !w.cells[ci].live : !in(ci))
+				return false;
+		return true;
+	};
+	if (!t.aroundMs && allIn(t.around, true))
+		t.aroundMs = std::max(now, 1u);
+	if (!t.frontMs && allIn(t.front, false))
+		t.frontMs = std::max(now, 1u);
+	if (!t.allMs && allIn(t.all, false))
+		t.allMs = std::max(now, 1u);
+	if (t.aroundMs && t.frontMs && t.allMs)
+		watchSay(w, "");
+	else if (now > 60000)
+		watchSay(w, ", 60 s on");
+}
+
+void World::terrainWatchLoaded()
+{
+	s_watchNext = s_watchLoads == 0 ? "after the first load of the game in" : current == s_watchLastPlace
+		? "after reloading in the same place," : "after loading somewhere else,";
+	s_watchNextAt = sysTimeMs();
+	s_watchLoads++;
+	watchSay(*this, ", a load came before");      // (a load starts it over, the same cell or not)
+}
+
+void World::terrainWatchArrived()
+{
+	watchSay(*this, ", a door came before");
+	s_watchNext = "after arriving in";
+	s_watchNextAt = sysTimeMs();
+}
+
+// (#37) clipcheck: each person and creature within 4000 units of the player, measured against the collision around it,
+// logged when something looks wrong: a surface inside its body (the floor above its feet, between them and its middle),
+// standing below the floor under it, a walker hanging over the floor, a creature's model reaching under the ground (its
+// box's bottom below the floor), no floor under it. For an ordinator in a Vivec bridge and a netch in the ground.
+// (#38) Always on (ux0:data/vitawind/clipcheck did it every 5 s for all at once in #37): a few actors a frame, each
+// looked at every 5 s or so; a line for one actor at most once a minute (the ordinator was logged every 5 s); swimmers
+// and fliers not taken for "no floor under it" (#37's false alarms: a fish over deep water, a cliff racer over a gorge).
+// Nothing is moved
+// What looks wrong about where an actor stands ("" nothing): the clipping check's, and Note this moment's (#38)
+std::string clipDescribe(World& w, int ri)
+{
+	const Ref& r = w.refs[ri];
+	const ActorDef& def = w.game.actors[r.actor];
+	const float s = r.scale > 0.0f ? r.scale : 1.0f;
+	// the floor under it as the game finds it (from a little above its feet down), and any surface inside its body
+	float below = -1e9f, inside = -1e9f;
+	for (LoadedCell* l : w.loaded)
+	{
+		float z;
+		if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 40.0f, r.pos[2] - 600.0f, &z))
+			below = fmaxf(below, z);
+		if (collisionFloor(l->cell.collision, r.pos[0], r.pos[1], r.pos[2] + 64.0f * s, r.pos[2] + 15.0f, &z))
+			inside = fmaxf(inside, z);
+	}
+	const bool flier = def.creature && (def.afloat & 0x20), swimmer = def.creature && (def.afloat & 0x10);
+	const bool flies = flier, swims = swimmer && w.underWater(r.pos[2]);
+	std::string what;
+	if (inside > -1e8f)
+		what += " a surface " + std::to_string((int)(inside - r.pos[2])) + " above its feet;";
+	if (below > -1e8f && below > r.pos[2] + 10.0f)
+		what += " " + std::to_string((int)(below - r.pos[2])) + " below the floor under it;";
+	if (below > -1e8f && !flies && !swims && !r.falling && !w.actorLevitating(r) && r.pos[2] - below > 40.0f)
+		what += " " + std::to_string((int)(r.pos[2] - below)) + " over the floor;";
+	if (def.creature && def.hasBox && below > -1e8f)
+	{
+		const float bottom = r.pos[2] + r.boxLift - def.box[4] * s;
+		if (bottom < below - 20.0f)
+			what += " its model " + std::to_string((int)(below - bottom)) + " into the ground (its box's bottom " +
+				std::to_string((int)(def.box[4] * s)) + " under where it stands, drawn " + std::to_string((int)r.boxLift) + " up);";
+	}
+	if (below < -1e8f && !flier && !swimmer && !w.underWater(r.pos[2]))
+		what += " no floor under it;";
+	return what;
+}
+
+static void clipLook(World& w, int ri, int& odd)
+{
+	const Ref& r = w.refs[ri];
+	const float* p = w.player.feet;
+	const float dx = r.pos[0] - p[0], dy = r.pos[1] - p[1];
+	if (dx * dx + dy * dy > 4000.0f * 4000.0f)
+		return;
+	const std::string what = clipDescribe(w, ri);
+	if (what.empty())
+		return;
+	const ActorDef& def = w.game.actors[r.actor];
+	const bool flies = def.creature && (def.afloat & 0x20), swims = def.creature && (def.afloat & 0x10) && w.underWater(r.pos[2]);
+	static std::unordered_map<int, float> s_told;
+	auto it = s_told.find(ri);
+	if (it != s_told.end() && w.time >= it->second && w.time - it->second < 60.0f)
+		return;
+	s_told[ri] = w.time;
+	odd++;
+	logf("clipcheck: %s (%s%s) at %.0f %.0f %.0f, %.0f from you:%s", r.id.c_str(), def.creature ? "creature" : "person",
+		flies ? ", flies" : swims ? ", swims" : "", r.pos[0], r.pos[1], r.pos[2], sqrtf(dx * dx + dy * dy), what.c_str());
+}
+
+static void clipTick(World& w)
+{
+	static size_t s_cursor = 0;
+	static float s_roundStart = -1.0f;
+	static int s_odd = 0;
+	if (g_measureQuiet || w.refs.empty())
+		return;
+	MeasureScope cost(MEASURE_CLIP);
+	// (a round of every reference takes about 5 s of frames: up to 256 references a frame looked over, 3 actors measured)
+	int looked = 0;
+	for (int k = 0; k < 256 && looked < 3; k++)
+	{
+		if (s_cursor >= w.refs.size())
+		{
+			if (s_roundStart >= 0.0f && w.time > s_roundStart && w.time - s_roundStart < 5.0f)
+				return;                       // (round done early: wait for its 5 s)
+			if (s_odd)
+				logf("clipcheck: %d people and creatures near you looked wrong in the last round", s_odd);
+			s_odd = 0;
+			s_cursor = 0;
+			s_roundStart = w.time;
+		}
+		const int ri = (int)s_cursor++;
+		const Ref& r = w.refs[ri];
+		if (r.actor < 0 || r.dead || !r.enabled || !w.active(ri))
+			continue;
+		looked++;
+		clipLook(w, ri, s_odd);
+	}
+}
+
 void World::streamExterior(bool all)
 {
 	MARK("streamExterior");
+	watchTick(*this, !all);
+	clipTick(*this);
 	if (current < 0 || cells[current].interior)
 		return;
 	// Walked into another grid cell?
@@ -1238,20 +1534,29 @@ void World::streamExterior(bool all)
 	// one ahead counting up to 1500 nearer (at a run). A fixed order (north, east, south, west, then the corners) gave an Old 3DS's room for two or three
 	// neighbours to whichever came first in it, often behind the player, and the cell ahead came only once walked into
 	float speed = sqrtf(streamHeading[0] * streamHeading[0] + streamHeading[1] * streamHeading[1]);
+	// (#36) The Vita: the way the player looks counts too, up to `facing` nearer for a cell straight ahead (its middle
+	// from the feet); one behind counts that much farther off. Asked each time a cell is picked, so a turn changes what
+	// comes next at once. The eight next to the player 2000 (the nearest edge still leads: a cell one is about to walk
+	// into comes first wherever one looks), those past them 4000 (one in sight ahead before one as near behind).
+	// ux0:data/vitawind/fixedcellorder present: the order as before #36 (north, east, south, west, the corners; past
+	// them by distance and the way walked only)
+	const bool facingOrder = streamThreaded && g_facingCellOrder;
+	const float fwd[2] = { sinf(player.yaw), cosf(player.yaw) };
+	float facing = 0.0f;
 	auto score = [&](int ci, float* edge) {
 		float x0 = cells[ci].gx * 8192.0f, y0 = cells[ci].gy * 8192.0f;
 		float ox = fmaxf(fmaxf(x0 - player.feet[0], player.feet[0] - (x0 + 8192.0f)), 0.0f);
 		float oy = fmaxf(fmaxf(y0 - player.feet[1], player.feet[1] - (y0 + 8192.0f)), 0.0f);
 		*edge = sqrtf(ox * ox + oy * oy);
 		float s = *edge;
-		if (speed > 50.0f)
-		{
-			float dx = x0 + 4096.0f - player.feet[0], dy = y0 + 4096.0f - player.feet[1], d = sqrtf(dx * dx + dy * dy);
-			if (d > 1.0f)
-				s -= 1500.0f * fminf(1.0f, speed / 300.0f) * (dx * streamHeading[0] + dy * streamHeading[1]) / (d * speed);
-		}
+		float dx = x0 + 4096.0f - player.feet[0], dy = y0 + 4096.0f - player.feet[1], d = sqrtf(dx * dx + dy * dy);
+		if (speed > 50.0f && d > 1.0f)
+			s -= 1500.0f * fminf(1.0f, speed / 300.0f) * (dx * streamHeading[0] + dy * streamHeading[1]) / (d * speed);
+		if (facing > 0.0f && d > 1.0f)
+			s -= facing * (dx * fwd[0] + dy * fwd[1]) / d;
 		return s;
 	};
+	facing = facingOrder ? 2000.0f : 0.0f;
 	int best = -1, nearest = -1;
 	float bestScore = 1e9f, nearestEdge = 1e9f;
 	for (int dy = -1; dy <= 1; dy++)
@@ -1268,7 +1573,7 @@ void World::streamExterior(bool all)
 			}
 			// (the fixed order the quest runs were tuned with, unless streamAhead: in the Hlaalu questline the other order
 			// moved the timing so that the player fell through the Council Manor's floor, to be looked into)
-			if (!streamAhead || !g_profile.streamWaitsForBlock)
+			if ((!streamAhead || !g_profile.streamWaitsForBlock) && !facingOrder)
 			{
 				static const int ord[3][3] = { { 7, 2, 6 }, { 3, 9, 1 }, { 5, 0, 4 } };   // [dy+1][dx+1]: N E S W, then NE NW SE SW
 				s = (float)ord[dy + 1][dx + 1];
@@ -1286,6 +1591,7 @@ void World::streamExterior(bool all)
 		if (all || streamJob || freed || streamPaused || g_profile.sceneryCells < 2 || sysTimeMs() < streamRetryAt
 			|| time < sceneryRetryAt || !roomForScenery())
 			return;
+		facing = facingOrder ? 4000.0f : 0.0f;
 		for (int dy = -g_profile.sceneryCells; dy <= g_profile.sceneryCells; dy++)
 			for (int dx = -g_profile.sceneryCells; dx <= g_profile.sceneryCells; dx++)
 			{
@@ -1443,6 +1749,7 @@ void World::retryMissingTextures(float dt)
 	if (retryTimer < 3.0f)
 		return;
 	retryTimer = 0.0f;
+	keptTexturesTrim();        // (#36: the kept textures given back while graphics memory is short)
 	for (LoadedCell* l : loaded)
 		for (size_t i = 0; i < l->cell.textures.size(); i++)
 			if (!l->cell.textures[i] && !l->cell.textureNames[i].empty())
@@ -1527,6 +1834,8 @@ void Session::relieveMemory(bool force)
 		return;
 	last = now;
 	int before = mallinfo().uordblks / 1024;
+	// (first the distant big objects' block: one block, megabytes, and nothing seen goes with it, builds read the card)
+	distantGiveBack();
 	evictFarCells(0);
 	freeMapTiles();
 	memoryReserveTake();

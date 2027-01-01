@@ -1,6 +1,7 @@
 // Tokens: bones, poses, view, faces
 #include <optional>
 #include "mwrender/objectpaging.hpp"
+#include "platform/display.hpp"
 #include "platform/sys.hpp"
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,7 @@ std::optional<bool> opsPose(Session& s, const std::vector<std::string>& a)
 		Actor* ac = ri >= 0 && w.active(ri) ? w.actorOf(ri) : nullptr;
 		if (!ac)
 			return fail(a[1] + " not loaded");
+		actorBonesCatchUp(*w.actorsOf(ri), *ac, w.frame);       // (offscreenposes, #35)
 		const Skeleton& sk = actorSkeleton(*w.actorsOf(ri), ac->skeleton);
 		logf("test: %s bones in %s at %.3f", a[1].c_str(), sk.groups[ac->group].name, ac->time);
 		for (size_t b = 0; b < sk.bones.size() && (b + 1) * 12 <= ac->pose.size(); b++)
@@ -129,8 +131,11 @@ std::optional<bool> opsPose(Session& s, const std::vector<std::string>& a)
 	// VIEWSCALE:<0..1>: the adaptive view distance set there; ADAPTVIEW:<work ms>:<frame ms>:<frames>: that many frames
 	// of that measured work arriving that far apart handed to Session::adaptView, as main's loop does after each frame
 	// (it leaves the view alone while a script runs: these stand in for the console's frames)
+	// (#36: the view closes in by itself only for these: the game's is always as far as set)
 	if (verb == "VIEWSCALE" && a.size() >= 2)
 	{
+		if (kOneScreen)
+			s.viewMode = Session::VIEW_AUTO;
 		s.viewScale = s.viewDrawn = (float)atof(a[1].c_str());     // (drawn as set: the step hysteresis starts from it)
 		return true;
 	}
@@ -165,6 +170,8 @@ std::optional<bool> opsPose(Session& s, const std::vector<std::string>& a)
 	}
 	if (verb == "ADAPTVIEW" && a.size() >= 4)
 	{
+		if (kOneScreen)
+			s.viewMode = Session::VIEW_AUTO;
 		float work = (float)atof(a[1].c_str()), frame = (float)atof(a[2].c_str());
 		for (int n = atoi(a[3].c_str()); n > 0; n--)
 			s.adaptView(work, frame);

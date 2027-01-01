@@ -13,6 +13,7 @@ struct WindowManagerState
 	std::vector<MessageState> messages;
 	std::vector<ScriptMenu> pendingMenus;
 	bool wantName = false;            // main loop shows the system keyboard between frames
+	bool atTitle = false;             // Options opened from the title screen: no game loaded (no console from it)
 	enum { TEXT_NONE, TEXT_MAKENAME, TEXT_SEARCH, TEXT_CONSOLE, TEXT_CLASSNAME, TEXT_CLASSDESC, TEXT_OFFER, TEXT_MAPNOTE, TEXT_BARTERCOUNT };
 	enum { VIEW_MIN, VIEW_AUTO, VIEW_MAX, VIEW_MID };
 	int wantText = TEXT_NONE;         // the same, for the name of the spell / item being made, the journal's search or the class being made
@@ -28,6 +29,7 @@ struct WindowManagerState
 	// repairing: -1 = with a repair tool (inventory index repairTool), else the smith's ref
 	int repairRef = -1, repairTool = -1;
 	int quitSaving = 0;               // Save and quit: "Saving..." shown first (frames), then the save; -1 saved, closing
+	bool quitAsk = false;             // the game menu's Quit chosen: save and quit, quit without saving, or back
 	bool wantReload = false;          // death / Saves screen: main loop restarts the session from a save
 	std::string reloadPath;           // which save (empty = the autosave)
 	std::vector<SaveInfo> saveList;   // Saves screen
@@ -37,6 +39,20 @@ struct WindowManagerState
 	// map
 	C3D_Tex mapTex;                   // world map (stays loaded: the HUD shows it)
 	bool mapLoaded = false, mapFailed = false;
+	SysThread* mapThread = nullptr;   // the world map's picture being read (ensureMapTexture without wait)
+	volatile bool mapReadDone = false;
+	bool mapReadOk = false;
+	// (#34: the hand-over's times, logged once the picture is in: when its thread was started, when the main thread
+	// first saw it done, the frames that didn't wait for it to end; the minimap's first drawing with it)
+	u64 mapAskedAt = 0, mapDoneSeenAt = 0;
+	u32 mapEndFrames = 0;
+	bool mapFirstDrawTold = false;
+	// (#37) When the HUD's parts were first drawn whole after the load, in ms from its first frame (-1 not yet): the map's
+	// picture, the weapon's icon, the spell's, the magic at work's. "hud: first drawn" once every part with something to
+	// show has been, or 30 s on
+	u64 hudFirstAt = 0;
+	int hudFirst[4] = { -1, -1, -1, -1 };
+	bool hudFirstNeeded[4] = {}, hudFirstTold = false;
 	// The map screen: zoom step (kMapZooms), the view's centre in map pixels, panned by D-pad or finger
 	static constexpr int kMapZoomSteps = 5;
 	int mapZoomIdx = 0;
@@ -46,6 +62,16 @@ struct WindowManagerState
 	bool mapLocalOutdoors = false;    // and which one it opens on outdoors (indoors: the local map)
 	int mapDoorTip = -1;              // the door marker tapped on the local map: its destination shows
 	int mapPlaceTip = -1;             // the place marker tapped on the world map (game.map.labels): its name shows
+	// The map screen's cross (Vita): it names the marker under it, as a mouse over one does in OpenMW, and a note goes
+	// under it. The view's middle, or where a finger tapped (mapCrossFree); hidden while a finger pans, or after a
+	// second tap on the same marker. Where it points in the world, as the last drawn view worked it out
+	bool mapCrossUi = false;          // the view being drawn is the one with the cross
+	bool mapCrossFree = false, mapCrossHidden = false;
+	bool mapCrossEdge = false;        // ... off the middle because the stick took it past where the view stops
+	float mapCrossSX = 0.0f, mapCrossSY = 0.0f;
+	int mapCrossOver = -2;            // the marker it was over last frame (-1 none): the name changes as that does
+	bool mapCrossWorldOk = false;
+	float mapCrossWorld[2] = { 0.0f, 0.0f };
 	std::vector<int> mapLabelCells;   // game.map.labels: how many exterior cells carry each name (its marker's size)
 	// Map notes (Tribunal): the one being written (-1: a new one at mapNoteAt), and a delete waiting for its Yes / No
 	static constexpr int kMapNoteId = 1 << 24;   // a note's marker id: kMapNoteId + its index in World::mapNotes
@@ -53,6 +79,7 @@ struct WindowManagerState
 	float mapNoteAt[2] = {};
 	std::string mapNoteCell;
 	bool mapNoteAsk = false;
+	bool mapNoteMenu = false;         // the Vita map: Select on a note asks Edit / Delete / Cancel
 	// Interior fog of war (World::mapFog) as a texture over the local map, filled from it each time it is drawn
 	C3D_Tex fogTex;
 	bool fogTexReady = false;
@@ -86,6 +113,15 @@ struct WindowManagerState
 	bool journalPicking = false;      // the questline list is open over the page (on the Vita: the D-pad is in the page)
 	bool journalTopicWanted = false;  // a link was followed: the list of topics goes to journalTopic
 	UiList journalCatList;
+	// The quests by their titles (OpenMW's journal: quests of one title are one, untitled ones aren't listed, done when
+	// any of its ids is finished): their journal lines oldest first
+	struct JournalQuest { std::string title, first; std::vector<int> lines; int line = 0; bool done = false; };
+	std::vector<JournalQuest> journalQuests;
+	long journalQuestsKey = -1;
+	bool journalInCat = false;        // the quests of the chosen list (journalCat) are listed, not the lists
+	std::string journalQuest;         // the quest shown (its title)
+	char journalLetter = 0;           // the topics shown: those starting with it (0: the letters to choose from)
+	UiGrid journalLetters;
 	std::vector<int> journalShown;    // w.journal's entries in the questline and the search, newest first
 	std::vector<int> journalCatCount; // entries per questline (0: all)
 	long journalShownKey = -1;        // what journalShown was worked out for
@@ -149,7 +185,14 @@ struct WindowManagerState
 	std::vector<Indicator> indicators;
 	// Options (settings.txt): difficulty -100..100 (Morrowind's slider), effects / music volume 0..100
 	int difficulty = 0, effectsVolume = 100, musicVolume = 100;
+	// Autosaves (Options): at a door every time (1), once N minutes have passed since the last save (N), or never (0);
+	// after a trip (silt strider, boat, guild guide) and before a rest, on or off. lastSaveMs: the last save of any kind
+	// (0: none yet this session, the first door counts from then)
+	int autosaveDoor = 5;
+	bool autosaveTravel = true, autosaveRest = true;
+	u64 lastSaveMs = 0;
 	float consoleBack = 0.0f;         // its output scrolled back by this many lines
+	bool consolePicking = false;      // the console's list of what is near, to choose the object its lines act on
 	std::string consoleDraft;         // what its keyboard opens with (Edit last: the line typed last)
 	// Tooltip: what a menu has selected, in full on the top screen (as Morrowind's hover box);
 	// the screens fill it each frame, drawTop shows and clears it
@@ -196,6 +239,7 @@ struct WindowManagerState
 	int barterCount = 0;                          // barter: how many of the picked stack go in the deal (while counting)
 	int barterCountMax = 0;                       // barter: how many of them there are (what the number pad asks up to)
 	bool barterCounting = false;                  // barter: the count picker is open for the picked stack
+	float statsFactionTop = 0.0f;                 // stats, the factions page: the first faction shown (scrolled to)
 	bool statsBonusShown = false;                 // stats: the next level's attribute bonuses, shown by tapping the level
 	int dropCount = 0;                            // inventory: how many of the picked stack the Drop puts down
 	bool dropCounting = false;                    // inventory: the count picker is open for the picked stack
@@ -205,6 +249,7 @@ struct WindowManagerState
 	struct BarterLine { bool sell; int from; int index; int count; };
 	std::vector<BarterLine> barterDeal;
 	bool deletingSave = false;                    // Saves screen: asking before deleting the selected save
+	bool savingOver = false;                      // ... before saving over it
 	bool deletingSpell = false;                   // Magic screen: asking before deleting the selected spell
 	SaveFilter saveFilter;                        // Saves screen: whose saves it lists (All each time it opens)
 	int haggleOffer = -1;                         // barter: the gold the player offers for the balance (-1: the balance)
@@ -224,6 +269,11 @@ struct WindowManagerState
 	bool restSleep = false;           // asleep (health and magicka come back) rather than waiting
 	bool restBed = false;             // opened by a bed
 	int restDone = -1, restTotal = 0; // hours passed so far while resting (-1: still choosing)
+	// (#44) A jail term (OpenMW 0.53's JailScreen): the screen fades out, the player is taken to the prison marker, then a
+	// day passes each frame, the bar running at least 100 sixtieths of a second
+	int jailDays = 0, jailServed = 0;
+	float jailFadeOut = 0.0f, jailBar = 0.0f;
+	bool jailMoved = false, jailPending = false;
 	int restFrames = 0;
 	std::vector<int> levelPicks;      // attributes chosen on the level-up screen
 	int levelCursor = 0;              // 0..7 attributes, 8 OK

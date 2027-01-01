@@ -6,6 +6,7 @@
 
 #include "components/debug/debuglog.hpp"
 #include "mwbase/session.hpp"
+#include "mwmechanics/fightterm.hpp"
 #include "mwmechanics/magiceffects.hpp"
 
 // fFatigueBase - fFatigueMult x (1 - fatigue / max)
@@ -478,23 +479,73 @@ float Session::fleeRatingOf(int ri, float distance)
 
 // Attack on sight (OpenMW's getFightTerm / isAggressive): Fight + int(iFightDistanceBase - fFightDistanceMultiplier x
 // distance + (50 - disposition) x fFightDispMult), creatures counting disposition 50; aggressive at 100
+// (the sum itself: mwmechanics/fightterm.hpp)
+static FightTermSettings fightSettings(const World& w)
+{
+	FightTermSettings s;
+	s.distanceBase = w.game.gmstf("ifightdistancebase", 20.0f);
+	s.distanceMult = w.game.gmstf("ffightdistancemultiplier", 0.005f);
+	s.dispMult = w.game.gmstf("ffightdispmult", 0.2f);
+	s.werewolfMod = w.game.gmstf("iwerewolffightmod", 100.0f);
+	return s;
+}
+
+// People are iWerewolfFightMod readier to attack the player in wolf form, or once known as one (PCKnownWerewolf;
+// OpenMW's isAggressive)
+static bool playerWerewolfToThem(const World& w)
+{
+	auto known = w.globals.find("pcknownwerewolf");
+	return w.stats.werewolf || (known != w.globals.end() && known->second >= 1.0f);
+}
+
 float Session::fightTermOf(int ri, float distance)
 {
 	const Ref& r = w.refs[ri];
 	const ActorDef& def = w.game.actors[r.actor];
-	float bias = w.game.gmstf("ifightdistancebase", 20.0f) - w.game.gmstf("ffightdistancemultiplier", 0.005f) * distance;
-	if (!def.creature)
-		bias += (50.0f - w.disposition(ri)) * w.game.gmstf("ffightdispmult", 0.2f);
-	int fight = (r.fight >= 0 ? r.fight : def.fight) + (int)bias;
-	// People are iWerewolfFightMod readier to attack the player in wolf form, or once known as one (PCKnownWerewolf;
-	// OpenMW's isAggressive)
-	if (!def.creature)
+	const int fight = r.fight >= 0 ? r.fight : def.fight;
+	return (float)fightTerm(fightSettings(w), fight, distance, def.creature, def.creature ? 50 : w.disposition(ri),
+		!def.creature && playerWerewolfToThem(w));
+}
+
+// The people's loop's attack on sight (combat.cpp): fightTermOf reaching 100, the disposition looked up only when the
+// answer hangs on it (fightTermShort: a Fight too low to reach 100 even at disposition 0 is no either way). Fight is
+// read now, as fightTermOf reads it (a crime, a script's SetFight), and a werewolf player counts in both.
+// ux0:data/vitawind/fightcheck present (g_fightCheck): the full sum is worked out too each time it was skipped, and a
+// time the two disagreed is logged (none are expected); the counts go in the AI's line every ten seconds
+bool g_fightCheck = false;
+FightCheckCounts g_fightCounts;
+
+bool Session::fightReaches100(int ri, float distance)
+{
+	const Ref& r = w.refs[ri];
+	const ActorDef& def = w.game.actors[r.actor];
+	g_fightCounts.looked++;
+	if (def.creature)
+		return fightTermOf(ri, distance) >= 100.0f;      // (no disposition in a creature's: nothing to save)
+	g_fightCounts.people++;
+	const FightTermSettings s = fightSettings(w);
+	const int fight = r.fight >= 0 ? r.fight : def.fight;
+	const bool werewolf = playerWerewolfToThem(w);
+	if (!fightTermShort(s, fight, distance, werewolf))
+		return fightTermOf(ri, distance) >= 100.0f;
+	g_fightCounts.skipped++;
+	if (g_fightCheck)
 	{
-		auto known = w.globals.find("pcknownwerewolf");
-		if (w.stats.werewolf || (known != w.globals.end() && known->second >= 1.0f))
-			fight += (int)w.game.gmstf("iwerewolffightmod", 100.0f);
+		g_fightCounts.compared++;
+		const int disp = w.disposition(ri);
+		const int full = fightTerm(s, fight, distance, false, disp, werewolf);
+		if (full >= 100)
+		{
+			static unsigned told = 0;          // (the first 20 of the session one by one)
+			g_fightCounts.disagreed++;
+			if (++told <= 20)
+				logf("fightcheck: DISAGREE on %s: fight %d, disposition %d, distance %.0f%s: the shortcut said it can't reach "
+					"100, the full sum is %d (the full sum is used)", r.id.c_str(), fight, disp, distance,
+					werewolf ? ", werewolf" : "", full);
+			return true;
+		}
 	}
-	return (float)fight;
+	return false;
 }
 
 // ---- Trading (spec/trading-and-services.md; OpenMW tradewindow.cpp haggle)

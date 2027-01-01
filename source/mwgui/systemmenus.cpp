@@ -1,5 +1,11 @@
 // The Vita's other menus, on its whole display: the game menu, the options with the buttons' page, questions and messages, what
 // a chest or a body holds. The tabbed ones are in menus.cpp
+#include "mwbase/momentnote.hpp"
+#include "platform/sys.hpp"
+#include "components/debug/logpack.hpp"
+#include "components/debug/testswitch.hpp"
+#include "testdrive/benchmark.hpp"
+#include "version.hpp"
 #include <algorithm>
 #include <citro2d.h>
 #include <cmath>
@@ -36,11 +42,17 @@ void Session::drawWideGameMenu()
 			quitSaving = save() ? -1 : 0;
 		return;
 	}
-	enum { RESUME, QUICKSAVE, SAVES, REST, OPTIONS, QUIT, COUNT };
+	if (quitAsk)
+	{
+		drawQuitAsk();
+		return;
+	}
+	// (#38: Note this moment, for a test: a picture and what was going on, TESTING.md)
+	enum { RESUME, QUICKSAVE, SAVES, REST, OPTIONS, NOTE, QUIT, COUNT };
 	const std::string names[COUNT] = { "Return to game", "Quick save", "Save and load", w.game.gmst("srestmenuxbox", "Rest / Wait"),
-		"Options", "Save and quit" };
+		"Options", "Note this moment", "Quit" };
 	const bool can = !wantName && pendingMenus.empty();
-	const bool enabled[COUNT] = { true, can, !wantName, restEnabled(), true, can };
+	const bool enabled[COUNT] = { true, can, !wantName, restEnabled(), true, true, true };
 	if (in.down & KEY_DOWN)
 		focus = (focus + 1) % COUNT;
 	if (in.down & KEY_UP)
@@ -59,22 +71,21 @@ void Session::drawWideGameMenu()
 	B::text(sx, 212, 0.72f, B::kGold, w.game.gmstLabel("slevel", "Level") + " " + std::to_string(w.stats.level) + (c ? " " + c->name : std::string()));
 	B::text(sx, 244, 0.72f, B::kAsh, w.game.cellLabel(w.cellName()));
 	B::text(sx, 270, 0.72f, B::kAsh, dateText());
+	B::text(sx, B::kH - 76, 0.55f, B::fade(B::kAsh, 0.7f), B::fitted("Vita-Wind build " + std::to_string(kVitaWindBuild) +
+		(testSwitchAny() ? "  test launch: " + std::string(testSwitchSummary()) : ""), 0.55f, B::kW - sx - 24));
 	B::hints({ { B::CROSS, "Choose" }, { B::CIRCLE, "Return to game" } }, B::kName);
 	if (hit < 0 && !(in.down & KEY_B))
 		return;
 	playSound(-1, "Menu Click");
 	if (hit == QUIT)
 	{
-		quitSaving = 1;
+		quitAsk = true;
+		focus = 0;
 		return;
 	}
 	closeScreen();
 	if (hit == QUICKSAVE)
-	{
-		// (save says so itself)
-		if (!save())
-			notify("The game couldn't be saved.");
-	}
+		autosave();                    // (the writer thread's, as the door's: it says so itself when done)
 	else if (hit == SAVES)
 	{
 		saveList = savesList(dataDir);
@@ -82,6 +93,8 @@ void Session::drawWideGameMenu()
 	}
 	else if (hit == REST)
 		openRest(false);
+	else if (hit == NOTE)
+		noteAsk();
 	else if (hit == OPTIONS)
 		openScreen(SCR_OPTIONS);
 }
@@ -90,14 +103,14 @@ void Session::drawWideGameMenu()
 
 void Session::drawWideOptions()
 {
-	static const Screen kTabs[5] = { SCR_OPTIONS, SCR_AUDIO, SCR_DISPLAY, SCR_LOOK, SCR_CONTROLS };
+	static const Screen kTabs[6] = { SCR_OPTIONS, SCR_AUDIO, SCR_DISPLAY, SCR_LOOK, SCR_CONTROLS, SCR_TESTING };
 	int at = 0;
-	while (at < 4 && kTabs[at] != screen)
+	while (at < 5 && kTabs[at] != screen)
 		at++;
 	const UiInput kept = uiIn();
 	if (bindingPick >= 0)
 		uiBlock();
-	const int to = B::tabs({ "Game", w.game.gmstLabel("saudio", "Audio"), "Picture", w.game.gmstLabel("scontrols", "Controls"), "Buttons" }, at);
+	const int to = B::tabs({ "Game", w.game.gmstLabel("saudio", "Audio"), "Picture", w.game.gmstLabel("scontrols", "Controls"), "Buttons", "Testing" }, at);
 	if (to >= 0 && to != at)
 	{
 		openScreen(kTabs[to]);
@@ -138,6 +151,18 @@ void Session::drawWideOptions()
 		number("Text size", std::to_string(g_textSizePct) + "%", "What people say, the subtitles and the message boxes.", g_textSizePct,
 			kTextSizeMinPct, kTextSizeMaxPct, kTextSizeStepPct);
 		flag("Minimap", g_picture.minimap, "The map in the corner while you play.");
+		options.push_back({ "Autosave at doors", autosaveDoor == 0 ? "Never" : autosaveDoor == 1 ? "Every door"
+			: "Every " + std::to_string(autosaveDoor) + " minutes", autosaveDoor == 0 ? "Doors never save the game."
+			: autosaveDoor == 1 ? "Every door saves the game." : "A door saves the game once this long has passed since the last save.",
+			[this](int by) {
+				static const int kSteps[5] = { 0, 1, 5, 10, 15 };
+				int at = 0;
+				while (at < 4 && kSteps[at] != autosaveDoor)
+					at++;
+				autosaveDoor = kSteps[(at + by + 5) % 5];
+			} });
+		flag("Autosave after travel", autosaveTravel, "Silt striders, boats and guild guides save the game when you arrive.");
+		flag("Autosave before rest", autosaveRest, "Resting or waiting saves the game first.");
 		options.push_back({ "Performance", onOff(g_picture.stats > 0), "The frame rate and the memory left, along the top.", [](int) { g_picture.stats = g_picture.stats <= 0; } });
 	}
 	else if (screen == SCR_AUDIO)
@@ -149,10 +174,12 @@ void Session::drawWideOptions()
 	{
 		PictureDials& d = g_picture;
 		auto percent = [](int v) { return std::to_string(v) + "%"; };
-		// (view, small things, people, motion)
-		static const struct { const char* name; int v[4]; } kQuality[5] = { { "Light", { 100, 100, 100, 0 } },
-			{ "Balanced", { 140, 150, 150, 1 } }, { "High", { 200, 200, 200, 1 } }, { "Very high", { 300, 300, 300, 2 } },
-			{ "Ultra", { 600, 300, 300, 2 } } };
+		// (view, small things, people, motion. #36: each a share of the original's farthest view, 7168; Balanced's and High's
+		// draw clutter as far as theirs did in #35. #37: Very high 300 / 300 / 300, as View's reset sets it (#36: 310 %,
+		// #35's clutter to the unit))
+		static const struct { const char* name; int v[4]; } kQuality[5] = { { "Light", { 100, 40, 90, 0 } },
+			{ "Balanced", { 140, 70, 150, 1 } }, { "High", { 200, 140, 200, 1 } }, { "Very high", { 300, 300, 300, 2 } },
+			{ "Ultra", { 400, 400, 400, 2 } } };
 		int q = -1;
 		for (int k = 0; k < 5; k++)
 			if (d.view == kQuality[k].v[0] && d.detail == kQuality[k].v[1] && d.people == kQuality[k].v[2] && d.motion == kQuality[k].v[3])
@@ -160,26 +187,138 @@ void Session::drawWideOptions()
 		options.push_back({ "Quality", q < 0 ? "Custom" : kQuality[q].name, "Sets the four below it. Light is the fastest.", [&d, q](int by) {
 			const int* v = kQuality[q < 0 ? 3 : std::max(0, std::min(4, q + by))].v;
 			d.view = v[0], d.detail = v[1], d.people = v[2], d.motion = v[3];
+			pictureShareOf(d);
 		} });
-		number("View distance", percent(d.view), "How far you see outdoors. 100% is Morrowind's own farthest.", d.view, kViewMinPct, kViewMaxPct, 20);
-		number("Small things", percent(d.detail), "How far off plants, crates and the like are drawn.", d.detail, kDetailMinPct, kDetailMaxPct, 25);
-		number("People", percent(d.people), "How far off people are drawn, and drawn in full.", d.people, kPeopleMinPct, kPeopleMaxPct, 25);
+		// (#36) View is the master: moved, Small things and People are set to its own % (#37), and can be set on their own
+		// after it
+		auto linked = [&](const std::string& name, const std::string& note, int& v, int lo, int hi, bool master) {
+			Option o = { name, percent(v), note, [&d, &v, lo, hi, master](int dir) {
+				v = std::max(lo, std::min(hi, v + dir * 10));
+				master ? pictureFollowView(d) : pictureShareOf(d);
+			} };
+			o.frac = (float)(v - lo) / (hi - lo);
+			o.set = [&d, &v, lo, hi, master](float f) {
+				v = std::max(lo, std::min(hi, lo + (int)roundf(f * (hi - lo) / 10) * 10));
+				master ? pictureFollowView(d) : pictureShareOf(d);
+			};
+			options.push_back(o);
+		};
+		linked("View distance", "How far you see outdoors. 100% is Morrowind's own farthest. Moving it sets Small things and People to it.",
+			d.view, kViewMinPct, kViewMaxPct, true);
+		linked("Small things", "How far off plants, crates and the like are drawn. 100% is as far as Morrowind's own view.",
+			d.detail, kDetailMinPct, kDetailMaxPct, false);
+		linked("People", d.people > 112
+			? "People are drawn as far as the loaded cells reach from about 112%; above that, this sets how far their hands and faces stay in full detail."
+			: "How far off people are drawn, and drawn in full. 100% is as far as Morrowind's own view.",
+			d.people, kPeopleMinPct, kPeopleMaxPct, false);
 		static const char* kMotion[3] = { "Light", "Smooth", "Smoothest" };
 		options.push_back({ "People's movement", kMotion[d.motion], "How often each person in view is animated.", [&d](int by) { d.motion = (d.motion + by + 3) % 3; } });
 		// (of its own, not one of Quality's: what it costs is out of proportion to the rest)
 		options.push_back({ "Far detail", d.scenery == 0 ? "Off" : d.scenery == 1 ? "One cell further" : "Two cells further",
 			"Far land and buildings in full, not simplified. Costs a lot of speed.", [&d](int by) { d.scenery = (d.scenery + by + kSceneryMax + 1) % (kSceneryMax + 1); } });
-		options.push_back({ "Keep it smooth", viewMode != VIEW_AUTO ? "Off" : d.aim >= 60 ? "60 a second" : "30 a second",
-			viewMode == VIEW_AUTO ? d.scenery ? "Far detail goes first while the game runs slower than this, then the view closes in."
-				: "The view closes in while the game runs slower than this." : "The view stays as set, however slow.", [this, &d](int by) {
-				const int at = ((viewMode != VIEW_AUTO ? 0 : d.aim >= 60 ? 2 : 1) + by + 3) % 3;
-				viewMode = at ? VIEW_AUTO : VIEW_MAX;
-				d.aim = at == 1 ? 30 : 60;
+		// (#36: Keep it smooth and "60, view adapts" are gone: the view is always as far as set, and this alone holds the
+		// speed)
+		options.push_back({ "Frame rate limit", d.fpsCap >= 60 ? "60 a second" : std::to_string(d.fpsCap) + " a second",
+			d.fpsCap >= 60 ? "As fast as it goes, up to 60, the view always as far as set."
+			: d.fpsCap == 20 || d.fpsCap == 30 ? "Held to an even rate: steadier, without the jumps from 50 down to 30."
+			: "Held to this rate, a frame up for one refresh and two by turns, the game's clock stepping with them.",
+			[&d](int by) {
+				static const int kCaps[6] = { 20, 30, 40, 45, 50, 60 };
+				int at = 5;
+				for (int i = 0; i < 6; i++)
+					if (kCaps[i] == d.fpsCap)
+						at = i;
+				d.fpsCap = kCaps[(at + by + 6) % 6];
 			} });
 		options.push_back({ "Antialiasing", d.antialias == 4 ? "4x" : d.antialias == 2 ? "2x" : "Off", "Smooths edges. Changes when Vita-Wind next starts.",
 			[&d](int by) { const int at = ((d.antialias == 4 ? 2 : d.antialias == 2 ? 1 : 0) + by + 3) % 3; d.antialias = at * 2; } });
 		snprintf(buf, sizeof(buf), "%.2f", g_gammaPct / 100.0f);
 		number("Brightness", buf, "1.00 is Morrowind's own. Higher helps in daylight.", g_gammaPct, kGammaMinPct, kGammaMaxPct, kGammaStepPct);
+	}
+	else if (screen == SCR_TESTING)
+	{
+		// (#38, TESTING.md) What a test run needs, without files made by hand: the benchmark, the logs in one file to send,
+		// and the comparison switches, each on for the next start only. What's read from the card is read again every 2 s
+		// while the page is open, not every frame
+		static u64 s_read = 0;
+		static int s_points = 0, s_waiting = 0;
+		static std::vector<SaveInfo> s_saves;
+		static std::string s_from, s_packNote;
+		if (sysTimeMs() - s_read > 2000 || s_read == 0)
+		{
+			s_read = sysTimeMs();
+			s_points = benchmarkRoutePoints();
+			s_waiting = logPackWaiting();
+			s_from = benchmarkSave();
+			s_saves.clear();
+			for (SaveInfo& si : savesList(dataDir))
+				if (!si.openmw)
+					s_saves.push_back(si);
+		}
+		int chosen = -1;
+		for (int i = 0; i < (int)s_saves.size(); i++)
+			if (s_saves[i].path == s_from)
+				chosen = i;
+		const bool ready = chosen >= 0 && s_points >= 2;
+		const std::string missing = chosen < 0 && s_points < 2 ? "Choose a save below and record a route first."
+			: chosen < 0 ? "Choose the save it starts from below." : "Record a route first, below (in play).";
+		options.push_back({ "Run the benchmark", !atTitle ? "At the title" : ready ? "Start" : "Not ready",
+			!atTitle ? "Run it from the title screen's Options: it plays a copy of your save by itself, about 6 minutes."
+			: !ready ? missing
+			: "Plays a copy of the save along your route at 40, 40 with the checks off and 30, then two loads. About 6 minutes. "
+			  "Start stops it. Your saves and settings stay as they are.",
+			[this, ready](int) {
+				if (!atTitle || !ready)
+					return;
+				g_benchmarkAsked = true;
+				closeScreen();
+			} });
+		options.push_back({ "Benchmark save", chosen >= 0 ? s_saves[chosen].title : s_saves.empty() ? "No saves" : "Choose",
+			chosen >= 0 ? "It starts from a copy of " + s_saves[chosen].title + " (" + s_saves[chosen].detail + "). The save itself is never changed."
+			: "The save the benchmark starts from. Pick one standing near where the route begins.",
+			[chosen](int by) {
+				if (s_saves.empty())
+					return;
+				const int n = (int)s_saves.size();
+				benchmarkSetSave(s_saves[chosen < 0 ? 0 : (chosen + by + n) % n].path);
+				s_read = 0;
+			} });
+		options.push_back({ "Record the route", atTitle ? "In play" : benchmarkRecording() ? "Stop" : "Start",
+			atTitle ? "Load a game, then come here and start: walk the route (a door or a teleport is fine), then Stop."
+			: benchmarkRecording() ? "Recording. Stop when you are back where it should end. Then save the game there or near the start."
+			: s_points >= 2 ? "A route of " + std::to_string(s_points) + " points is kept. Start records a new one in its place."
+			: "Start, then walk the route the benchmark should take: a minute or two through a town is plenty.",
+			[this](int) {
+				if (atTitle)
+					return;
+				const bool starting = !benchmarkRecording();
+				benchmarkRecordToggle(*this);
+				s_read = 0;
+				if (starting)
+					closeScreen();
+			} });
+		options.push_back({ "Pack logs", "Pack", !s_packNote.empty() ? s_packNote
+			: "Puts every log and note not sent yet (" + std::to_string(s_waiting) + " now) into one file to send: "
+			  "ux0:data/vitawind/vitawind-logs.zip.",
+			[](int) {
+				const PackResult r = logPack();
+				s_packNote = r.ok ? "Done: vitawind-logs.zip in ux0:data/vitawind/, " + std::to_string(r.files) + (r.files == 1 ? " file, " : " files, ") +
+					std::to_string((unsigned)(r.bytes / 1024)) + " KB. Send that file." : "Not packed: " + r.why;
+				s_read = 0;
+			} });
+		int count = 0;
+		const TestSwitch* list = testSwitchList(&count);
+		for (int k = 0; k < count; k++)
+		{
+			const TestSwitch& t = list[k];
+			if (!t.comparison)
+				continue;
+			const bool now = testSwitch(t.name), next = testSwitchNextLaunch(t.name);
+			options.push_back({ t.label, now && next ? "Now and next" : next ? "Next launch" : now ? "On now" : "Off",
+				std::string(t.what) + (next ? " On at the next start only, then off by itself." : now ? " On for this launch."
+				: " A for the next start only."),
+				[name = t.name, next](int) { testSwitchSetNextLaunch(name, !next); } });
+		}
 	}
 	else
 	{
@@ -206,12 +345,26 @@ void Session::drawWideOptions()
 	if (in.down & KEY_UP)
 		focus = (focus + n - 1) % n;
 	const float x = 130, w0 = B::kW - 2 * x, rh = n > 6 ? 42 : 52, y = B::kTop + (n > 6 ? 2 : 14);
-	for (int i = 0; i < n; i++)
+	// More than fit above the note (Options with the autosaves): a window of them that follows the one chosen
+	static int s_first = 0;
+	const int fit = std::max(1, (int)((B::kFoot - y - 2 * uiLineHeight(0.68f) - 12) / rh));
+	const int shown = std::min(n, fit);
+	if (n <= fit)
+		s_first = 0;
+	s_first = std::max(0, std::min(s_first, n - shown));
+	if (focus < s_first)
+		s_first = focus;
+	if (focus >= s_first + shown)
+		s_first = focus - shown + 1;
+	if (n > fit)
+		B::scrollbar(x + w0 + 6, y, shown * rh - 6, s_first * rh, n * rh);
+	for (int i = s_first; i < s_first + shown; i++)
 	{
 		Option& o = options[i];
-		const float ry = y + i * rh;
+		const float ry = y + (i - s_first) * rh;
 		const bool on = i == focus;
-		if (B::choice(x, ry, w0, rh - 6, o.name, "", on))
+		// (the name ends before the left arrow; a value fits between the arrows: UI_QUALITY.md)
+		if (B::choice(x, ry, w0, rh - 6, B::fitted(o.name, 1.0f, w0 - 170 - 126 - 34), "", on))
 			focus = i;
 		const float vx = x + w0 - 170;
 		int d = 0;
@@ -228,7 +381,7 @@ void Session::drawWideOptions()
 			d = -1, focus = i;
 		if (uiHit(vx + 70, ry, 56, rh - 6))
 			d = 1, focus = i;
-		B::text(vx, my - uiLineHeight(0.8f) / 2 - (o.frac >= 0.0f ? 4 : 0), 0.8f, on ? B::kBone : B::kGold, o.value, 0);
+		B::text(vx, my - uiLineHeight(0.8f) / 2 - (o.frac >= 0.0f ? 4 : 0), 0.8f, on ? B::kBone : B::kGold, B::fitted(o.value, 0.8f, 166), 0);
 		if (o.frac >= 0.0f)
 		{
 			uiRect(vx - 80, ry + rh - 15, 160, 4, B::fade(B::kAsh, 0.28f));
@@ -247,7 +400,7 @@ void Session::drawWideOptions()
 			playSound(-1, "Menu Click");
 		}
 	}
-	const float ny = y + n * rh + (n > 6 ? 8 : 18);
+	const float ny = y + shown * rh + (n > 6 ? 8 : 18);
 	const bool rearShown = rearFirst >= 0 && (focus == rearFirst || focus == rearFirst + 1);
 	if (rearShown)
 	{
@@ -281,17 +434,25 @@ void Session::drawWideOptions()
 			const int c = (int)(powf(i / 15.0f, 1.0f / gammaValue()) * 255.0f + 0.5f);
 			uiRect(x + 20 + i * (w0 - 40) / 16, ny + 28, (w0 - 40) / 16 + 1, 18, C2D_Color32(c, c, c, 255));
 		}
-	B::hints({ { B::SQUARE, "Defaults" }, { B::TRIANGLE, screen == SCR_OPTIONS ? "Console" : screen == SCR_LOOK && g_gyroAim > 0 ? "Calibrate" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } });
+	B::hints({ { B::SQUARE, screen == SCR_TESTING ? "All off" : "Defaults" }, { B::TRIANGLE, screen == SCR_OPTIONS && !atTitle ? "Console" : screen == SCR_LOOK && g_gyroAim > 0 ? "Calibrate" : "" }, { B::CIRCLE, w.game.gmst("sclose", "Close") } });
 	if (in.down & KEY_Y)
 	{
 		if (screen == SCR_OPTIONS)
-			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, g_subtitles = true, g_textSizePct = kTextSizeDefaultPct, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
+			difficulty = 0, combatMode = COMBAT_VANILLA, hitIndicators = bestAttack = false, autosaveDoor = 5, autosaveTravel = autosaveRest = true, g_subtitles = true, g_textSizePct = kTextSizeDefaultPct, g_picture.hud = PictureDials().hud, g_picture.minimap = true, g_picture.stats = 0;
 		else if (screen == SCR_AUDIO)
 			effectsVolume = musicVolume = 100;
+		else if (screen == SCR_TESTING)
+		{
+			int count = 0;
+			const TestSwitch* list = testSwitchList(&count);
+			for (int k = 0; k < count; k++)
+				if (list[k].comparison)
+					testSwitchSetNextLaunch(list[k].name, false);
+		}
 		else if (screen == SCR_DISPLAY)
 		{
 			const PictureDials was = g_picture;
-			g_gammaPct = 100, viewMode = VIEW_AUTO;
+			g_gammaPct = 100;
 			g_picture = PictureDials();
 			g_picture.hud = was.hud, g_picture.minimap = was.minimap, g_picture.stats = was.stats;      // (the Game page's)
 		}
@@ -312,7 +473,7 @@ void Session::drawWideOptions()
 	}
 	if (screen == SCR_LOOK && g_gyroAim > 0 && (in.down & KEY_X))
 		g_gyroCalibrate = true;
-	else if (screen == SCR_OPTIONS && (in.down & KEY_X))
+	else if (screen == SCR_OPTIONS && !atTitle && (in.down & KEY_X))
 	{
 		if (target >= 0)
 			console.selected = target;
@@ -381,12 +542,14 @@ void Session::drawWideButtons(const UiInput& kept)
 		B::text(tx, ry + rh / 2 - 2 - uiLineHeight(0.7f) / 2, 0.7f, on ? B::kBone : B::kGold, padButtonName(b));
 		for (int c = 0; c < 2; c++)
 		{
-			const bool fixed = c == 1 && actWantsHold(g_bindings[b].tap);       // (attacking and jumping need the button whole)
+			// (attacking and jumping need the button whole; activate's, held, takes an item to place)
+			const bool reserved = c == 1 && actHoldReserved(g_bindings[b].tap);
+			const bool fixed = (c == 1 && actWantsHold(g_bindings[b].tap)) || reserved;
 			const int act = c ? g_bindings[b].hold : g_bindings[b].tap;
 			const bool here = on && column == c;
 			uiRect(cx[c], ry + 1, 250, rh - 5, here ? B::fade(B::kBronze, 0.75f) : B::fade(B::kNight, 0.55f));
 			B::text(cx[c] + 12, ry + rh / 2 - 2 - uiLineHeight(0.66f) / 2, 0.66f, fixed || act == ACT_NONE ? B::fade(B::kAsh, 0.6f) : here ? B::kBone : B::kGold,
-				fixed ? "-" : act == ACT_NONE ? "Nothing" : actName(act));
+				reserved ? "Take and place" : fixed ? "-" : act == ACT_NONE ? "Nothing" : actName(act));
 			if (uiHit(cx[c], ry, 250, rh - 2))
 			{
 				focus = b + 1;
@@ -395,7 +558,7 @@ void Session::drawWideButtons(const UiInput& kept)
 					bindingPick = b * 2 + c;
 			}
 		}
-		if (on && (in.down & KEY_A) && !(column == 1 && actWantsHold(g_bindings[b].tap)))
+		if (on && (in.down & KEY_A) && !(column == 1 && (actWantsHold(g_bindings[b].tap) || actHoldReserved(g_bindings[b].tap))))
 			bindingPick = b * 2 + column;
 	}
 	B::scrollbar(x + w0 + 6, top, fits * rh, bindingTop * rh, PAD_COUNT * rh);
@@ -450,7 +613,7 @@ void Session::drawWideButtons(const UiInput& kept)
 	if (pick >= 0)
 	{
 		act = (u8)acts[pick];
-		if (c == 0 && actWantsHold(act))
+		if (c == 0 && (actWantsHold(act) || actHoldReserved(act)))
 			g_bindings[b].hold = ACT_NONE;
 		if (presetInUse() < 0 || presetInUse() == LAYOUT_CUSTOM)     // (a change: the player's own now, kept)
 			keepCustomLayout();

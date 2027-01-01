@@ -1,4 +1,6 @@
 // The player's settings (settings.txt): controls, gyro, subtitles, read at start and written on change
+#include "components/debug/measure.hpp"
+#include <cstdarg>
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -13,6 +15,7 @@
 #include <cstring>
 
 #include "platform/console.hpp"
+#include "components/debug/debuglog.hpp"
 #include "platform/display.hpp"
 #include "platform/gamma.hpp"
 #include "platform/pad.hpp"
@@ -58,10 +61,16 @@ void Session::loadSettings()
 		g_subtitles = true;
 		g_depthMode = DEPTH_24;          // (DEPTH16:on asks for the 16-bit buffer)
 	}
+	// (#36) Keep it smooth is gone: the Vita's view is always as far as set, never closing in by itself (the frame rate
+	// limit alone holds the speed), a first start with no file too. A scripted run's VIEWSCALE: and ADAPTVIEW: still
+	// try the closing-in view (testdrive/opspose.cpp); the 3DS's Min / Mid / Max / Auto stay for its own menu
+	if (kOneScreen && !autotest)
+		viewMode = VIEW_MAX;
 	FILE* f = fopen(kSettingsPath, "r");
 	if (!f)
 		return;
-	bool gyroOff = false, gyroOn = false, sawView = false;
+	bool gyroOff = false, gyroOn = false, sawView = false, sawViewPct = false, sawShares = false;
+	int pictureVersion = 0;            // (#36: pictureversion=36, the dials in #36's terms)
 	char line[64];
 	while (fgets(line, sizeof(line), f))
 	{
@@ -75,6 +84,9 @@ void Session::loadSettings()
 		else if (strncmp(line, "combat=gbac", 11) == 0) combatMode = COMBAT_GBAC;
 		else if (strncmp(line, "numbers=on", 10) == 0) hitIndicators = true;
 		else if (strncmp(line, "numbers=off", 11) == 0) hitIndicators = false;
+		else if (strncmp(line, "autosavedoor=", 13) == 0) autosaveDoor = std::max(0, std::min(60, atoi(line + 13)));
+		else if (strncmp(line, "autosavetravel=", 15) == 0) autosaveTravel = strncmp(line + 15, "off", 3) != 0;
+		else if (strncmp(line, "autosaverest=", 13) == 0) autosaveRest = strncmp(line + 13, "off", 3) != 0;
 		else if (strncmp(line, "bestattack=", 11) == 0) bestAttack = strncmp(line + 11, "on", 2) == 0;
 		else if (strncmp(line, "combat=vanilla", 14) == 0) combatMode = COMBAT_VANILLA;
 		else if (strncmp(line, "controls=xbox", 13) == 0) g_controlLayout = CONTROLS_SKYRIM;
@@ -85,7 +97,10 @@ void Session::loadSettings()
 		else if (strncmp(line, "gyroaim=on", 10) == 0) gyroOn = true;
 		else if (strncmp(line, "gyrosens=", 9) == 0 && atoi(line + 9) > 0) s_gyroSens = atoi(line + 9);
 		else if (autotest) {}
-		else if (strncmp(line, "viewpct=", 8) == 0) g_picture.view = atoi(line + 8);
+		else if (strncmp(line, "viewpct=", 8) == 0) g_picture.view = atoi(line + 8), sawViewPct = true;
+		else if (strncmp(line, "pictureversion=", 15) == 0) pictureVersion = atoi(line + 15);
+		else if (strncmp(line, "detailshare=", 12) == 0) g_picture.detailShare = std::max(1, atoi(line + 12)), sawShares = true;
+		else if (strncmp(line, "peopleshare=", 12) == 0) g_picture.peopleShare = std::max(1, atoi(line + 12)), sawShares = true;
 		else if (strncmp(line, "detail=", 7) == 0) g_picture.detail = atoi(line + 7);
 		else if (strncmp(line, "people=", 7) == 0) g_picture.people = atoi(line + 7);
 		else if (strncmp(line, "motion=", 7) == 0) g_picture.motion = atoi(line + 7);
@@ -93,6 +108,11 @@ void Session::loadSettings()
 		else if (strncmp(line, "fardetail=", 10) == 0) g_picture.scenery = atoi(line + 10);
 		else if (strncmp(line, "hud=", 4) == 0) g_picture.hud = atoi(line + 4);
 		else if (strncmp(line, "minimap=", 8) == 0) g_picture.minimap = strncmp(line + 8, "off", 3) != 0;
+		else if (strncmp(line, "fpscap=", 7) == 0)
+		{
+			const int c = atoi(line + 7);
+			g_picture.fpsCap = c == 20 || c == 30 || c == 40 || c == 45 || c == 50 ? c : 60;
+		}
 		else if (strncmp(line, "aimfps=", 7) == 0) g_picture.aim = atoi(line + 7) == 30 ? 30 : 60;
 		else if (strncmp(line, "antialias=", 10) == 0) g_picture.antialias = atoi(line + 10);
 		else if (strncmp(line, "gamma=", 6) == 0)
@@ -130,53 +150,135 @@ void Session::loadSettings()
 	}
 	fclose(f);
 	bindingsLoaded();
+	bool converted = false;
 	if (!autotest)
 	{
-		// (the Vita's dial says how far; the mode only whether it closes in by itself)
-		if (kOneScreen && viewMode != VIEW_MAX)
-			viewMode = VIEW_AUTO;
+		if (kOneScreen)
+			viewMode = VIEW_MAX;         // (an older file's view=auto read above)
+		// (#36) A file from before #36: the dials put in today's terms once, the picture as it was (pictureFromBefore36)
+		if (sawViewPct && pictureVersion < 36)
+		{
+			const PictureDials was = g_picture;
+			pictureFromBefore36(g_picture);
+			converted = true;
+			logf("settings: the picture's dials from before #36 put in #36's terms: view %d%% small things %d%% people %d%% "
+				"(were %d%% %d%% %d%%)", g_picture.view, g_picture.detail, g_picture.people, was.view, was.detail, was.people);
+		}
+		else if (!sawShares)
+			pictureShareOf(g_picture);
+		// (#37) #36's Very high, 300 / 310 / 300, is 300 / 300 / 300 now (as the user asked: the preset and View's reset
+		// agree): a file that has exactly it is moved to it once. Small things 10 m nearer at 300 m; nothing else differs
+		if (sawViewPct && pictureVersion < 37 && pictureFrom36(g_picture))
+		{
+			converted = true;
+			logf("settings: #36's Very high (300%% / 310%% / 300%%) is 300%% / 300%% / 300%% from #37");
+		}
 		pictureApply();
 		viewScale = viewDrawn = g_profile.viewScaleMax;
 	}
 	// Gyro aim as it was left, at its sensitivity (it was turned off at every start while untried on the device, and
 	// the setting seemed not to be kept). A scripted run starts with it off
 	g_gyroAim = gyroOn && !gyroOff && !autotest ? s_gyroSens : 0;
+	if (converted)
+		saveSettings();                  // (once: the file says pictureversion=37 from now on)
 }
 
 void Session::saveSettings()
 {
+	// (#38) the benchmark plays with settings of its own, in memory: the player's file stays as it was
+	if (g_benchmarkGuard)
+	{
+		logf("settings: not written (the benchmark is running: your settings.txt is kept as it was)");
+		return;
+	}
+	std::string text;
+	auto put = [&text](const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+		char line[256];
+		va_list args;
+		va_start(args, fmt);
+		vsnprintf(line, sizeof(line), fmt, args);
+		va_end(args);
+		text += line;
+	};
+	put("difficulty=%d\neffects=%d\nmusic=%d\n", difficulty, effectsVolume, musicVolume);
+	// (the Skyrim layout is written under the name it had, xbox: a file from either build reads in the other)
+	static const char* kLayouts[5] = { "xbox", "classic", "goldeneye", "stylus", "vita" };
+	put("controls=%s\n", kLayouts[g_controlLayout >= 0 && g_controlLayout < 5 ? g_controlLayout : 0]);
+	text += bindingsWrite();
+	if (g_gyroAim > 0)
+		s_gyroSens = g_gyroAim;
+	put("gyroaim=%s\ngyrosens=%d\n", g_gyroAim > 0 ? "on" : "off", s_gyroSens);
+	put("combat=%s\n", combatMode == COMBAT_GBAC ? "gbac" : "vanilla");
+	put("numbers=%s\n", hitIndicators ? "on" : "off");
+	put("bestattack=%s\n", bestAttack ? "on" : "off");
+	put("autosavedoor=%d\nautosavetravel=%s\nautosaverest=%s\n", autosaveDoor, autosaveTravel ? "on" : "off",
+		autosaveRest ? "on" : "off");
+	put("gamma=%d\n", g_gammaPct);
+	if (g_autoGamma >= 0)                // (not chosen: the console's default, on with QTM)
+		put("autogamma=%s\n", g_autoGamma ? "on" : "off");
+	put("lookspeed=%d\ngeturn=%d\ninverty=%s\n", g_lookSpeed, g_geTurnSpeed, g_invertY ? "on" : "off");
+	put("stylusspeed=%d\nstylusbuttons=%s\n", g_stylusSpeed, g_stylusButtons ? "on" : "off");
+	put("stickzone=%d\n", g_stickZonePct);
+	put("reartouchx=%d\nreartouchy=%d\n", g_rearTouchX, g_rearTouchY);
+	put("textsize=%d\n", g_textSizePct);
+	put("lookahead=%s\n", g_geLookAhead ? "on" : "off");
+	put("subtitles=%s\n", g_subtitles ? "on" : "off");
+	put("depth=%s\n", g_depthMode == DEPTH_24 ? "24" : g_depthMode == DEPTH_16_IN_3D ? "16in3d" : "16");
+	put("view=%s\n", viewMode == VIEW_MIN ? "min" : viewMode == VIEW_MAX ? "max" : viewMode == VIEW_MID ? "mid" : "auto");
+	put("viewpct=%d\ndetail=%d\npeople=%d\nmotion=%d\naimfps=%d\nantialias=%d\n", g_picture.view, g_picture.detail,
+		g_picture.people, g_picture.motion, g_picture.aim, g_picture.antialias);
+	put("pictureversion=37\ndetailshare=%d\npeopleshare=%d\n", g_picture.detailShare, g_picture.peopleShare);
+	put("fardetail=%d\nfpscap=%d\n", g_picture.scenery, g_picture.fpsCap);
+	if (g_picture.stats >= 0)
+		put("stats=%s\n", g_picture.stats ? "on" : "off");
+	put("hud=%d\nminimap=%s\n", g_picture.hud, g_picture.minimap ? "on" : "off");
+	put("dynview=%s\n", viewMode == VIEW_AUTO ? "on" : "off");     // (for an older build reading the file)
+	// (#38) what changed, for the log: "mark: setting fpscap 40 -> 30" (the report cuts a session at these)
+	{
+		std::string before;
+		if (FILE* old = fopen(kSettingsPath, "r"))
+		{
+			char buf[1024];
+			size_t n;
+			while ((n = fread(buf, 1, sizeof(buf), old)) > 0)
+				before.append(buf, n);
+			fclose(old);
+		}
+		auto valueOf = [](const std::string& all, const std::string& key) {
+			size_t at = 0;
+			while (at < all.size())
+			{
+				size_t end = all.find('\n', at);
+				if (end == std::string::npos)
+					end = all.size();
+				if (all.compare(at, key.size() + 1, key + "=") == 0)
+					return all.substr(at + key.size() + 1, end - at - key.size() - 1);
+				at = end + 1;
+			}
+			return std::string("(none)");
+		};
+		size_t at = 0;
+		int told = 0;
+		while (at < text.size() && !before.empty() && told < 12)
+		{
+			size_t end = text.find('\n', at), eq = text.find('=', at);
+			if (end == std::string::npos)
+				end = text.size();
+			if (eq != std::string::npos && eq < end)
+			{
+				const std::string key = text.substr(at, eq - at), now = text.substr(eq + 1, end - eq - 1), was = valueOf(before, key);
+				if (was != now)
+				{
+					logf("mark: setting %s %s -> %s", key.c_str(), was.c_str(), now.c_str());
+					told++;
+				}
+			}
+			at = end + 1;
+		}
+	}
 	FILE* f = fopen(kSettingsPath, "w");
 	if (!f)
 		return;
-	fprintf(f, "difficulty=%d\neffects=%d\nmusic=%d\n", difficulty, effectsVolume, musicVolume);
-	// (the Skyrim layout is written under the name it had, xbox: a file from either build reads in the other)
-	static const char* kLayouts[5] = { "xbox", "classic", "goldeneye", "stylus", "vita" };
-	fprintf(f, "controls=%s\n", kLayouts[g_controlLayout >= 0 && g_controlLayout < 5 ? g_controlLayout : 0]);
-	fputs(bindingsWrite().c_str(), f);
-	if (g_gyroAim > 0)
-		s_gyroSens = g_gyroAim;
-	fprintf(f, "gyroaim=%s\ngyrosens=%d\n", g_gyroAim > 0 ? "on" : "off", s_gyroSens);
-	fprintf(f, "combat=%s\n", combatMode == COMBAT_GBAC ? "gbac" : "vanilla");
-	fprintf(f, "numbers=%s\n", hitIndicators ? "on" : "off");
-	fprintf(f, "bestattack=%s\n", bestAttack ? "on" : "off");
-	fprintf(f, "gamma=%d\n", g_gammaPct);
-	if (g_autoGamma >= 0)                // (not chosen: the console's default, on with QTM)
-		fprintf(f, "autogamma=%s\n", g_autoGamma ? "on" : "off");
-	fprintf(f, "lookspeed=%d\ngeturn=%d\ninverty=%s\n", g_lookSpeed, g_geTurnSpeed, g_invertY ? "on" : "off");
-	fprintf(f, "stylusspeed=%d\nstylusbuttons=%s\n", g_stylusSpeed, g_stylusButtons ? "on" : "off");
-	fprintf(f, "stickzone=%d\n", g_stickZonePct);
-	fprintf(f, "reartouchx=%d\nreartouchy=%d\n", g_rearTouchX, g_rearTouchY);
-	fprintf(f, "textsize=%d\n", g_textSizePct);
-	fprintf(f, "lookahead=%s\n", g_geLookAhead ? "on" : "off");
-	fprintf(f, "subtitles=%s\n", g_subtitles ? "on" : "off");
-	fprintf(f, "depth=%s\n", g_depthMode == DEPTH_24 ? "24" : g_depthMode == DEPTH_16_IN_3D ? "16in3d" : "16");
-	fprintf(f, "view=%s\n", viewMode == VIEW_MIN ? "min" : viewMode == VIEW_MAX ? "max" : viewMode == VIEW_MID ? "mid" : "auto");
-	fprintf(f, "viewpct=%d\ndetail=%d\npeople=%d\nmotion=%d\naimfps=%d\nantialias=%d\n", g_picture.view, g_picture.detail,
-		g_picture.people, g_picture.motion, g_picture.aim, g_picture.antialias);
-	fprintf(f, "fardetail=%d\n", g_picture.scenery);
-	if (g_picture.stats >= 0)
-		fprintf(f, "stats=%s\n", g_picture.stats ? "on" : "off");
-	fprintf(f, "hud=%d\nminimap=%s\n", g_picture.hud, g_picture.minimap ? "on" : "off");
-	fprintf(f, "dynview=%s\n", viewMode == VIEW_AUTO ? "on" : "off");     // (for an older build reading the file)
+	fwrite(text.data(), 1, text.size(), f);
 	fclose(f);
 }

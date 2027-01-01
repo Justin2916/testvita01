@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "platform/sys.hpp"
 #include <citro3d.h>
@@ -40,6 +41,9 @@ void startTitleMusic(const char* dataDir);
 void startupMovie(C3D_RenderTarget* top, C3D_RenderTarget* bottom, const char* dataDir, const char* name, float zoom = 1.0f,
 	bool keepLast = false);
 // Title screen: new game or any save. Returns the save path, "" for a new game, "quit" on START
+// The title's Options (the Vita's wide title): set by the engine, called once a frame while Options is open, first true
+// on the frame it opens; false back when it's closed. Unset: no Options on the title
+extern std::function<bool(bool first)> g_titleOptions;
 std::string titleScreen(C3D_RenderTarget* top, C3D_RenderTarget* bottom, const char* dataDir, const char* notice = nullptr,
 	int showFrames = 0);
 // The largest texture edge the data was converted with (0: not recorded)

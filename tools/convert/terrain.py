@@ -27,7 +27,11 @@ QUAD = CELL_SIZE / (VERTS - 1)
 TILES = 16                   # texture tiles per cell side
 TILE_SIZE = CELL_SIZE / TILES
 HEIGHT_SCALE = 8.0
-MISSING_HEIGHT = -512.0      # cells without LAND: sea floor, under the water plane
+# (#41) Cells without LAND (or with no heights in it): a flat sea floor at OpenMW's ESM::Land::DEFAULT_HEIGHT, drawn and
+# solid as OpenMW makes it (its terrain storage and Scene::loadCell's height field). It was -512 here and nothing was made
+# of it: the sea floor stopped at such a cell's edge, a swimmer went on down through it, and its map square had no ground
+DEFAULT_HEIGHT = -2048.0
+MISSING_HEIGHT = DEFAULT_HEIGHT
 CHUNK_QUADS = 16             # chunk = 16 x 16 full-resolution quads (2048 units)
 SKIRT = 160.0
 DEFAULT_TEXTURE = "_land_default.dds"
@@ -97,12 +101,16 @@ class Terrain:
         for cy in range(self.ny):
             for cx in range(self.nx):
                 rec = db["LAND"].get((x0 + cx, y0 + cy))
-                vy, vx = cy * (VERTS - 1), cx * (VERTS - 1)
-                self.h[vy:vy + VERTS, vx:vx + VERTS] = land_heights(rec)
-                self.n[vy:vy + VERTS, vx:vx + VERTS] = land_normals(rec)
-                self.c[vy:vy + VERTS, vx:vx + VERTS] = land_colors(rec)
-                self.tiles[cy * TILES:(cy + 1) * TILES, cx * TILES:(cx + 1) * TILES] = land_textures(rec)
                 self.has_land[cy, cx] = rec is not None and rec.get("VHGT") is not None
+                vy, vx = cy * (VERTS - 1), cx * (VERTS - 1)
+                self.tiles[cy * TILES:(cy + 1) * TILES, cx * TILES:(cx + 1) * TILES] = land_textures(rec)
+                # (#41) Only a cell with land writes the grid: the edge it shares with a cell without any is its own.
+                # Written after it, the empty cell's stand-in height took the shared row or column of the land east and
+                # north of it, and the land's edge sank to the stand-in there
+                if self.has_land[cy, cx]:
+                    self.h[vy:vy + VERTS, vx:vx + VERTS] = land_heights(rec)
+                    self.n[vy:vy + VERTS, vx:vx + VERTS] = land_normals(rec)
+                    self.c[vy:vy + VERTS, vx:vx + VERTS] = land_colors(rec)
         self.origin = np.array([x0 * CELL_SIZE, y0 * CELL_SIZE])
 
     def texture_weights(self, vx, vy, tex_ids):
@@ -177,6 +185,50 @@ class Terrain:
                 p, u, c, tr = p[keep], u[keep], c[keep], tr.reshape(-1, 3)
             layers.append((int(t), p, u, c, tr))
         return layers
+
+    def flat_chunk(self, cx, cy, step, sun_dir, sun, ambient, skirt=False, lamp=None):
+        """(#41) A chunk of a cell without land, as OpenMW draws one: flat at DEFAULT_HEIGHT to its edges (each cell's
+        terrain is its own there, so it never rises to meet the land next to it), facing up, white, the default texture
+        (value 0). The same layer shape as chunk()."""
+        q = CHUNK_QUADS
+        xs = np.arange(cx * q, cx * q + q + 1, step)
+        ys = np.arange(cy * q, cy * q + q + 1, step)
+        gx, gy = np.meshgrid(xs, ys)
+        n = len(xs)
+        pos = np.stack([self.origin[0] + gx * QUAD, self.origin[1] + gy * QUAD, np.full(gx.shape, DEFAULT_HEIGHT)],
+                       axis=-1)
+        nrm = np.zeros(pos.shape)
+        nrm[..., 2] = 1.0
+        light = ambient + np.clip(nrm @ sun_dir, 0, None)[..., None] * sun
+        lit = np.zeros(pos.shape)
+        if lamp is not None:
+            lit = lamp(pos.reshape(-1, 3), nrm.reshape(-1, 3)).reshape(pos.shape)
+        rgb = np.clip(light + lit, 0, 1)
+        lit = np.minimum(np.clip(lit, 0, 1), rgb)
+        uv = np.stack([(gx - cx * q) * QUAD / TILE_SIZE, (gy - cy * q) * QUAD / TILE_SIZE], axis=-1)
+        i = np.arange(n - 1)
+        a = (i[:, None] * n + i[None, :]).ravel()
+        quads = np.stack([a, a + 1, a + n + 1, a + n], axis=1)
+        tris = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
+        rgba = np.concatenate([rgb.reshape(-1, 3), np.ones((n * n, 1)), lit.reshape(-1, 3)], axis=1)
+        p, u, c, tr = pos.reshape(-1, 3), uv.reshape(-1, 2), rgba, tris
+        if skirt:
+            p, u, c, tr = add_skirt(p, u, c, tr, n)
+        return [(0, p, u, c, tr)]
+
+    def flat_collision(self, gx, gy):
+        """(#41) The floor of a cell without land (OpenMW's default height field): flat at DEFAULT_HEIGHT, on the land's
+        own 128-unit grid, as collision() gives a cell with land (the game knows land by that grid: what fights, falls
+        and the slopes ask of the land finds it)."""
+        xs = gx * CELL_SIZE + np.arange(VERTS) * QUAD
+        ys = gy * CELL_SIZE + np.arange(VERTS) * QUAD
+        px, py = np.meshgrid(xs, ys)
+        pos = np.stack([px, py, np.full(px.shape, DEFAULT_HEIGHT)], axis=-1).reshape(-1, 3)
+        n = VERTS
+        ix, iy = np.meshgrid(np.arange(n - 1), np.arange(n - 1))
+        a = (iy * n + ix).ravel()
+        tris = np.concatenate([np.stack([a, a + 1, a + n + 1], 1), np.stack([a, a + n + 1, a + n], 1)])
+        return pos, tris
 
     def min_height(self, cx, cy):
         q = CHUNK_QUADS
