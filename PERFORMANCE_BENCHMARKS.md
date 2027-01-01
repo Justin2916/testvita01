@@ -134,7 +134,44 @@ restart the game.
 | `nohills` | Removed in #34: does nothing now. (#33: drew the distant land without its hill test.) | - | Delete it whenever convenient. |
 | `autoshot` | (older) A picture saved after the load, for scripted checks. | Only when asked. | After. |
 
-## Build #43 (prepared, not yet built)
+## Build #44 (prepared, not yet built)
+
+Known-good baseline: **build #41** (6037e10). Fixes taken from OpenMW's 0.52 and 0.53 change lists, each checked against
+OpenMW's own code before it went in. No save or conversion changes; no re-conversion needed.
+
+### Changes
+1. **Jail terms as OpenMW serves them** (#9449): the screen fades out, you're taken to the prison, then a small "in
+   prison" panel and bar while the days pass, one each frame, so quest scripts see every day go by (here they all
+   passed at once). Each day now counts as a day's sleep, as in OpenMW: health, magicka and fatigue come back and spell
+   effects run their course (a term here restored nothing). Days are the bounty over `iDaysinPrisonMod` (it was a
+   fixed 100). A script's GoToJail during a talk waits for the talk to close, as OpenMW's does.
+2. **Levitating over lava** (#9257): only someone standing on lava is hurt; the player levitating or flying, flying
+   creatures, levitating people and those falling past it no longer are.
+3. **Falling speed** (#9409): the fastest fall is Morrowind's 4005.5 units a second (it was 3000). Fall damage goes by
+   the height fallen, so it is unchanged; a long fall just lands a little sooner.
+4. **Soul Trap** (#4973, #9435): cast on a person or a creature with no soul, it says "Invalid target" and doesn't stay
+   on them; it still counts as a hostile spell, as in OpenMW.
+5. **Sneak training** (#9384): time spent sneaking unseen builds up even with nobody near, and trains Sneak once
+   someone comes into range without noticing; it is lost on being seen or standing up.
+
+### Checked against OpenMW and already the same here (nothing to do)
+Knockdown by the damage before armour (#9154); Position's angle converted twice for anyone but the player (#9247);
+elemental shields burning archers (#9361); Calm keeping allies out of a fight (#9328); autocalc spells for every copy
+of an NPC (#9273, ours are per NPC record); saves written to a temporary file first (#8254); the save list skipping
+leftover temporary files.
+
+### Checked on the PC
+New `jailcheck` (a made-up 5-day term run frame by frame: one day a frame, the fade and bar times, GetPCInJail all
+through, healed and rested, the release message, a term waiting for a talk, one term for two GoToJails).
+`gravitycheck` gains the fall speed (fails on the old code at 3000, passes at 4005.5); both now run on GitHub too.
+All 26 earlier checks pass; Vita-only files checked against the Vita's headers. `bug-jail-term` (game data) waits 8 s
+now, for its 99 days a frame each.
+
+### Only the Vita can show
+- The jail panel (it needs a game in progress, so the title-screen preview can't reach it): a guard's "Go to jail".
+- Nothing else should look different.
+
+## Build #43 (built: run 50)
 
 Known-good baseline: **build #41** (6037e10, the last one tested in full). Each change below is its own commit, so any one
 can be undone alone. Nothing changes the game's rules, saves or converted data: the same picks, bytes and values,

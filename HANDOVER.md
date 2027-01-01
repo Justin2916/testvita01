@@ -23,3 +23,24 @@ If the owner doesn't like a later build, the game goes back to **build #41** (`6
 (GitHub Actions, "Run workflow", source_ref `6037e10`) or download run 48's files again. Install the converter from that
 run too and convert again, since later builds may change the converted data. Saves made in later builds may not load in
 #41 if the save format changed; each build's notes say whether it did.
+
+## Research and backlog (from build #44)
+
+Where fixes are looked for, and what became of them. Each is checked against our code and against Morrowind's or
+OpenMW's own behaviour before anything changes, and weighed for its cost on the Vita.
+
+- **OpenMW's change log** (0.52 and 0.53, gitlab's CHANGELOG.md; merge commits in a clone of OpenMW's history): build
+  #44 took #9449, #9257, #9409, #4973/#9435 and #9384 (PERFORMANCE_BENCHMARKS.md). Still to look at: #6117 (combat
+  targets by distance), #8257 (Centurion spider healing), #9258 (readying before a knockdown), #9101 (sneak while
+  paralyzed), #9023 (the Dwemer museum guard), #9342 (eating from a container), #9345 (magic aiming at moving targets),
+  #9321 (crossbow animation), #9083 (GetCastPenalty), #9137 (ToggleAI kept on load), #9082 (sounds on load), #9382
+  (effects cast in a pause).
+- **Other ports.** TheLostPantheon/vita-wind (our source): nothing newer than what we took. 3ds-conspiracy/mw3ds: its
+  last code is already here. ChaoticSPARTAN1/chaotic-mw3ds-public: packaging, and camera turning (to compare). Not yet
+  read: Andiweli/OpenMW-Android, MatheoV9/OpenMW-port-PS4, mshivam019/morrowind-ps5, andrewoconnor/openmw-nx2, roxas458/
+  OpenMW-Mobile. The port that mentioned better custom spell names hasn't been found (Killbow/bunnyfall, which turned
+  up, is another game). Made spell names here are 31 letters at most; OpenMW sets no limit.
+- **Vita-Wind's issues, from time to time** (github.com/TheLostPantheon/vita-wind/issues, the owner's request): some may
+  be fixed here already, others may show bugs or missing features not met yet. A few at a time into later builds, not
+  all at once.
+
