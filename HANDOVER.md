@@ -48,7 +48,10 @@ OpenMW's own behaviour before anything changes, and weighed for its cost on the 
   confirm). From their later commits, worth comparing here: a cell change's destination and cells a script lookup just
   used kept from eviction; teleports as fresh loads; a script failing every frame no longer halving the frame rate
   (what ours logs per failure); movie playback and a faster intro at New Game; Vita font sizes applied; keeping custom
-  controls across restarts. gamebrew.org's changelog could not be read from a session (the host is not reachable).
+  controls across restarts. Their full changelog (gamebrew.org/wiki/OpenMW_Vita, v1.0 to v2.4.1) adds, to compare:
+  the class quiz bug of v1.2, GOG Game of the Year data (v1.2), large late-game saves (v2.2), the touch-screen hotkey
+  layout (v2.2), a splash picture's memory leak and black skies (v2.2). Most of the rest is their engine's own memory
+  and graphics work.
 - **Vita-Wind's issues, from time to time** (github.com/TheLostPantheon/vita-wind/issues, the owner's request): some may
   be fixed here already, others may show bugs or missing features not met yet. A few at a time into later builds, not
   all at once.
